@@ -6,6 +6,12 @@ namespace SilksongCollectibleMap
 {
     public partial class CollectibleMapPlugin
     {
+        private bool _hasVerifiedCnFont;
+        private int _fontRetryAttempts;
+        private float _nextFontRetryTime;
+        private Font _ownedOsFont;
+        private const int MaxFontRetryAttempts = 10;
+
         private Font ResolveWorkingChineseFont()
         {
             static bool IsDynamicValid(Font f)
@@ -16,10 +22,12 @@ namespace SilksongCollectibleMap
                     f.RequestCharactersInTexture("乡遗传感进显图击长椅", 16, FontStyle.Normal);
                     return f.GetCharacterInfo('椅', out _, 16, FontStyle.Normal);
                 }
-                catch { return false; }
+                catch
+                {
+                    return false;
+                }
             }
 
-            // Score font preference: Simplified Chinese (SC / CN / Hans / LXGW / WenKai) >> Generic CJK >> Traditional (TC)
             static int ScoreFontName(string name)
             {
                 if (string.IsNullOrEmpty(name)) return -1;
@@ -33,7 +41,6 @@ namespace SilksongCollectibleMap
                 return 0;
             }
 
-            // Collect all loaded Unity Fonts + TMP_FontAsset source fonts
             var candidates = new List<Font>();
             try
             {
@@ -55,6 +62,7 @@ namespace SilksongCollectibleMap
 
             Font best = null;
             int bestScore = 0;
+            bool bestIsOwnedOs = false;
             foreach (var f in candidates)
             {
                 int sc = ScoreFontName(f.name);
@@ -71,24 +79,35 @@ namespace SilksongCollectibleMap
                 return best;
             }
 
-            // Also check OS-installed SC / LXGW fonts
+            // Probe OS-installed SC / LXGW fonts; deterministically destroy any rejected/superseded dynamic Font!
             try
             {
                 string[] osFonts = Font.GetOSInstalledFontNames();
                 if (osFonts != null)
                 {
+                    // Sort candidate names descending by score so we test highest-priority fonts first (fewer allocations)
+                    var scored = new List<(string Name, int Score)>();
                     foreach (string name in osFonts)
                     {
                         int sc = ScoreFontName(name);
-                        if (sc > bestScore)
+                        if (sc > bestScore) scored.Add((name, sc));
+                    }
+                    scored.Sort((a, b) => b.Score.CompareTo(a.Score));
+
+                    for (int i = 0; i < scored.Count; i++)
+                    {
+                        if (scored[i].Score <= bestScore) break;
+                        var f = Font.CreateDynamicFontFromOSFont(scored[i].Name, 16);
+                        if (IsDynamicValid(f))
                         {
-                            var f = Font.CreateDynamicFontFromOSFont(name, 16);
-                            if (IsDynamicValid(f))
-                            {
-                                best = f;
-                                bestScore = sc;
-                            }
+                            if (bestIsOwnedOs && best != null)
+                                UnityEngine.Object.Destroy(best);
+                            best = f;
+                            bestScore = scored[i].Score;
+                            bestIsOwnedOs = true;
+                            break; // Sorted descending -> first valid hit is optimal!
                         }
+                        if (f != null) UnityEngine.Object.Destroy(f);
                     }
                 }
             }
@@ -99,6 +118,12 @@ namespace SilksongCollectibleMap
 
             if (best != null)
             {
+                if (bestIsOwnedOs)
+                {
+                    if (_ownedOsFont != null && _ownedOsFont != best)
+                        UnityEngine.Object.Destroy(_ownedOsFont);
+                    _ownedOsFont = best;
+                }
                 Logger.LogInfo($"[真实地形地图] 选用可用中文字体: {best.name} (score={bestScore})");
                 return best;
             }
@@ -106,81 +131,25 @@ namespace SilksongCollectibleMap
             return null;
         }
 
-        private bool _hasVerifiedCnFont;
-        private float _nextFontRetryTime;
-
-        private void ApplyFontToStyles(Font f)
+        private void EnsureFallbackToastGui()
         {
-            if (f == null) return;
-            _lblStyle.font = f;
-            _lblBoldStyle.font = f;
-            _zoneZhStyle.font = f;
-            _zoneEnStyle.font = f;
-            _panelTagStyle.font = f;
-            _hudBtnStyle.font = f;
-            _hudTextStyle.font = f;
-            _hudTextCenterStyle.font = f;
-            _toastStyle.font = f;
-            _miniCaptionStyle.font = f;
-        }
+            if (_guiReady) return;
 
-        private void EnsureGuiStyles()
-        {
-            if (!_guiReady)
+            _whiteTex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            _whiteTex.SetPixel(0, 0, Color.white);
+            _whiteTex.Apply();
+
+            Font f = _cnFont != null ? _cnFont : GUI.skin.font;
+            _toastStyle = new GUIStyle(GUI.skin.label)
             {
-                _whiteTex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
-                _whiteTex.SetPixel(0, 0, Color.white);
-                _whiteTex.Apply();
-
-                _cnFont = ResolveWorkingChineseFont();
-                _hasVerifiedCnFont = (_cnFont != null);
-                Font f = _cnFont != null ? _cnFont : GUI.skin.font;
-
-                _lblStyle = new GUIStyle(GUI.skin.label) { font = f, fontSize = 13, richText = true, wordWrap = true };
-                _lblStyle.normal.textColor = new Color(0.92f, 0.91f, 0.88f, 1f);
-
-                _lblBoldStyle = new GUIStyle(_lblStyle) { fontSize = 15, fontStyle = FontStyle.Bold, wordWrap = false };
-                _lblBoldStyle.normal.textColor = new Color(0.98f, 0.96f, 0.91f, 1f);
-
-                _zoneZhStyle = new GUIStyle(GUI.skin.label) { font = f, fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-                _zoneEnStyle = new GUIStyle(GUI.skin.label) { font = f, fontSize = 11, alignment = TextAnchor.MiddleCenter };
-                _panelTagStyle = new GUIStyle(GUI.skin.label) { font = f, fontSize = 13, fontStyle = FontStyle.Bold };
-
-                _hudBtnStyle = new GUIStyle(GUI.skin.label)
-                {
-                    font = f,
-                    fontSize = 13,
-                    alignment = TextAnchor.MiddleCenter,
-                    wordWrap = false,
-                    padding = new RectOffset(6, 6, 3, 3)
-                };
-                _hudBtnStyle.normal.textColor = new Color(0.88f, 0.86f, 0.80f, 0.92f);
-                _hudBtnStyle.hover.textColor = new Color(1.00f, 0.90f, 0.55f, 1f);
-
-                _hudTextStyle = new GUIStyle(GUI.skin.label) { font = f, fontSize = 13, alignment = TextAnchor.MiddleLeft, richText = true };
-                _hudTextStyle.normal.textColor = new Color(0.88f, 0.86f, 0.82f, 0.92f);
-
-                _hudTextCenterStyle = new GUIStyle(_hudTextStyle) { alignment = TextAnchor.MiddleCenter };
-
-                _toastStyle = new GUIStyle(_lblBoldStyle) { alignment = TextAnchor.MiddleCenter };
-
-                _miniCaptionStyle = new GUIStyle(GUI.skin.label) { font = f, fontSize = 11, alignment = TextAnchor.MiddleCenter };
-                _miniCaptionStyle.normal.textColor = new Color(0.92f, 0.90f, 0.86f, 0.92f);
-
-                _guiReady = true;
-                _nextFontRetryTime = Time.unscaledTime + 2f;
-            }
-            else if (!_hasVerifiedCnFont && Time.unscaledTime >= _nextFontRetryTime)
-            {
-                _nextFontRetryTime = Time.unscaledTime + 3f;
-                var found = ResolveWorkingChineseFont();
-                if (found != null)
-                {
-                    _cnFont = found;
-                    _hasVerifiedCnFont = true;
-                    ApplyFontToStyles(found);
-                }
-            }
+                font = f,
+                fontSize = 15,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = false,
+            };
+            _toastStyle.normal.textColor = new Color(0.98f, 0.96f, 0.91f, 1f);
+            _guiReady = true;
         }
 
         private void UpdateNativeHudMetrics()
@@ -189,47 +158,28 @@ namespace SilksongCollectibleMap
             if (hudCam != null && hudCam.orthographic && hudCam.orthographicSize > 0.1f && hudCam.pixelRect.height > 10f)
             {
                 Rect pr = hudCam.pixelRect;
-                // Convert Unity bottom-left screen coordinates to IMGUI top-left screen coordinates
                 _hudPixelRectGui = new Rect(pr.x, Screen.height - pr.yMax, pr.width, pr.height);
-                float hudPpu = pr.height / (2f * hudCam.orthographicSize);
-                _uiScale = Mathf.Clamp(hudPpu / RefHudPpu720p, 0.55f, 4.5f);
+                _hudPpu = pr.height / (2f * hudCam.orthographicSize);
+                _uiScale = Mathf.Clamp(_hudPpu / RefHudPpu720p, 0.55f, 4.5f);
             }
             else
             {
                 _hudPixelRectGui = new Rect(0f, 0f, Screen.width, Screen.height);
                 _uiScale = Mathf.Clamp(Mathf.Min(Screen.width / 1280f, Screen.height / 720f), 0.55f, 4.5f);
+                _hudPpu = RefHudPpu720p * _uiScale;
             }
 
-            // Silksong's native HUD canvas is a centered 16:9 frame scaled by _uiScale inside _hudPixelRectGui
             float refW = 1280f * _uiScale;
             float refH = 720f * _uiScale;
             float rx = _hudPixelRectGui.x + (_hudPixelRectGui.width - refW) * 0.5f;
             float ry = _hudPixelRectGui.y + (_hudPixelRectGui.height - refH) * 0.5f;
             _hud16x9RectGui = new Rect(rx, ry, refW, refH);
 
-            if (_guiReady && Mathf.Abs(_uiScale - _appliedFontScale) > 0.015f)
+            if (_guiReady && _toastStyle != null && Mathf.Abs(_uiScale - _appliedFontScale) > 0.015f)
             {
-                SyncScaledFontSizes();
+                _toastStyle.fontSize = Mathf.Max(11, Mathf.RoundToInt(15f * _uiScale));
+                _appliedFontScale = _uiScale;
             }
-        }
-
-        private void SyncScaledFontSizes()
-        {
-            float s = _uiScale;
-            _lblStyle.fontSize = Mathf.Max(10, Mathf.RoundToInt(13f * s));
-            _lblBoldStyle.fontSize = Mathf.Max(11, Mathf.RoundToInt(15f * s));
-            _zoneZhStyle.fontSize = Mathf.Max(12, Mathf.RoundToInt(18f * s));
-            _zoneEnStyle.fontSize = Mathf.Max(9, Mathf.RoundToInt(11f * s));
-            _panelTagStyle.fontSize = Mathf.Max(10, Mathf.RoundToInt(13f * s));
-            _hudBtnStyle.fontSize = Mathf.Max(10, Mathf.RoundToInt(13f * s));
-            int padH = Mathf.Max(4, Mathf.RoundToInt(6f * s));
-            int padV = Mathf.Max(2, Mathf.RoundToInt(3f * s));
-            _hudBtnStyle.padding = new RectOffset(padH, padH, padV, padV);
-            _hudTextStyle.fontSize = Mathf.Max(10, Mathf.RoundToInt(13f * s));
-            _hudTextCenterStyle.fontSize = _hudTextStyle.fontSize;
-            _toastStyle.fontSize = _lblBoldStyle.fontSize;
-            _miniCaptionStyle.fontSize = Mathf.Max(9, Mathf.RoundToInt(11f * s));
-            _appliedFontScale = s;
         }
 
         private Rect GetNativeInventoryBorderRect()
@@ -300,7 +250,6 @@ namespace SilksongCollectibleMap
                 }
             }
 
-            // Mathematically exact fallback matching Silksong's native 16:9 HUD Border projection
             return new Rect(
                 _hud16x9RectGui.x + _hud16x9RectGui.width * 0.064f,
                 _hud16x9RectGui.y + _hud16x9RectGui.height * 0.090f,
@@ -309,8 +258,7 @@ namespace SilksongCollectibleMap
             );
         }
 
-
-        private void DrawToast(string msg)
+        private void DrawFallbackToast(string msg)
         {
             float s = _uiScale;
             float w = Mathf.Min(560f * s, _hudPixelRectGui.width - 40f * s);
@@ -329,14 +277,5 @@ namespace SilksongCollectibleMap
             GUI.DrawTexture(r, _whiteTex);
             GUI.color = prev;
         }
-
-        private void DrawOutlineRect(Rect r, float t, Color col)
-        {
-            DrawSolidRect(new Rect(r.x, r.y, r.width, t), col);
-            DrawSolidRect(new Rect(r.x, r.yMax - t, r.width, t), col);
-            DrawSolidRect(new Rect(r.x, r.y, t, r.height), col);
-            DrawSolidRect(new Rect(r.xMax - t, r.y, t, r.height), col);
-        }
-
     }
 }
