@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Coffee.UISoftMask;
 using UnityEngine;
 using UnityEngine.UI;
@@ -10,7 +11,13 @@ namespace SilksongCollectibleMap
         private void BuildQuickMapCanvas()
         {
             _quickCanvas = CreateWorldCanvas("QuickMapCanvas", "HUD", 15, out _quickGroup);
-            _quickViewport = CreateViewportWidget(_quickCanvas.transform, "QuickViewport", withLabelsAndCrosshair: false, SoftMask.DownSamplingRate.x2);
+            _quickViewport = CreateViewportWidget(
+                _quickCanvas.transform,
+                "QuickViewport",
+                withLabelsAndCrosshair: false,
+                withConnectors: false,
+                withWaypointArrow: true,
+                SoftMask.DownSamplingRate.x2);
         }
 
         private void BuildMinimapCanvas()
@@ -23,7 +30,13 @@ namespace SilksongCollectibleMap
             _miniBg.color = new Color(0.03f, 0.04f, 0.06f, 0.48f);
             _miniBg.raycastTarget = false;
 
-            _miniViewport = CreateViewportWidget(frameGo.transform, "MiniViewport", withLabelsAndCrosshair: false, SoftMask.DownSamplingRate.x2);
+            _miniViewport = CreateViewportWidget(
+                frameGo.transform,
+                "MiniViewport",
+                withLabelsAndCrosshair: false,
+                withConnectors: false,
+                withWaypointArrow: true,
+                SoftMask.DownSamplingRate.x2);
             _miniViewport.ViewportRect.anchoredPosition = Vector2.zero;
 
             var capGo = CreateUiChild(frameGo.transform, "CaptionBg");
@@ -37,6 +50,8 @@ namespace SilksongCollectibleMap
             _miniCaptionText = CreateText(capTxtGo, 11, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.92f, 0.90f, 0.86f, 0.95f), richText: false);
 
             _miniBorder = CreateOutlineBox(_miniFrameRect, "MiniBorder");
+            _miniCornerBrackets = CreateCornerBracketBox(_miniFrameRect, "MiniCornerBrackets");
+            _miniCornerBrackets.Root.SetActive(false);
         }
 
         public void RenderQuickMap(
@@ -47,7 +62,16 @@ namespace SilksongCollectibleMap
             TerrainAssetStore assets,
             GameStateTracker tracker,
             float fallbackCamX,
-            float fallbackCamY)
+            float fallbackCamY,
+            float quickZoom,
+            float quickOpacity,
+            bool showPinColorRings,
+            bool highlightUnexploredExits,
+            bool showBreadcrumbTrail,
+            List<TrailPoint> trail,
+            bool hasWaypoint,
+            float wpMx,
+            float wpMy)
         {
             if (hudCam == null || assets == null || !assets.IsLoaded || tracker == null)
             {
@@ -84,9 +108,12 @@ namespace SilksongCollectibleMap
                 cx = hx;
                 cy = hy;
             }
-            float qZoom = 3.0f * s;
+            float qZoom = quickZoom * s;
 
-            bool moved = UpdateTerrainTiles(_quickViewport, assets, cx, cy, qZoom, 0.74f);
+            bool moved = UpdateTerrainTiles(_quickViewport, assets, cx, cy, qZoom, quickOpacity);
+            UpdateBreadcrumbTrail(_quickViewport, trail, showBreadcrumbTrail, cx, cy, qZoom, 6.5f * s, quickOpacity);
+            UpdateUnexploredExits(_quickViewport, tracker, highlightUnexploredExits, cx, cy, qZoom, 11f * s, quickOpacity, animatePulse: true);
+
             if (moved || _quickViewport.LastPinsVersion != tracker.PinsVersion)
             {
                 _quickViewport.LastPinsVersion = tracker.PinsVersion;
@@ -94,6 +121,7 @@ namespace SilksongCollectibleMap
                 float cullX = vpW * 0.5f + 24f * s;
                 float cullY = vpH * 0.5f + 24f * s;
                 Color pinTint = new Color(1f, 1f, 1f, 0.90f);
+                Color colTint = new Color(0.85f, 0.88f, 0.86f, 0.45f);
                 var pins = tracker.VisiblePins;
                 int used = 0;
                 for (int i = 0; i < pins.Count; i++)
@@ -105,31 +133,35 @@ namespace SilksongCollectibleMap
                     var slot = AcquirePinSlot(_quickViewport, used++);
                     SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(sz, sz));
                     if (slot.Halo.gameObject.activeSelf) slot.Halo.gameObject.SetActive(false);
+
+                    bool showRing = showPinColorRings && !p.IsCollected;
+                    if (slot.Ring.gameObject.activeSelf != showRing) slot.Ring.gameObject.SetActive(showRing);
+                    if (showRing)
+                    {
+                        SetRectIfChanged(slot.Ring.rectTransform, Vector2.zero, new Vector2(sz * 1.28f, sz * 1.28f));
+                        SetColorIfChanged(slot.Ring, GetCategoryRingColor(p.Cat, p.IsBench));
+                    }
+
                     if (slot.Icon.sprite != p.Sprite) slot.Icon.sprite = p.Sprite;
-                    SetColorIfChanged(slot.Icon, pinTint);
+                    SetColorIfChanged(slot.Icon, p.IsCollected ? colTint : pinTint);
+
+                    if (slot.CheckBadge.gameObject.activeSelf != p.IsCollected) slot.CheckBadge.gameObject.SetActive(p.IsCollected);
+                    if (p.IsCollected)
+                    {
+                        float bsz = sz * 0.48f;
+                        SetRectIfChanged(slot.CheckBadge.rectTransform, new Vector2(sz * 0.30f, -sz * 0.30f), new Vector2(bsz, bsz));
+                    }
                 }
                 HideUnusedPins(_quickViewport, used);
             }
 
+            UpdateWaypointMarker(_quickViewport, hasWaypoint, wpMx, wpMy, cx, cy, qZoom, 16f * s, 0.95f, clampEdgeArrow: true, animatePulse: true);
             UpdateHeroAndCocoon(_quickViewport, tracker, cx, cy, qZoom, 26f * s, 0.95f, pulseHornet: true);
         }
 
-        public void RenderMinimap(
-            Camera hudCam,
-            float hudPpu,
-            float uiScale,
-            TerrainAssetStore assets,
-            GameStateTracker tracker,
-            float miniCamX,
-            float miniCamY,
-            int cfgWidth,
-            int cfgHeight,
-            int cfgMarginX,
-            int cfgMarginY,
-            float cfgZoom,
-            float cfgOpacity)
+        public void RenderMinimap(in MinimapRenderParams p)
         {
-            if (hudCam == null || assets == null || !assets.IsLoaded || tracker == null)
+            if (p.HudCam == null || p.Assets == null || !p.Assets.IsLoaded || p.Tracker == null)
             {
                 if (_miniCanvas.gameObject.activeSelf) _miniCanvas.gameObject.SetActive(false);
                 return;
@@ -140,57 +172,114 @@ namespace SilksongCollectibleMap
             if (!_miniCanvas.gameObject.activeSelf) _miniCanvas.gameObject.SetActive(true);
             HideFullOverlayElements();
 
-            SyncCanvasToHudCamera(_miniCanvas, hudCam, -1.0f, hudPpu);
+            SyncCanvasToHudCamera(_miniCanvas, p.HudCam, -1.0f, p.HudPpu);
             if (Mathf.Abs(_miniGroup.alpha - 1f) > 0.004f) _miniGroup.alpha = 1f;
 
-            float s = uiScale;
-            float w = Mathf.Round(cfgWidth * s);
-            float h = Mathf.Round(cfgHeight * s);
-            float mx = Mathf.Round(cfgMarginX * s);
-            float my = Mathf.Round(cfgMarginY * s);
-            Rect pr = hudCam.pixelRect;
+            // Apply SoftMask quality mode on change
+            if (_lastMiniMaskQuality != p.MaskQuality)
+            {
+                _lastMiniMaskQuality = p.MaskQuality;
+                if (p.MaskQuality == MinimapMaskQuality.Fast)
+                    ApplySoftMaskMode(_miniViewport, enableSoftMask: false, SoftMask.DownSamplingRate.x2);
+                else if (p.MaskQuality == MinimapMaskQuality.Crisp)
+                    ApplySoftMaskMode(_miniViewport, enableSoftMask: true, SoftMask.DownSamplingRate.None);
+                else
+                    ApplySoftMaskMode(_miniViewport, enableSoftMask: true, SoftMask.DownSamplingRate.x2);
+            }
 
-            SetRectIfChanged(_miniFrameRect, new Vector2(pr.width * 0.5f - mx - w * 0.5f, pr.height * 0.5f - my - h * 0.5f), new Vector2(w, h));
+            float s = p.UiScale;
+            float w = Mathf.Round(p.CfgWidth * s);
+            float h = Mathf.Round(p.CfgHeight * s);
+            float mx = Mathf.Round(p.CfgMarginX * s);
+            float my = Mathf.Round(p.CfgMarginY * s);
+            Rect pr = p.HudCam.pixelRect;
+
+            float posX = (p.Anchor == MinimapAnchor.TopLeft || p.Anchor == MinimapAnchor.BottomLeft)
+                ? (-pr.width * 0.5f + mx + w * 0.5f)
+                : (pr.width * 0.5f - mx - w * 0.5f);
+            float posY = (p.Anchor == MinimapAnchor.BottomLeft || p.Anchor == MinimapAnchor.BottomRight)
+                ? (-pr.height * 0.5f + my + h * 0.5f)
+                : (pr.height * 0.5f - my - h * 0.5f);
+
+            SetRectIfChanged(_miniFrameRect, new Vector2(posX, posY), new Vector2(w, h));
             SetRectIfChanged(_miniViewport.ViewportRect, Vector2.zero, new Vector2(w, h));
 
-            SetColorIfChanged(_miniBg, new Color(0.03f, 0.04f, 0.06f, 0.48f * cfgOpacity));
-            _miniBorder.SetStyle(1f * s, new Color(0.88f, 0.85f, 0.78f, 0.45f * cfgOpacity));
+            // Frame style: ClassicBorder / CornerBrackets / Frameless
+            bool isFrameless = p.FrameStyle == MinimapFrameStyle.Frameless;
+            bool isBrackets = p.FrameStyle == MinimapFrameStyle.CornerBrackets;
+            bool isClassic = p.FrameStyle == MinimapFrameStyle.ClassicBorder;
 
-            float mZoom = cfgZoom * s;
-            bool moved = UpdateTerrainTiles(_miniViewport, assets, miniCamX, miniCamY, mZoom, cfgOpacity);
-            if (moved || _miniViewport.LastPinsVersion != tracker.PinsVersion)
+            SetColorIfChanged(_miniBg, new Color(0.03f, 0.04f, 0.06f, (isFrameless ? 0.16f : 0.48f) * p.CfgOpacity));
+
+            if (_miniBorder.Root.activeSelf != isClassic) _miniBorder.Root.SetActive(isClassic);
+            if (isClassic)
+                _miniBorder.SetStyle(1f * s, new Color(0.88f, 0.85f, 0.78f, 0.45f * p.CfgOpacity));
+
+            if (_miniCornerBrackets.Root.activeSelf != isBrackets) _miniCornerBrackets.Root.SetActive(isBrackets);
+            if (isBrackets)
+                _miniCornerBrackets.SetStyle(18f * s, 2f * s, new Color(0.95f, 0.90f, 0.74f, 0.82f * p.CfgOpacity));
+
+            float mZoom = p.CfgZoom * s;
+            bool moved = UpdateTerrainTiles(_miniViewport, p.Assets, p.MiniCamX, p.MiniCamY, mZoom, p.CfgOpacity);
+
+            UpdateBreadcrumbTrail(_miniViewport, p.BreadcrumbTrail, p.ShowBreadcrumbTrail, p.MiniCamX, p.MiniCamY, mZoom, 4.8f * s, p.CfgOpacity);
+            UpdateUnexploredExits(_miniViewport, p.Tracker, p.HighlightUnexploredExits, p.MiniCamX, p.MiniCamY, mZoom, 8.5f * s, p.CfgOpacity, animatePulse: false);
+
+            if (!p.ShowPins)
             {
-                _miniViewport.LastPinsVersion = tracker.PinsVersion;
-                float pinSz = Mathf.Clamp(13f + cfgZoom * 1.5f, 12f, 20f) * s;
+                HideUnusedPins(_miniViewport, 0);
+            }
+            else if (moved || _miniViewport.LastPinsVersion != p.Tracker.PinsVersion)
+            {
+                _miniViewport.LastPinsVersion = p.Tracker.PinsVersion;
+                float pinSz = Mathf.Clamp(13f + p.CfgZoom * 1.5f, 12f, 20f) * s;
                 float cullX = w * 0.5f + 14f * s;
                 float cullY = h * 0.5f + 14f * s;
-                Color tint = new Color(1f, 1f, 1f, cfgOpacity);
-                var pins = tracker.VisiblePins;
+                Color tint = new Color(1f, 1f, 1f, p.CfgOpacity);
+                Color colTint = new Color(0.82f, 0.85f, 0.84f, 0.40f * p.CfgOpacity);
+                var pins = p.Tracker.VisiblePins;
                 int used = 0;
                 for (int i = 0; i < pins.Count; i++)
                 {
-                    var p = pins[i];
-                    float vx = (p.Mx - miniCamX) * mZoom;
-                    float vy = (miniCamY - p.My) * mZoom;
+                    var pin = pins[i];
+                    float vx = (pin.Mx - p.MiniCamX) * mZoom;
+                    float vy = (p.MiniCamY - pin.My) * mZoom;
                     if (Mathf.Abs(vx) > cullX || Mathf.Abs(vy) > cullY) continue;
                     var slot = AcquirePinSlot(_miniViewport, used++);
                     SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(pinSz, pinSz));
                     if (slot.Halo.gameObject.activeSelf) slot.Halo.gameObject.SetActive(false);
-                    if (slot.Icon.sprite != p.Sprite) slot.Icon.sprite = p.Sprite;
-                    SetColorIfChanged(slot.Icon, tint);
+
+                    bool showRing = p.ShowPinColorRings && !pin.IsCollected;
+                    if (slot.Ring.gameObject.activeSelf != showRing) slot.Ring.gameObject.SetActive(showRing);
+                    if (showRing)
+                    {
+                        SetRectIfChanged(slot.Ring.rectTransform, Vector2.zero, new Vector2(pinSz * 1.28f, pinSz * 1.28f));
+                        Color rc = GetCategoryRingColor(pin.Cat, pin.IsBench);
+                        SetColorIfChanged(slot.Ring, new Color(rc.r, rc.g, rc.b, rc.a * p.CfgOpacity));
+                    }
+
+                    if (slot.Icon.sprite != pin.Sprite) slot.Icon.sprite = pin.Sprite;
+                    SetColorIfChanged(slot.Icon, pin.IsCollected ? colTint : tint);
+
+                    if (slot.CheckBadge.gameObject.activeSelf != pin.IsCollected) slot.CheckBadge.gameObject.SetActive(pin.IsCollected);
+                    if (pin.IsCollected)
+                    {
+                        float bsz = pinSz * 0.48f;
+                        SetRectIfChanged(slot.CheckBadge.rectTransform, new Vector2(pinSz * 0.30f, -pinSz * 0.30f), new Vector2(bsz, bsz));
+                    }
                 }
                 HideUnusedPins(_miniViewport, used);
             }
 
-            // Skip pulsing animation on corner minimap so stationary gameplay causes zero UGUI canvas rebuilds!
-            UpdateHeroAndCocoon(_miniViewport, tracker, miniCamX, miniCamY, mZoom, 18f * s, cfgOpacity, pulseHornet: false);
+            UpdateWaypointMarker(_miniViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.MiniCamX, p.MiniCamY, mZoom, 13f * s, p.CfgOpacity, clampEdgeArrow: true, animatePulse: false);
+            UpdateHeroAndCocoon(_miniViewport, p.Tracker, p.MiniCamX, p.MiniCamY, mZoom, 18f * s, p.CfgOpacity, pulseHornet: false);
 
-            if (tracker.TryGetHeroMapPos(out _, out _, out var curRoom) && curRoom != null)
+            if (p.Tracker.TryGetHeroMapPos(out _, out _, out var curRoom) && curRoom != null)
             {
                 float capH = Mathf.Round(20f * s);
                 if (!_miniCaptionBgRect.gameObject.activeSelf) _miniCaptionBgRect.gameObject.SetActive(true);
                 SetRectIfChanged(_miniCaptionBgRect, new Vector2(0f, -h * 0.5f + capH * 0.5f), new Vector2(w, capH));
-                SetColorIfChanged(_miniCaptionBg, new Color(0.03f, 0.04f, 0.06f, 0.64f * cfgOpacity));
+                SetColorIfChanged(_miniCaptionBg, new Color(0.03f, 0.04f, 0.06f, (isFrameless ? 0.46f : 0.64f) * p.CfgOpacity));
 
                 int capFont = Mathf.Max(9, Mathf.RoundToInt(11f * s));
                 if (_lastMiniCaptionFontSize != capFont)
@@ -198,16 +287,31 @@ namespace SilksongCollectibleMap
                     _lastMiniCaptionFontSize = capFont;
                     _miniCaptionText.fontSize = capFont;
                 }
-                if (!string.Equals(_lastMiniCaptionScene, curRoom.RawScene, StringComparison.Ordinal))
+
+                string caption = MapLocale.RoomDisplayName(p.IsChineseUi, curRoom, p.ShowTechnicalSceneIds);
+                if (p.ShowRoomProgress && curRoom.Id >= 0 && curRoom.Id < p.Tracker.RoomRemainingCount.Length)
                 {
-                    _lastMiniCaptionScene = curRoom.RawScene;
-                    _miniCaptionText.text = $"{curRoom.Zh} · {curRoom.RawScene}";
+                    int rem = p.Tracker.RoomRemainingCount[curRoom.Id];
+                    caption += rem > 0
+                        ? MapLocale.T(p.IsChineseUi, $" · {rem} left", $" · 剩 {rem} 项")
+                        : MapLocale.T(p.IsChineseUi, " · Clear ✓", " · 已清 ✓");
+                }
+                if (p.HasWaypoint)
+                {
+                    float dist = Mathf.Sqrt((p.WaypointMx - p.MiniCamX) * (p.WaypointMx - p.MiniCamX) + (p.WaypointMy - p.MiniCamY) * (p.WaypointMy - p.MiniCamY));
+                    caption += $" · ★{dist:F0}";
+                }
+
+                if (!string.Equals(_lastMiniCaptionText, caption, StringComparison.Ordinal))
+                {
+                    _lastMiniCaptionText = caption;
+                    _miniCaptionText.text = caption;
                 }
             }
             else if (_miniCaptionBgRect.gameObject.activeSelf)
             {
                 _miniCaptionBgRect.gameObject.SetActive(false);
-                _lastMiniCaptionScene = null;
+                _lastMiniCaptionText = null;
             }
         }
 
@@ -215,15 +319,19 @@ namespace SilksongCollectibleMap
             Camera hudCam,
             float hudPpu,
             float uiScale,
+            bool isChineseUi,
             bool showReturnBtn,
             Action onReturnReal,
-            string toastMsg)
+            string toastMsg,
+            float arrivalFlashAlpha = 0f)
         {
-            bool needOverlay = showReturnBtn || !string.IsNullOrEmpty(toastMsg);
+            bool showFlash = arrivalFlashAlpha > 0.01f;
+            bool needOverlay = showReturnBtn || !string.IsNullOrEmpty(toastMsg) || showFlash;
             if (!needOverlay)
             {
                 if (_backBtnGo.activeSelf) _backBtnGo.SetActive(false);
                 if (_toastGo.activeSelf) _toastGo.SetActive(false);
+                if (_arrivalFlashBox.Root.activeSelf) _arrivalFlashBox.Root.SetActive(false);
                 if (!_fullCanvas.gameObject.activeSelf && _overlayCanvas.gameObject.activeSelf)
                     _overlayCanvas.gameObject.SetActive(false);
                 return;
@@ -241,9 +349,10 @@ namespace SilksongCollectibleMap
             if (showReturnBtn)
             {
                 if (!_backBtnGo.activeSelf) _backBtnGo.SetActive(true);
-                float bw = Mathf.Round(160f * s), bh = Mathf.Round(32f * s);
+                float bw = Mathf.Round(168f * s), bh = Mathf.Round(32f * s);
                 SetRectIfChanged(_backBtnRect, new Vector2(pr.width * 0.5f - bw * 0.5f - 18f * s, -pr.height * 0.5f + bh * 0.5f + 12f * s), new Vector2(bw, bh));
                 SetFontSizeIfChanged(_backBtnText, Mathf.Max(10, Mathf.RoundToInt(13f * s)));
+                SetTextIfChanged(_backBtnText, MapLocale.T(isChineseUi, "Real Terrain [M/Y]", "切回真实地形 [M/Y]"));
                 bool hover = RectTransformUtility.RectangleContainsScreenPoint(_backBtnRect, Input.mousePosition, hudCam);
                 SetColorIfChanged(_backBtnText, hover ? new Color(1f, 0.92f, 0.55f, 1f) : new Color(0.95f, 0.92f, 0.84f, 1f));
                 if (hover && Input.GetMouseButtonDown(0)) onReturnReal?.Invoke();
@@ -256,7 +365,7 @@ namespace SilksongCollectibleMap
             if (!string.IsNullOrEmpty(toastMsg))
             {
                 if (!_toastGo.activeSelf) _toastGo.SetActive(true);
-                float tw = Mathf.Min(560f * s, pr.width - 40f * s);
+                float tw = Mathf.Min(580f * s, pr.width - 40f * s);
                 float th = Mathf.Round(34f * s);
                 SetRectIfChanged(_toastRect, new Vector2(0f, pr.height * 0.5f - th * 0.5f - 16f * s), new Vector2(tw, th));
                 _toastBorder.SetStyle(1.2f * s, new Color(1f, 0.82f, 0.30f, 0.82f));
@@ -266,6 +375,16 @@ namespace SilksongCollectibleMap
             else if (_toastGo.activeSelf)
             {
                 _toastGo.SetActive(false);
+            }
+
+            if (showFlash)
+            {
+                if (!_arrivalFlashBox.Root.activeSelf) _arrivalFlashBox.Root.SetActive(true);
+                _arrivalFlashBox.SetStyle(6f * s * arrivalFlashAlpha, new Color(1.00f, 0.92f, 0.62f, 0.85f * arrivalFlashAlpha));
+            }
+            else if (_arrivalFlashBox.Root.activeSelf)
+            {
+                _arrivalFlashBox.Root.SetActive(false);
             }
         }
     }

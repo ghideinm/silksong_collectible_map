@@ -21,7 +21,10 @@ namespace SilksongCollectibleMap
         public float CamY;
         public float Zoom;
         public float IconSizePx;
+        public bool IsChineseUi;
         public bool ShowZoneLabels;
+        public bool ShowBottomHud;
+        public bool ShowTechnicalSceneIds;
         public bool UsingMouseCursor;
         public Vector2 CursorLocalGui;
         public bool AllowBenchTp;
@@ -30,10 +33,52 @@ namespace SilksongCollectibleMap
         public bool RevealAllTerrain;
         public bool ShowUnvisitedCollectibles;
         public bool ShowScenePreviews;
+        public HoverPreviewMode HoverMode;
+        public bool ShowPinColorRings;
+        public bool HighValuePinPulse;
+        public bool HighlightUnexploredExits;
+        public bool ShowRoomConnectors;
+        public bool ShowBreadcrumbTrail;
+        public List<TrailPoint> BreadcrumbTrail;
+        public bool EnableWaypoint;
+        public bool HasWaypoint;
+        public float WaypointMx;
+        public float WaypointMy;
         public Action OnCenterHero;
         public Action OnCycleReveal;
         public Action OnCycleTeleport;
         public Action OnSwitchVanilla;
+    }
+
+    public struct MinimapRenderParams
+    {
+        public Camera HudCam;
+        public float HudPpu;
+        public float UiScale;
+        public TerrainAssetStore Assets;
+        public GameStateTracker Tracker;
+        public float MiniCamX;
+        public float MiniCamY;
+        public int CfgWidth;
+        public int CfgHeight;
+        public int CfgMarginX;
+        public int CfgMarginY;
+        public float CfgZoom;
+        public float CfgOpacity;
+        public MinimapAnchor Anchor;
+        public MinimapFrameStyle FrameStyle;
+        public MinimapMaskQuality MaskQuality;
+        public bool IsChineseUi;
+        public bool ShowTechnicalSceneIds;
+        public bool ShowRoomProgress;
+        public bool ShowPins;
+        public bool ShowPinColorRings;
+        public bool HighlightUnexploredExits;
+        public bool ShowBreadcrumbTrail;
+        public List<TrailPoint> BreadcrumbTrail;
+        public bool HasWaypoint;
+        public float WaypointMx;
+        public float WaypointMy;
     }
 
     public struct FullMapFrameResult
@@ -48,10 +93,8 @@ namespace SilksongCollectibleMap
 
     /// <summary>
     /// Native HudCamera WorldSpace Canvas renderer for Full Map, Quick Map, Corner Minimap,
-    /// and the Real-Render Hover Preview Card + Bottom HUD.
-    /// Places the Full Map behind Silksong's native Inv_Border_* (sortingOrder 50 vs 101)
-    /// so white silk filigree, Map title, and Zoom Out prompts naturally float ON TOP of the map,
-    /// while synchronizing alpha with Silksong's NestedFadeGroup for smooth open/close fades.
+    /// Real-Render Hover Preview Card, Bottom HUD, Breadcrumb Trail, Unexplored Exits,
+    /// Room Connectors, Category Color Rings, and Waypoint Compass.
     /// </summary>
     public sealed partial class NativeMapCanvas : IDisposable
     {
@@ -62,7 +105,9 @@ namespace SilksongCollectibleMap
             public GameObject Root;
             public RectTransform Rect;
             public Image Halo;
+            public Image Ring;
             public Image Icon;
+            public Image CheckBadge;
         }
 
         private sealed class LabelSlot
@@ -70,6 +115,13 @@ namespace SilksongCollectibleMap
             public GameObject Root;
             public RectTransform Rect;
             public Text Label;
+        }
+
+        private sealed class ImageSlot
+        {
+            public GameObject Root;
+            public RectTransform Rect;
+            public Image Img;
         }
 
         private sealed class OutlineBox
@@ -105,6 +157,35 @@ namespace SilksongCollectibleMap
             }
         }
 
+        private sealed class CornerBracketBox
+        {
+            public GameObject Root;
+            public readonly Image[] Arms = new Image[8]; // 4 corners x 2 bars (H & V)
+            private float _lastLen = -1f;
+            private float _lastThick = -1f;
+            private Color _lastColor = new Color(-1f, -1f, -1f, -1f);
+
+            public void SetStyle(float length, float thickness, Color color)
+            {
+                float l = Mathf.Max(6f, length);
+                float t = Mathf.Max(1.2f, thickness);
+                if (Mathf.Abs(l - _lastLen) > 0.1f || Mathf.Abs(t - _lastThick) > 0.05f)
+                {
+                    _lastLen = l;
+                    _lastThick = t;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        Arms[i].rectTransform.sizeDelta = (i % 2 == 0) ? new Vector2(l, t) : new Vector2(t, l);
+                    }
+                }
+                if (!ColorApproxEqual(_lastColor, color))
+                {
+                    _lastColor = color;
+                    for (int i = 0; i < 8; i++) Arms[i].color = color;
+                }
+            }
+        }
+
         private sealed class TerrainViewportWidget
         {
             public RectTransform ViewportRect;
@@ -112,10 +193,21 @@ namespace SilksongCollectibleMap
             public RawImage FogMaskImage;
             public SoftMask FogSoftMask;
             public bool SoftMaskAvailable;
+            public bool SoftMaskEnabled = true;
             public readonly List<RawImage> TileImages = new List<RawImage>();
+            public readonly List<SoftMaskable> TileMaskables = new List<SoftMaskable>();
+            public RectTransform ConnectorsLayer;
+            public readonly List<ImageSlot> ConnectorPool = new List<ImageSlot>();
+            public RectTransform TrailLayer;
+            public readonly List<ImageSlot> TrailPool = new List<ImageSlot>();
+            public RectTransform ExitsLayer;
+            public readonly List<ImageSlot> ExitPool = new List<ImageSlot>();
             public RectTransform LabelsLayer;
             public RectTransform PinsLayer;
             public readonly List<PinSlot> PinPool = new List<PinSlot>();
+            public Image WaypointImage;
+            public Image WaypointRing;
+            public Image WaypointArrow;
             public OutlineBox HoverRing;
             public Image CocoonImage;
             public Image HornetImage;
@@ -131,6 +223,13 @@ namespace SilksongCollectibleMap
         }
 
         private readonly GameObject _rootGo;
+        private readonly List<Texture2D> _ownedTextures = new List<Texture2D>();
+        private readonly List<Sprite> _ownedSprites = new List<Sprite>();
+        private Sprite _ringSprite;
+        private Sprite _glowDiscSprite;
+        private Sprite _checkBadgeSprite;
+        private Sprite _diamondSprite;
+        private Sprite _arrowSprite;
 
         // 4 native WorldSpace Canvases anchored to HudCamera
         private Canvas _fullCanvas;
@@ -145,7 +244,7 @@ namespace SilksongCollectibleMap
         private Text _hoveredRoomText;
         private RectTransform _hoveredRoomRect;
 
-        // Hover Preview Card (Real Room Snapshot OR HD Object Artwork)
+        // Hover Preview Card (Full Snapshot Card OR Compact Tooltip)
         private GameObject _hoverCardGo;
         private RectTransform _hoverCardRect;
         private Image _hoverCardBg;
@@ -162,7 +261,7 @@ namespace SilksongCollectibleMap
         private Text _hoverSubText;
         private Text _hoverHintText;
 
-        // Bottom HUD strip (directly under native Inv_Border_*)
+        // Bottom HUD strip
         private GameObject _bottomHudGo;
         private RectTransform _bottomHudRect;
         private Text _bottomStatsText;
@@ -174,16 +273,17 @@ namespace SilksongCollectibleMap
         private int _bottomBtnCachedFontSize = -1;
         private float _bottomBtnCachedScale = -1f;
 
-        // Vanilla toggle return button
+        // Vanilla toggle return button, Toast banner & Teleport arrival flash border
         private GameObject _backBtnGo;
         private RectTransform _backBtnRect;
         private Text _backBtnText;
 
-        // Toast banner
         private GameObject _toastGo;
         private RectTransform _toastRect;
         private OutlineBox _toastBorder;
         private Text _toastText;
+
+        private OutlineBox _arrivalFlashBox;
 
         // Quick Map & Corner Minimap
         private Canvas _quickCanvas;
@@ -195,12 +295,14 @@ namespace SilksongCollectibleMap
         private RectTransform _miniFrameRect;
         private Image _miniBg;
         private OutlineBox _miniBorder;
+        private CornerBracketBox _miniCornerBrackets;
         private TerrainViewportWidget _miniViewport;
         private RectTransform _miniCaptionBgRect;
         private Image _miniCaptionBg;
         private Text _miniCaptionText;
-        private string _lastMiniCaptionScene;
+        private string _lastMiniCaptionText;
         private int _lastMiniCaptionFontSize = -1;
+        private MinimapMaskQuality _lastMiniMaskQuality = MinimapMaskQuality.Balanced;
 
         private Font _font;
         private int _assetTileVersion;
@@ -217,6 +319,7 @@ namespace SilksongCollectibleMap
             UnityEngine.Object.DontDestroyOnLoad(_rootGo);
             _rootGo.layer = UiLayer;
 
+            BuildProceduralSprites();
             BuildFullMapCanvases();
             BuildQuickMapCanvas();
             BuildMinimapCanvas();
@@ -268,6 +371,7 @@ namespace SilksongCollectibleMap
             HideFullOverlayElements();
             if (_backBtnGo != null && _backBtnGo.activeSelf) _backBtnGo.SetActive(false);
             if (_toastGo != null && _toastGo.activeSelf) _toastGo.SetActive(false);
+            if (_arrivalFlashBox != null && _arrivalFlashBox.Root.activeSelf) _arrivalFlashBox.Root.SetActive(false);
             if (_fullCanvas != null && _fullCanvas.gameObject.activeSelf) _fullCanvas.gameObject.SetActive(false);
             if (_overlayCanvas != null && _overlayCanvas.gameObject.activeSelf) _overlayCanvas.gameObject.SetActive(false);
             if (_quickCanvas != null && _quickCanvas.gameObject.activeSelf) _quickCanvas.gameObject.SetActive(false);
@@ -275,7 +379,134 @@ namespace SilksongCollectibleMap
         }
 
         // =========================================================================
-        // CANVAS CONSTRUCTION
+        // PROCEDURAL CRISP UI SPRITES (RINGS, GLOW, CHECKMARK, DIAMOND, COMPASS ARROW)
+        // =========================================================================
+
+        private Sprite RegisterSprite(Texture2D tex)
+        {
+            var sp = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
+            _ownedTextures.Add(tex);
+            _ownedSprites.Add(sp);
+            return sp;
+        }
+
+        private void BuildProceduralSprites()
+        {
+            // 1. Smooth 32x32 ring for category halos & waypoint pulse
+            const int S = 32;
+            var ringTex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            float half = (S - 1) * 0.5f;
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    float r = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half));
+                    float dist = Mathf.Abs(r - 13.0f);
+                    float a = Mathf.Clamp01(1.85f - dist * 0.85f);
+                    ringTex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                }
+            }
+            ringTex.Apply();
+            _ringSprite = RegisterSprite(ringTex);
+
+            // 2. Soft 32x32 radial glow disc for silk breadcrumbs & high-value pulse halo
+            var discTex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    float r = Mathf.Sqrt((x - half) * (x - half) + (y - half) * (y - half)) / 14.5f;
+                    float a = Mathf.Clamp01(1f - r);
+                    discTex.SetPixel(x, y, new Color(1f, 1f, 1f, a * a));
+                }
+            }
+            discTex.Apply();
+            _glowDiscSprite = RegisterSprite(discTex);
+
+            // 3. Crisp 24x24 emerald checkmark badge for collected items
+            const int C = 24;
+            var chkTex = new Texture2D(C, C, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            float ch = (C - 1) * 0.5f;
+            Color greenBg = new Color(0.11f, 0.68f, 0.42f, 0.96f);
+            Color greenEdge = new Color(0.03f, 0.22f, 0.12f, 1f);
+            for (int y = 0; y < C; y++)
+            {
+                for (int x = 0; x < C; x++)
+                {
+                    float r = Mathf.Sqrt((x - ch) * (x - ch) + (y - ch) * (y - ch));
+                    if (r > 11.2f) { chkTex.SetPixel(x, y, Color.clear); continue; }
+                    // Checkmark segments in normalized [-1,1] space
+                    float nx = (x - ch) / 9f;
+                    float ny = (y - ch) / 9f;
+                    float d1 = DistToSegment(nx, ny, -0.52f, 0.02f, -0.14f, -0.38f);
+                    float d2 = DistToSegment(nx, ny, -0.14f, -0.38f, 0.56f, 0.42f);
+                    if (Mathf.Min(d1, d2) < 0.19f) chkTex.SetPixel(x, y, Color.white);
+                    else if (r > 9.4f) chkTex.SetPixel(x, y, greenEdge);
+                    else chkTex.SetPixel(x, y, greenBg);
+                }
+            }
+            chkTex.Apply();
+            _checkBadgeSprite = RegisterSprite(chkTex);
+
+            // 4. Crisp 24x24 diamond for unexplored exits & waypoint beacon
+            var diaTex = new Texture2D(C, C, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            for (int y = 0; y < C; y++)
+            {
+                for (int x = 0; x < C; x++)
+                {
+                    float d = Mathf.Abs(x - ch) + Mathf.Abs(y - ch);
+                    if (d <= 7.2f) diaTex.SetPixel(x, y, Color.white);
+                    else if (d <= 10.2f) diaTex.SetPixel(x, y, new Color(0.08f, 0.09f, 0.14f, 0.92f));
+                    else diaTex.SetPixel(x, y, Color.clear);
+                }
+            }
+            diaTex.Apply();
+            _diamondSprite = RegisterSprite(diaTex);
+
+            // 5. Crisp 24x24 upward-pointing compass arrow (rotated at runtime toward waypoint)
+            var arrTex = new Texture2D(C, C, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            for (int y = 0; y < C; y++)
+            {
+                for (int x = 0; x < C; x++)
+                {
+                    float nx = (x - ch) / 10f;
+                    float ny = (y - ch) / 10f; // +1 is tip (up)
+                    bool inside = ny <= 0.88f && ny >= -0.72f && Mathf.Abs(nx) <= (0.88f - ny) * 0.52f
+                        && !(ny < -0.25f && Mathf.Abs(nx) < (-0.25f - ny) * 0.85f);
+                    arrTex.SetPixel(x, y, inside ? Color.white : Color.clear);
+                }
+            }
+            arrTex.Apply();
+            _arrowSprite = RegisterSprite(arrTex);
+        }
+
+        private static float DistToSegment(float px, float py, float ax, float ay, float bx, float by)
+        {
+            float vx = bx - ax, vy = by - ay;
+            float wx = px - ax, wy = py - ay;
+            float lenSq = vx * vx + vy * vy;
+            float t = lenSq > 1e-6f ? Mathf.Clamp01((wx * vx + wy * vy) / lenSq) : 0f;
+            float dx = px - (ax + t * vx);
+            float dy = py - (ay + t * vy);
+            return Mathf.Sqrt(dx * dx + dy * dy);
+        }
+
+        private static Color GetCategoryRingColor(string cat, bool isBench)
+        {
+            if (isBench) return new Color(1.00f, 0.84f, 0.34f, 0.95f);
+            return cat switch
+            {
+                "core" => new Color(1.00f, 0.30f, 0.48f, 0.96f),
+                "relic" => new Color(0.76f, 0.48f, 1.00f, 0.95f),
+                "flea" => new Color(0.24f, 0.94f, 0.58f, 0.96f),
+                "rosary" => new Color(1.00f, 0.62f, 0.22f, 0.90f),
+                "shards" => new Color(0.32f, 0.80f, 1.00f, 0.90f),
+                _ => new Color(0.90f, 0.88f, 0.82f, 0.85f),
+            };
+        }
+
+        // =========================================================================
+        // CANVAS & VIEWPORT CONSTRUCTION
         // =========================================================================
 
         private Canvas CreateWorldCanvas(string name, string sortingLayer, int sortingOrder, out CanvasGroup group)
@@ -301,7 +532,13 @@ namespace SilksongCollectibleMap
             return c;
         }
 
-        private TerrainViewportWidget CreateViewportWidget(Transform parent, string name, bool withLabelsAndCrosshair, SoftMask.DownSamplingRate maskDownSampling)
+        private TerrainViewportWidget CreateViewportWidget(
+            Transform parent,
+            string name,
+            bool withLabelsAndCrosshair,
+            bool withConnectors,
+            bool withWaypointArrow,
+            SoftMask.DownSamplingRate maskDownSampling)
         {
             var w = new TerrainViewportWidget();
 
@@ -323,14 +560,30 @@ namespace SilksongCollectibleMap
                 w.FogSoftMask.alpha = 1f;
                 w.FogSoftMask.softness = 0f;
                 w.SoftMaskAvailable = true;
+                w.SoftMaskEnabled = true;
             }
             catch
             {
-                // Graceful fallback if SoftMask shader/component is unavailable in a future patch
                 w.FogMaskImage.enabled = false;
                 w.FogSoftMask = null;
                 w.SoftMaskAvailable = false;
+                w.SoftMaskEnabled = false;
             }
+
+            if (withConnectors)
+            {
+                var conGo = CreateUiChild(vpGo.transform, "ConnectorsLayer");
+                w.ConnectorsLayer = conGo.GetComponent<RectTransform>();
+                StretchFull(w.ConnectorsLayer);
+            }
+
+            var trailGo = CreateUiChild(vpGo.transform, "TrailLayer");
+            w.TrailLayer = trailGo.GetComponent<RectTransform>();
+            StretchFull(w.TrailLayer);
+
+            var exitsGo = CreateUiChild(vpGo.transform, "ExitsLayer");
+            w.ExitsLayer = exitsGo.GetComponent<RectTransform>();
+            StretchFull(w.ExitsLayer);
 
             if (withLabelsAndCrosshair)
             {
@@ -345,6 +598,21 @@ namespace SilksongCollectibleMap
 
             w.HoverRing = CreateOutlineBox(w.PinsLayer, "HoverRing");
             w.HoverRing.Root.SetActive(false);
+
+            w.WaypointRing = CreateSpriteImage(w.PinsLayer, "WaypointRing");
+            w.WaypointRing.sprite = _ringSprite;
+            w.WaypointRing.gameObject.SetActive(false);
+
+            w.WaypointImage = CreateSpriteImage(w.PinsLayer, "WaypointBeacon");
+            w.WaypointImage.sprite = _diamondSprite;
+            w.WaypointImage.gameObject.SetActive(false);
+
+            if (withWaypointArrow)
+            {
+                w.WaypointArrow = CreateSpriteImage(w.PinsLayer, "WaypointArrow");
+                w.WaypointArrow.sprite = _arrowSprite;
+                w.WaypointArrow.gameObject.SetActive(false);
+            }
 
             w.CocoonImage = CreateSpriteImage(w.PinsLayer, "Cocoon");
             w.CocoonImage.gameObject.SetActive(false);
@@ -364,7 +632,7 @@ namespace SilksongCollectibleMap
         }
 
         // =========================================================================
-        // PER-FRAME SYNC HELPERS (DIRTY-CHECKED TO AVOID UNNECESSARY CANVAS REBUILDS)
+        // PER-FRAME SYNC HELPERS & SHARED OVERLAY LAYER RENDERERS
         // =========================================================================
 
         private static void SyncCanvasToHudCamera(Canvas canvas, Camera hudCam, float zPos, float hudPpu)
@@ -400,6 +668,7 @@ namespace SilksongCollectibleMap
                 if (w.TileImages[i] != null) UnityEngine.Object.Destroy(w.TileImages[i].gameObject);
             }
             w.TileImages.Clear();
+            w.TileMaskables.Clear();
 
             w.FogMaskImage.texture = assets.FogMaskTexture;
 
@@ -411,16 +680,39 @@ namespace SilksongCollectibleMap
                 ri.texture = tile.Texture;
                 ri.color = Color.white;
                 ri.raycastTarget = false;
+                SoftMaskable sm = null;
                 if (w.SoftMaskAvailable)
                 {
-                    var sm = go.AddComponent<SoftMaskable>();
+                    sm = go.AddComponent<SoftMaskable>();
                     sm.useStencil = false;
+                    sm.enabled = w.SoftMaskEnabled;
                 }
                 w.TileImages.Add(ri);
+                w.TileMaskables.Add(sm);
             }
 
             w.BoundTileVersion = _assetTileVersion;
             w.LastCamX = float.NaN;
+        }
+
+        private static void ApplySoftMaskMode(TerrainViewportWidget w, bool enableSoftMask, SoftMask.DownSamplingRate rate)
+        {
+            if (!w.SoftMaskAvailable || w.FogSoftMask == null) return;
+            if (w.SoftMaskEnabled != enableSoftMask)
+            {
+                w.SoftMaskEnabled = enableSoftMask;
+                w.FogSoftMask.enabled = enableSoftMask;
+                w.FogMaskImage.enabled = enableSoftMask;
+                for (int i = 0; i < w.TileMaskables.Count; i++)
+                {
+                    if (w.TileMaskables[i] != null) w.TileMaskables[i].enabled = enableSoftMask;
+                }
+                w.LastCamX = float.NaN;
+            }
+            if (enableSoftMask && w.FogSoftMask.downSamplingRate != rate)
+            {
+                w.FogSoftMask.downSamplingRate = rate;
+            }
         }
 
         private bool UpdateTerrainTiles(TerrainViewportWidget w, TerrainAssetStore assets, float camX, float camY, float effZoom, float alpha)
@@ -472,12 +764,13 @@ namespace SilksongCollectibleMap
             w.FogMaskImage.uvRect = new Rect(cx0 / imgW, 1f - (cy1 / imgH), (cx1 - cx0) / imgW, (cy1 - cy0) / imgH);
 
             float clampedAlpha = Mathf.Clamp01(alpha);
-            if (w.SoftMaskAvailable && w.FogSoftMask != null)
+            bool usingSoftMask = w.SoftMaskAvailable && w.SoftMaskEnabled && w.FogSoftMask != null;
+            if (usingSoftMask)
             {
                 w.FogSoftMask.alpha = clampedAlpha;
             }
 
-            Color tileTint = w.SoftMaskAvailable ? Color.white : new Color(1f, 1f, 1f, clampedAlpha);
+            Color tileTint = usingSoftMask ? Color.white : new Color(1f, 1f, 1f, clampedAlpha);
             for (int i = 0; i < assets.Tiles.Count && i < w.TileImages.Count; i++)
             {
                 var tile = assets.Tiles[i];
@@ -499,21 +792,191 @@ namespace SilksongCollectibleMap
             return true;
         }
 
+        private void UpdateRoomConnectors(TerrainViewportWidget w, GameStateTracker tracker, bool show, float camX, float camY, float effZoom, float s)
+        {
+            if (w.ConnectorsLayer == null) return;
+            int used = 0;
+            if (show && tracker.RoomConnectors.Count > 0)
+            {
+                Vector2 vp = w.ViewportRect.sizeDelta;
+                float cullX = vp.x * 0.5f + 80f * s;
+                float cullY = vp.y * 0.5f + 80f * s;
+                float thick = Mathf.Max(1.2f, 1.8f * s);
+                Color lineCol = new Color(0.76f, 0.90f, 1.00f, 0.42f);
+                var edges = tracker.RoomConnectors;
+                for (int i = 0; i < edges.Count; i++)
+                {
+                    var e = edges[i];
+                    float ax = (e.Ax - camX) * effZoom;
+                    float ay = (camY - e.Ay) * effZoom;
+                    float bx = (e.Bx - camX) * effZoom;
+                    float by = (camY - e.By) * effZoom;
+                    if ((ax < -cullX && bx < -cullX) || (ax > cullX && bx > cullX) ||
+                        (ay < -cullY && by < -cullY) || (ay > cullY && by > cullY))
+                        continue;
+
+                    float dx = bx - ax, dy = by - ay;
+                    float len = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (len < 3f * s) continue;
+
+                    var slot = AcquireImageSlot(w.ConnectorPool, w.ConnectorsLayer, "Conn", used++, null);
+                    SetRectIfChanged(slot.Rect, new Vector2((ax + bx) * 0.5f, (ay + by) * 0.5f), new Vector2(len, thick));
+                    slot.Rect.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dy, dx) * Mathf.Rad2Deg);
+                    SetColorIfChanged(slot.Img, lineCol);
+                }
+            }
+            HideUnusedImages(w.ConnectorPool, used);
+        }
+
+        private void UpdateBreadcrumbTrail(TerrainViewportWidget w, List<TrailPoint> trail, bool show, float camX, float camY, float effZoom, float dotBasePx, float alpha)
+        {
+            int used = 0;
+            if (show && trail != null && trail.Count > 0)
+            {
+                Vector2 vp = w.ViewportRect.sizeDelta;
+                float cullX = vp.x * 0.5f + 16f;
+                float cullY = vp.y * 0.5f + 16f;
+                int cnt = trail.Count;
+                for (int i = 0; i < cnt; i++)
+                {
+                    var pt = trail[i];
+                    float vx = (pt.Mx - camX) * effZoom;
+                    float vy = (camY - pt.My) * effZoom;
+                    if (Mathf.Abs(vx) > cullX || Mathf.Abs(vy) > cullY) continue;
+
+                    float frac = (float)(i + 1) / cnt; // 0..1 oldest -> newest
+                    float sz = dotBasePx * Mathf.Lerp(0.65f, 1.30f, frac);
+                    Color col = Color.Lerp(
+                        new Color(0.75f, 0.85f, 1.00f, 0.25f * alpha),
+                        new Color(1.00f, 0.90f, 0.58f, 0.92f * alpha),
+                        frac);
+
+                    var slot = AcquireImageSlot(w.TrailPool, w.TrailLayer, "Trail", used++, _glowDiscSprite);
+                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(sz, sz));
+                    SetColorIfChanged(slot.Img, col);
+                }
+            }
+            HideUnusedImages(w.TrailPool, used);
+        }
+
+        private void UpdateUnexploredExits(TerrainViewportWidget w, GameStateTracker tracker, bool show, float camX, float camY, float effZoom, float markerPx, float alpha, bool animatePulse)
+        {
+            int used = 0;
+            if (show && tracker.UnexploredExits.Count > 0)
+            {
+                Vector2 vp = w.ViewportRect.sizeDelta;
+                float cullX = vp.x * 0.5f + markerPx;
+                float cullY = vp.y * 0.5f + markerPx;
+                float pulse = animatePulse ? (1f + Mathf.Sin(Time.unscaledTime * 5.2f) * 0.18f) : 1f;
+                float sz = markerPx * pulse;
+                Color exitCol = new Color(0.35f, 0.96f, 1.00f, (animatePulse ? (0.72f + Mathf.Sin(Time.unscaledTime * 5.2f) * 0.22f) : 0.86f) * alpha);
+                Color doorCol = new Color(1.00f, 0.80f, 0.32f, exitCol.a);
+
+                var exits = tracker.UnexploredExits;
+                for (int i = 0; i < exits.Count; i++)
+                {
+                    var ex = exits[i];
+                    float vx = (ex.Mx - camX) * effZoom;
+                    float vy = (camY - ex.My) * effZoom;
+                    if (Mathf.Abs(vx) > cullX || Mathf.Abs(vy) > cullY) continue;
+
+                    var slot = AcquireImageSlot(w.ExitPool, w.ExitsLayer, "Exit", used++, _diamondSprite);
+                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(sz, sz));
+                    SetColorIfChanged(slot.Img, ex.IsDoor ? doorCol : exitCol);
+                }
+            }
+            HideUnusedImages(w.ExitPool, used);
+        }
+
+        private void UpdateWaypointMarker(TerrainViewportWidget w, bool hasWaypoint, float wpMx, float wpMy, float camX, float camY, float effZoom, float sizePx, float alpha, bool clampEdgeArrow, bool animatePulse)
+        {
+            if (!hasWaypoint)
+            {
+                if (w.WaypointImage.gameObject.activeSelf) w.WaypointImage.gameObject.SetActive(false);
+                if (w.WaypointRing.gameObject.activeSelf) w.WaypointRing.gameObject.SetActive(false);
+                if (w.WaypointArrow != null && w.WaypointArrow.gameObject.activeSelf) w.WaypointArrow.gameObject.SetActive(false);
+                return;
+            }
+
+            Vector2 vp = w.ViewportRect.sizeDelta;
+            float halfW = vp.x * 0.5f;
+            float halfH = vp.y * 0.5f;
+            float vx = (wpMx - camX) * effZoom;
+            float vy = (camY - wpMy) * effZoom;
+            bool inside = Mathf.Abs(vx) <= halfW - 6f && Mathf.Abs(vy) <= halfH - 6f;
+
+            float pulse = animatePulse ? (1f + Mathf.Sin(Time.unscaledTime * 5.5f) * 0.15f) : 1f;
+            Color gold = new Color(1.00f, 0.86f, 0.30f, alpha);
+            Color ringCol = new Color(1.00f, 0.78f, 0.22f, 0.85f * alpha);
+
+            if (inside || !clampEdgeArrow)
+            {
+                bool vis = Mathf.Abs(vx) <= halfW + sizePx && Mathf.Abs(vy) <= halfH + sizePx;
+                if (w.WaypointImage.gameObject.activeSelf != vis) w.WaypointImage.gameObject.SetActive(vis);
+                if (w.WaypointRing.gameObject.activeSelf != vis) w.WaypointRing.gameObject.SetActive(vis);
+                if (w.WaypointArrow != null && w.WaypointArrow.gameObject.activeSelf) w.WaypointArrow.gameObject.SetActive(false);
+                if (vis)
+                {
+                    SetRectIfChanged(w.WaypointImage.rectTransform, new Vector2(vx, vy), new Vector2(sizePx, sizePx));
+                    SetColorIfChanged(w.WaypointImage, gold);
+                    float rsz = sizePx * 1.65f * pulse;
+                    SetRectIfChanged(w.WaypointRing.rectTransform, new Vector2(vx, vy), new Vector2(rsz, rsz));
+                    SetColorIfChanged(w.WaypointRing, ringCol);
+                }
+            }
+            else
+            {
+                if (w.WaypointImage.gameObject.activeSelf) w.WaypointImage.gameObject.SetActive(false);
+                if (w.WaypointRing.gameObject.activeSelf) w.WaypointRing.gameObject.SetActive(false);
+                if (w.WaypointArrow != null)
+                {
+                    if (!w.WaypointArrow.gameObject.activeSelf) w.WaypointArrow.gameObject.SetActive(true);
+                    float pad = sizePx * 0.75f;
+                    float limX = Mathf.Max(8f, halfW - pad);
+                    float limY = Mathf.Max(8f, halfH - pad);
+                    float sx = Mathf.Abs(vx) > 0.001f ? limX / Mathf.Abs(vx) : float.MaxValue;
+                    float sy = Mathf.Abs(vy) > 0.001f ? limY / Mathf.Abs(vy) : float.MaxValue;
+                    float k = Mathf.Min(sx, sy);
+                    float ax = vx * k;
+                    float ay = vy * k;
+                    float angleDeg = Mathf.Atan2(vy, vx) * Mathf.Rad2Deg - 90f; // arrow sprite points +Y
+                    SetRectIfChanged(w.WaypointArrow.rectTransform, new Vector2(ax, ay), new Vector2(sizePx * 1.05f, sizePx * 1.05f));
+                    w.WaypointArrow.rectTransform.localRotation = Quaternion.Euler(0f, 0f, angleDeg);
+                    SetColorIfChanged(w.WaypointArrow, gold);
+                }
+            }
+        }
+
         private PinSlot AcquirePinSlot(TerrainViewportWidget w, int index)
         {
             while (w.PinPool.Count <= index)
             {
                 var root = CreateUiChild(w.PinsLayer, $"Pin_{w.PinPool.Count}");
                 var rt = root.GetComponent<RectTransform>();
+
                 var haloGo = CreateUiChild(root.transform, "Halo");
                 var halo = haloGo.AddComponent<Image>();
-                halo.color = new Color(0.02f, 0.02f, 0.03f, 0.45f);
+                halo.sprite = _glowDiscSprite;
+                halo.color = new Color(0.02f, 0.02f, 0.03f, 0.55f);
                 halo.raycastTarget = false;
                 StretchFull(halo.rectTransform);
 
+                var ringGo = CreateUiChild(root.transform, "Ring");
+                var ring = ringGo.AddComponent<Image>();
+                ring.sprite = _ringSprite;
+                ring.raycastTarget = false;
+                ring.gameObject.SetActive(false);
+
                 var icon = CreateSpriteImage(root.transform, "Icon");
                 StretchFull(icon.rectTransform);
-                w.PinPool.Add(new PinSlot { Root = root, Rect = rt, Halo = halo, Icon = icon });
+
+                var chkGo = CreateUiChild(root.transform, "CheckBadge");
+                var chk = chkGo.AddComponent<Image>();
+                chk.sprite = _checkBadgeSprite;
+                chk.raycastTarget = false;
+                chk.gameObject.SetActive(false);
+
+                w.PinPool.Add(new PinSlot { Root = root, Rect = rt, Halo = halo, Ring = ring, Icon = icon, CheckBadge = chk });
             }
             var slot = w.PinPool[index];
             if (!slot.Root.activeSelf) slot.Root.SetActive(true);
@@ -525,6 +988,29 @@ namespace SilksongCollectibleMap
             for (int i = usedCount; i < w.PinPool.Count; i++)
             {
                 if (w.PinPool[i].Root.activeSelf) w.PinPool[i].Root.SetActive(false);
+            }
+        }
+
+        private static ImageSlot AcquireImageSlot(List<ImageSlot> pool, Transform parent, string prefix, int index, Sprite sprite)
+        {
+            while (pool.Count <= index)
+            {
+                var go = CreateUiChild(parent, $"{prefix}_{pool.Count}");
+                var img = go.AddComponent<Image>();
+                img.raycastTarget = false;
+                if (sprite != null) img.sprite = sprite;
+                pool.Add(new ImageSlot { Root = go, Rect = go.GetComponent<RectTransform>(), Img = img });
+            }
+            var slot = pool[index];
+            if (!slot.Root.activeSelf) slot.Root.SetActive(true);
+            return slot;
+        }
+
+        private static void HideUnusedImages(List<ImageSlot> pool, int usedCount)
+        {
+            for (int i = usedCount; i < pool.Count; i++)
+            {
+                if (pool[i].Root.activeSelf) pool[i].Root.SetActive(false);
             }
         }
 
@@ -631,9 +1117,9 @@ namespace SilksongCollectibleMap
 
         private void HideFullOverlayElements()
         {
-            if (_hoverCardGo.activeSelf) _hoverCardGo.SetActive(false);
-            if (_bottomHudGo.activeSelf) _bottomHudGo.SetActive(false);
-            if (_hoveredRoomText.gameObject.activeSelf) _hoveredRoomText.gameObject.SetActive(false);
+            if (_hoverCardGo != null && _hoverCardGo.activeSelf) _hoverCardGo.SetActive(false);
+            if (_bottomHudGo != null && _bottomHudGo.activeSelf) _bottomHudGo.SetActive(false);
+            if (_hoveredRoomText != null && _hoveredRoomText.gameObject.activeSelf) _hoveredRoomText.gameObject.SetActive(false);
         }
 
         // =========================================================================
@@ -760,9 +1246,47 @@ namespace SilksongCollectibleMap
             };
         }
 
+        private static CornerBracketBox CreateCornerBracketBox(Transform parent, string name)
+        {
+            var root = CreateUiChild(parent, name);
+            var rt = root.GetComponent<RectTransform>();
+            StretchFull(rt);
+
+            var box = new CornerBracketBox { Root = root };
+            Vector2[] corners =
+            {
+                new Vector2(0f, 1f), // TL
+                new Vector2(1f, 1f), // TR
+                new Vector2(0f, 0f), // BL
+                new Vector2(1f, 0f), // BR
+            };
+            for (int c = 0; c < 4; c++)
+            {
+                for (int hv = 0; hv < 2; hv++)
+                {
+                    var ago = CreateUiChild(root.transform, $"Corner_{c}_{hv}");
+                    var art = ago.GetComponent<RectTransform>();
+                    art.anchorMin = corners[c];
+                    art.anchorMax = corners[c];
+                    art.pivot = corners[c];
+                    art.anchoredPosition = Vector2.zero;
+                    var img = ago.AddComponent<Image>();
+                    img.raycastTarget = false;
+                    box.Arms[c * 2 + hv] = img;
+                }
+            }
+            return box;
+        }
+
         public void Dispose()
         {
             if (_rootGo != null) UnityEngine.Object.Destroy(_rootGo);
+            for (int i = 0; i < _ownedSprites.Count; i++)
+                if (_ownedSprites[i] != null) UnityEngine.Object.Destroy(_ownedSprites[i]);
+            _ownedSprites.Clear();
+            for (int i = 0; i < _ownedTextures.Count; i++)
+                if (_ownedTextures[i] != null) UnityEngine.Object.Destroy(_ownedTextures[i]);
+            _ownedTextures.Clear();
             GC.SuppressFinalize(this);
         }
     }
