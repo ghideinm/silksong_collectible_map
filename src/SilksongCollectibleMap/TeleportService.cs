@@ -42,13 +42,6 @@ namespace SilksongCollectibleMap
             ToastExpireTime = Time.unscaledTime + seconds;
         }
 
-        public bool CanTeleport(MapPinTarget target, TeleportMode mode)
-        {
-            if (mode == TeleportMode.Off) return false;
-            if (mode == TeleportMode.BenchesOnly) return target.IsBench;
-            return true;
-        }
-
         public void RequestTeleport(MapPinTarget target, float invulnSeconds, Action onBeforeTransition)
         {
             if (IsTeleporting) return;

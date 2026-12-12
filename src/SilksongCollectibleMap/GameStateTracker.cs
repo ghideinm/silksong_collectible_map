@@ -36,6 +36,9 @@ namespace SilksongCollectibleMap
 
         // Reflection caches
         private readonly Dictionary<string, MemberInfo> _pdMemberCache = new Dictionary<string, MemberInfo>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<Type, (FieldInfo Scenes, FieldInfo List)> _persistContainerFields = new Dictionary<Type, (FieldInfo, FieldInfo)>();
+        private readonly Dictionary<Type, (FieldInfo SceneName, FieldInfo Id, FieldInfo Value)> _persistItemFields = new Dictionary<Type, (FieldInfo, FieldInfo, FieldInfo)>();
+        private readonly Dictionary<Type, (FieldInfo SceneName, FieldInfo Id, FieldInfo HitsLeft)> _geoRockEntryFields = new Dictionary<Type, (FieldInfo, FieldInfo, FieldInfo)>();
         private FieldInfo _sdBoolsField;
         private FieldInfo _sdIntsField;
         private FieldInfo _sdGeoRocksField;
@@ -65,6 +68,7 @@ namespace SilksongCollectibleMap
 
         // Cached visible pins for rendering & cursor snapping
         public List<MapPinTarget> VisiblePins { get; } = new List<MapPinTarget>(256);
+        public int PinsVersion { get; private set; }
 
         public GameStateTracker(TerrainAssetStore assets, ManualLogSource log = null)
         {
@@ -443,12 +447,15 @@ namespace SilksongCollectibleMap
                     VisiblePins.Add(new MapPinTarget
                     {
                         IsBench = true,
+                        Key = bench.PreviewKey ?? PreviewCaptureService.MakeKey(r.RawScene, true, bench.Name, bench.Lx, bench.Ly),
                         RawScene = r.RawScene,
                         SceneLower = r.SceneLower,
                         EntryGate = r.EntryGate,
                         Title = "长椅 (RestBench)",
                         Subtitle = $"{r.Zh} · {r.RawScene}",
                         Cat = "bench",
+                        Lx = bench.Lx,
+                        Ly = bench.Ly,
                         Mx = bench.Mx,
                         My = bench.My,
                         SafeX = bench.SafeX,
@@ -497,10 +504,15 @@ namespace SilksongCollectibleMap
                 bool isVisited = rid >= 0 && rid < rCount && RoomVisited[rid];
 
                 bool visOk;
-                if (revealAllTerrain || ignoreZoneMapForCollectibles)
+                if (revealAllTerrain)
                 {
-                    // Full-reveal or ignore-zone-map cheat ON
-                    visOk = showUnvisitedCollectibles || revealAllTerrain || ignoreZoneMapForCollectibles || isVisited;
+                    // Full-map reveal cheat ON
+                    visOk = true;
+                }
+                else if (ignoreZoneMapForCollectibles)
+                {
+                    // Ignore zone map ownership, while still honoring showUnvisitedCollectibles vs visited room
+                    visOk = showUnvisitedCollectibles || isVisited;
                 }
                 else if (showUnvisitedCollectibles)
                 {
@@ -532,12 +544,15 @@ namespace SilksongCollectibleMap
                 VisiblePins.Add(new MapPinTarget
                 {
                     IsBench = false,
+                    Key = it.PreviewKey ?? PreviewCaptureService.MakeKey(it.RawScene, false, string.IsNullOrEmpty(it.Go) ? it.Name : it.Go, it.Lx, it.Ly),
                     RawScene = it.RawScene,
                     SceneLower = it.SceneLower,
                     EntryGate = gate,
                     Title = displayName,
                     Subtitle = $"{catZh} · {zhZone} ({it.RawScene})",
                     Cat = it.Cat,
+                    Lx = it.Lx,
+                    Ly = it.Ly,
                     Mx = it.Mx,
                     My = it.My,
                     SafeX = it.SafeX,
@@ -552,6 +567,7 @@ namespace SilksongCollectibleMap
             RemFlea = cFlea;
             RemRosary = cRosary;
             RemShards = cShards;
+            PinsVersion++;
         }
 
         private string ResolveLocalizedItemName(ItemRecord it)
@@ -667,31 +683,51 @@ namespace SilksongCollectibleMap
                 {
                     if (entry == null) continue;
                     var et = entry.GetType();
-                    string sc = (et.GetField("sceneName")?.GetValue(entry) as string ?? "").ToLowerInvariant();
-                    string id = et.GetField("id")?.GetValue(entry) as string ?? "";
-                    object hl = et.GetField("hitsLeft")?.GetValue(entry);
+                    if (!_geoRockEntryFields.TryGetValue(et, out var gf))
+                    {
+                        gf = (et.GetField("sceneName"), et.GetField("id"), et.GetField("hitsLeft"));
+                        _geoRockEntryFields[et] = gf;
+                    }
+                    string sc = (gf.SceneName?.GetValue(entry) as string ?? "").ToLowerInvariant();
+                    string id = gf.Id?.GetValue(entry) as string ?? "";
+                    object hl = gf.HitsLeft?.GetValue(entry);
                     if (!string.IsNullOrEmpty(sc) && !string.IsNullOrEmpty(id) && hl is int h)
                         _geoRockSnap[(sc, id)] = h;
                 }
             }
         }
 
-        private static void FillPersistentSnapshot(object collection, Action<string, string, object> onItem)
+        private void FillPersistentSnapshot(object collection, Action<string, string, object> onItem)
         {
             if (collection == null) return;
             var ct = collection.GetType();
             const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-            FieldInfo scenesField = null;
-            FieldInfo listField = null;
-            for (var cur = ct; cur != null; cur = cur.BaseType)
+            if (!_persistContainerFields.TryGetValue(ct, out var cf))
             {
-                scenesField ??= cur.GetField("scenes", BF);
-                listField ??= cur.GetField("serializedList", BF);
+                FieldInfo scenesField = null;
+                FieldInfo listField = null;
+                for (var cur = ct; cur != null; cur = cur.BaseType)
+                {
+                    scenesField ??= cur.GetField("scenes", BF);
+                    listField ??= cur.GetField("serializedList", BF);
+                }
+                cf = (scenesField, listField);
+                _persistContainerFields[ct] = cf;
+            }
+
+            (FieldInfo SceneName, FieldInfo Id, FieldInfo Value) GetItemFields(Type it)
+            {
+                if (!_persistItemFields.TryGetValue(it, out var f))
+                {
+                    f = (it.GetField("SceneName", BF), it.GetField("ID", BF), it.GetField("Value", BF));
+                    _persistItemFields[it] = f;
+                }
+                return f;
             }
 
             bool populated = false;
-            if (scenesField?.GetValue(collection) is IDictionary sceneDict && sceneDict.Count > 0)
+            if (cf.Scenes?.GetValue(collection) is IDictionary sceneDict && sceneDict.Count > 0)
             {
                 foreach (DictionaryEntry scEntry in sceneDict)
                 {
@@ -703,7 +739,7 @@ namespace SilksongCollectibleMap
                             string id = idEntry.Key as string ?? "";
                             var itemObj = idEntry.Value;
                             if (itemObj == null) continue;
-                            var val = itemObj.GetType().GetField("Value", BF)?.GetValue(itemObj);
+                            var val = GetItemFields(itemObj.GetType()).Value?.GetValue(itemObj);
                             onItem(sc, id, val);
                             populated = true;
                         }
@@ -711,15 +747,15 @@ namespace SilksongCollectibleMap
                 }
             }
 
-            if (!populated && listField?.GetValue(collection) is IEnumerable serList)
+            if (!populated && cf.List?.GetValue(collection) is IEnumerable serList)
             {
                 foreach (var itemObj in serList)
                 {
                     if (itemObj == null) continue;
-                    var it = itemObj.GetType();
-                    string sc = (it.GetField("SceneName", BF)?.GetValue(itemObj) as string ?? "").ToLowerInvariant();
-                    string id = it.GetField("ID", BF)?.GetValue(itemObj) as string ?? "";
-                    var val = it.GetField("Value", BF)?.GetValue(itemObj);
+                    var f = GetItemFields(itemObj.GetType());
+                    string sc = (f.SceneName?.GetValue(itemObj) as string ?? "").ToLowerInvariant();
+                    string id = f.Id?.GetValue(itemObj) as string ?? "";
+                    var val = f.Value?.GetValue(itemObj);
                     if (!string.IsNullOrEmpty(sc) && !string.IsNullOrEmpty(id))
                         onItem(sc, id, val);
                 }
@@ -839,36 +875,6 @@ namespace SilksongCollectibleMap
             if (mem is FieldInfo fi) return fi.GetValue(pd);
             if (mem is PropertyInfo pi) return pi.GetValue(pd);
             return null;
-        }
-
-        /// <summary>
-        /// Draws any Unity Sprite directly in OnGUI (works even on non-readable GPU sprite atlases!).
-        /// </summary>
-        public static void DrawSpriteGUI(Rect rect, Sprite sprite, Color tint)
-        {
-            if (sprite == null || sprite.texture == null) return;
-            Texture2D tex = sprite.texture;
-            Rect tr = sprite.textureRect;
-            Rect uv = new Rect(tr.x / tex.width, tr.y / tex.height, tr.width / tex.width, tr.height / tex.height);
-
-            // Preserve sprite aspect ratio inside target square rect
-            float aspect = tr.width / Mathf.Max(1f, tr.height);
-            Rect dst = rect;
-            if (aspect > 1.02f)
-            {
-                float nh = rect.width / aspect;
-                dst = new Rect(rect.x, rect.y + (rect.height - nh) * 0.5f, rect.width, nh);
-            }
-            else if (aspect < 0.98f)
-            {
-                float nw = rect.height * aspect;
-                dst = new Rect(rect.x + (rect.width - nw) * 0.5f, rect.y, nw, rect.height);
-            }
-
-            Color prev = GUI.color;
-            GUI.color = tint;
-            GUI.DrawTextureWithTexCoords(dst, tex, uv, true);
-            GUI.color = prev;
         }
 
         // --- Procedural 32x32 fallback sprites ---
