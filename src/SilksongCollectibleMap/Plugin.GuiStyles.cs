@@ -34,10 +34,16 @@ namespace SilksongCollectibleMap
                 string u = name.ToUpperInvariant();
                 if (u.Contains("LEGACY") || u.Contains("ARIAL") || u.Contains("DEJAVU")) return -100;
                 if (u.Contains("LXGW") || u.Contains("WENKAI")) return 100;
-                if (u.Contains("SC") || u.Contains("HANS") || u.Contains("CHS") || u.Contains("GB") || u.Contains("SIM")) return 90;
+                if (u.Contains("PINGFANG") || u.Contains("SOURCEHAN") || u.Contains("SOURCE HAN") ||
+                    ((u.Contains("NOTOSANS") || u.Contains("NOTO SANS")) && (u.Contains("CJK") || u.Contains("SC") || u.Contains("CN") || u.Contains("HANS"))))
+                    return 95;
+                if (u.Contains("YAHEI") || u.Contains("MSYH") || name.Contains("雅黑")) return 92;
+                if (u.Contains("DENGXIAN") || name.Contains("等线") || u.Contains("SIMHEI") || name.Contains("黑体")) return 86;
+                if (u.Contains("SIMSUN") || u.Contains("FANGSONG") || u.Contains("KAITI") || name.Contains("宋体")) return 50;
+                if (u.Contains("SC") || u.Contains("HANS") || u.Contains("CHS") || u.Contains("GB") || u.Contains("SIM")) return 85;
                 if (u.Contains("CN") || u.Contains("ZH")) return 80;
-                if (u.Contains("CJK") && !u.Contains("TC") && !u.Contains("JP") && !u.Contains("KR")) return 60;
-                if (u.Contains("TC") || u.Contains("HANT") || u.Contains("NOTOSERIF")) return 20;
+                if (u.Contains("CJK") && !u.Contains("TC") && !u.Contains("JP") && !u.Contains("KR")) return 65;
+                if (u.Contains("JHENGHEI") || u.Contains("TC") || u.Contains("HANT") || u.Contains("NOTOSERIF")) return 25;
                 return 0;
             }
 

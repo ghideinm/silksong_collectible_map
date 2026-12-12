@@ -15,7 +15,7 @@ namespace SilksongCollectibleMap
     /// <summary>
     /// Pure-C# cross-platform (Windows / Proton / Linux) offline Addressables bundle extractor
     /// and runtime terrain pack builder.
-    /// Produces terrain_full.png, room_owner.rle, and terrain_index.json directly on a background thread.
+    /// Produces tiled terrain_{scale}x_*.png, room_owner.rle, and terrain_index.json directly on a background thread.
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
