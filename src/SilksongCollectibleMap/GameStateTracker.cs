@@ -1,0 +1,1002 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx.Logging;
+using UnityEngine;
+
+namespace SilksongCollectibleMap
+{
+    /// <summary>
+    /// Tracks all live game state (visited/mapped scenes, zone map ownership via GameMap.HasMapForScene,
+    /// vanilla bench/cocoon pins, Act 1/2/3 stage, collectible picked-up status, native Sprite atlas,
+    /// and real-time Hornet &amp; Silk Cocoon map coordinates).
+    /// </summary>
+    public sealed class GameStateTracker : IDisposable
+    {
+        private readonly TerrainAssetStore _assets;
+        private readonly ManualLogSource _log;
+        private readonly List<Texture2D> _ownedTextures = new List<Texture2D>();
+        private readonly List<Sprite> _ownedSprites = new List<Sprite>();
+
+        // Per-room live flags (length = Index.Rooms.Count)
+        public bool[] RoomHasZoneMap { get; private set; }
+        public bool[] RoomVisited { get; private set; }
+        public bool[] RoomBright { get; private set; }
+
+        // Live scene sets (case-insensitive)
+        private readonly HashSet<string> _visitedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _mappedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _benchEncSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // SceneData snapshots
+        private readonly Dictionary<(string, string), bool> _pBoolSnap = new Dictionary<(string, string), bool>();
+        private readonly Dictionary<(string, string), int> _pIntSnap = new Dictionary<(string, string), int>();
+        private readonly Dictionary<(string, string), int> _geoRockSnap = new Dictionary<(string, string), int>();
+
+        // Reflection caches
+        private readonly Dictionary<string, MemberInfo> _pdMemberCache = new Dictionary<string, MemberInfo>(StringComparer.OrdinalIgnoreCase);
+        private FieldInfo _sdBoolsField;
+        private FieldInfo _sdIntsField;
+        private FieldInfo _sdGeoRocksField;
+        private bool _sdFieldsResolved;
+
+        // Native & procedural sprites + localized official Chinese names
+        private readonly Dictionary<string, Sprite> _fallbackSprites = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Sprite> _nativeByName = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _localizedNameByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Sprite> _nativeByCat = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+        public Sprite BenchSprite { get; private set; }
+        public Sprite HornetSprite { get; private set; }
+        public Sprite CocoonSprite { get; private set; }
+        private Sprite _fallbackHornetSprite;
+        private bool _nativeHornetLoaded;
+        private bool _nativeBenchLoaded;
+        private bool _nativeSpritesLoaded;
+
+        // HUD stats
+        public string CurrentActLabel { get; private set; } = "第一幕";
+        public int RemCore { get; private set; }
+        public int RemRelic { get; private set; }
+        public int RemFlea { get; private set; }
+        public int RemRosary { get; private set; }
+        public int RemShards { get; private set; }
+        public int VisibleBenchCount { get; private set; }
+
+        // Cached visible pins for rendering & cursor snapping
+        public List<MapPinTarget> VisiblePins { get; } = new List<MapPinTarget>(256);
+
+        public GameStateTracker(TerrainAssetStore assets, ManualLogSource log = null)
+        {
+            _assets = assets;
+            _log = log;
+            int n = assets.Index?.Rooms?.Count ?? 0;
+            RoomHasZoneMap = new bool[n];
+            RoomVisited = new bool[n];
+            RoomBright = new bool[n];
+            BuildFallbackSprites();
+        }
+
+        public void Dispose()
+        {
+            for (int i = 0; i < _ownedSprites.Count; i++)
+            {
+                if (_ownedSprites[i] != null) UnityEngine.Object.Destroy(_ownedSprites[i]);
+            }
+            _ownedSprites.Clear();
+
+            for (int i = 0; i < _ownedTextures.Count; i++)
+            {
+                if (_ownedTextures[i] != null) UnityEngine.Object.Destroy(_ownedTextures[i]);
+            }
+            _ownedTextures.Clear();
+
+            _fallbackSprites.Clear();
+            GC.SuppressFinalize(this);
+        }
+
+        private Sprite RegisterOwnedSprite(Texture2D tex, Sprite sprite)
+        {
+            _ownedTextures.Add(tex);
+            _ownedSprites.Add(sprite);
+            return sprite;
+        }
+
+        private void LogProbeDebug(string context, Exception ex)
+        {
+            _log?.LogDebug($"[真实地形地图] {context} 跳过: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        private void BuildFallbackSprites()
+        {
+            _fallbackSprites["core"] = CreateDiamondSprite(new Color(1.00f, 0.37f, 0.49f, 1f), new Color(0.22f, 0.04f, 0.08f, 1f));
+            _fallbackSprites["relic"] = CreateHexSprite(new Color(0.73f, 0.51f, 1.00f, 1f), new Color(0.16f, 0.06f, 0.30f, 1f));
+            _fallbackSprites["flea"] = CreateRingCircleSprite(new Color(0.29f, 0.91f, 0.60f, 1f), new Color(0.92f, 1.00f, 0.96f, 1f), new Color(0.04f, 0.24f, 0.14f, 1f));
+            _fallbackSprites["rosary"] = CreateRingCircleSprite(new Color(1.00f, 0.58f, 0.26f, 1f), new Color(1.00f, 0.86f, 0.72f, 1f), new Color(0.28f, 0.10f, 0.02f, 1f));
+            _fallbackSprites["shards"] = CreateDiamondSprite(new Color(0.37f, 0.77f, 1.00f, 1f), new Color(0.06f, 0.18f, 0.28f, 1f));
+
+            BenchSprite = CreateRingCircleSprite(new Color(1.00f, 0.82f, 0.28f, 1f), new Color(1.00f, 0.96f, 0.82f, 1f), new Color(0.22f, 0.14f, 0.03f, 1f));
+            _fallbackHornetSprite = CreateHornetMaskSprite();
+            HornetSprite = _fallbackHornetSprite;
+            CocoonSprite = CreateRingCircleSprite(new Color(0.95f, 0.96f, 1.00f, 1f), new Color(0.75f, 0.88f, 1.00f, 1f), new Color(0.10f, 0.14f, 0.24f, 1f));
+        }
+
+        public void TryLoadNativeSprites(GameMap gameMap)
+        {
+            if (gameMap != null && (!_nativeHornetLoaded || !_nativeBenchLoaded))
+            {
+                // Native Hornet compass icon (retry once GameMap is live!)
+                if (!_nativeHornetLoaded)
+                {
+                    try
+                    {
+                        var compField = typeof(GameMap).GetField("compassIcon", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        if (compField?.GetValue(gameMap) is GameObject compGo && compGo != null)
+                        {
+                            var sr = compGo.GetComponentInChildren<SpriteRenderer>(true);
+                            if (sr != null && sr.sprite != null)
+                            {
+                                HornetSprite = sr.sprite;
+                                _nativeHornetLoaded = true;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        LogProbeDebug("读取大黄蜂罗盘图标", ex);
+                    }
+                }
+
+                // Native Bench pin sprite
+                if (!_nativeBenchLoaded)
+                {
+                    try
+                    {
+                        foreach (var sr in gameMap.GetComponentsInChildren<SpriteRenderer>(true))
+                        {
+                            if (sr == null || sr.sprite == null) continue;
+                            string n = (sr.gameObject.name + "_" + sr.sprite.name).ToLowerInvariant();
+                            if (n.Contains("bench") && (n.Contains("pin") || n.Contains("icon") || n.Contains("map")))
+                            {
+                                BenchSprite = sr.sprite;
+                                _nativeBenchLoaded = true;
+                                break;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        LogProbeDebug("读取原版长椅图钉", ex);
+                    }
+                }
+            }
+
+            if (_nativeSpritesLoaded) return;
+
+            void RegisterSavedItem(SavedItem si)
+            {
+                if (si == null || string.IsNullOrEmpty(si.name)) return;
+                if (!_nativeByName.ContainsKey(si.name))
+                {
+                    try
+                    {
+                        Sprite sp = si.GetPopupIcon();
+                        if (sp != null) _nativeByName[si.name] = sp;
+                    }
+                    catch (NotImplementedException)
+                    {
+                        // Some non-popup SavedItem subclasses do not implement GetPopupIcon()
+                    }
+                    catch (Exception ex)
+                    {
+                        LogProbeDebug($"提取物品图标({si.name})", ex);
+                    }
+                }
+                if (!_localizedNameByKey.ContainsKey(si.name))
+                {
+                    try
+                    {
+                        string loc = si.GetPopupName();
+                        if (!string.IsNullOrEmpty(loc)) _localizedNameByKey[si.name] = loc.Trim();
+                    }
+                    catch (NotImplementedException)
+                    {
+                        // Some SavedItem subclasses do not implement GetPopupName()
+                    }
+                    catch (Exception ex)
+                    {
+                        LogProbeDebug($"提取物品名称({si.name})", ex);
+                    }
+                }
+            }
+
+            try
+            {
+                var inst = CollectableItemManager.Instance;
+                var all = inst != null ? inst.GetAllCollectables() : null;
+                if (all != null) foreach (var it in all) RegisterSavedItem(it);
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("枚举 CollectableItemManager", ex);
+            }
+
+            if (_assets.Index?.Items != null)
+            {
+                foreach (var it in _assets.Index.Items)
+                {
+                    if (string.IsNullOrEmpty(it.Name) || _nativeByName.ContainsKey(it.Name)) continue;
+                    TryRegisterByLookup(() => CollectableItemManager.GetItemByName(it.Name), RegisterSavedItem);
+                    TryRegisterByLookup(() => ToolItemManager.GetToolByName(it.Name), RegisterSavedItem);
+                    TryRegisterByLookup(() => CollectableRelicManager.GetRelic(it.Name), RegisterSavedItem);
+                }
+            }
+
+            try
+            {
+                var allRelics = CollectableRelicManager.GetAllRelics();
+                if (allRelics != null) foreach (var r in allRelics) RegisterSavedItem(r);
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("枚举 CollectableRelicManager", ex);
+            }
+
+            try
+            {
+                var allCrests = ToolItemManager.GetAllCrests();
+                if (allCrests != null)
+                {
+                    foreach (var c in allCrests)
+                    {
+                        if (c == null || string.IsNullOrEmpty(c.name)) continue;
+                        Sprite sp = TryGetSprite(() => c.GetPopupIcon()) ?? TryGetSprite(() => c.CrestSprite);
+                        if (sp != null && !_nativeByName.ContainsKey(c.name)) _nativeByName[c.name] = sp;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("枚举 ToolItemManager.GetAllCrests", ex);
+            }
+
+            try
+            {
+                foreach (var si in Resources.FindObjectsOfTypeAll<SavedItem>())
+                    RegisterSavedItem(si);
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("扫描已加载 SavedItem", ex);
+            }
+
+            foreach (var rn in new[] { "Rosary_Set_Small", "Rosary_Set_Medium", "Rosary_Set_Frayed", "Rosary_Set_Large" })
+                if (_nativeByName.TryGetValue(rn, out var sp)) { _nativeByCat["rosary"] = sp; break; }
+
+            foreach (var sn in new[] { "Great Shard", "Shard Pouch" })
+                if (_nativeByName.TryGetValue(sn, out var sp)) { _nativeByCat["shards"] = sp; break; }
+
+            if (gameMap != null && !_nativeByCat.ContainsKey("flea"))
+            {
+                try
+                {
+                    var fleaField = typeof(GameMap).GetField("fleaPinParents", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (fleaField?.GetValue(gameMap) is IEnumerable parents)
+                    {
+                        foreach (var p in parents)
+                        {
+                            GameObject pgo = p as GameObject ?? (p as Component)?.gameObject;
+                            if (pgo == null) continue;
+                            foreach (var sr in pgo.GetComponentsInChildren<SpriteRenderer>(true))
+                            {
+                                if (sr != null && sr.sprite != null)
+                                {
+                                    _nativeByCat["flea"] = sr.sprite;
+                                    break;
+                                }
+                            }
+                            if (_nativeByCat.ContainsKey("flea")) break;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogProbeDebug("读取跳蚤图钉图标", ex);
+                }
+            }
+
+            if (_nativeByName.Count > 0)
+                _nativeSpritesLoaded = true;
+        }
+
+        private void TryRegisterByLookup(Func<SavedItem> lookup, Action<SavedItem> register)
+        {
+            try
+            {
+                register(lookup());
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("按名称查找 SavedItem", ex);
+            }
+        }
+
+        private Sprite TryGetSprite(Func<Sprite> getter)
+        {
+            try
+            {
+                return getter();
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("读取纹章图标", ex);
+                return null;
+            }
+        }
+
+        public Sprite ResolveCollectibleSprite(ItemRecord item, bool useNative)
+        {
+            if (useNative)
+            {
+                if (!string.IsNullOrEmpty(item.Name) && _nativeByName.TryGetValue(item.Name, out var exact))
+                    return exact;
+                if (!string.IsNullOrEmpty(item.Cat) && _nativeByCat.TryGetValue(item.Cat, out var catSp))
+                    return catSp;
+            }
+            if (_fallbackSprites.TryGetValue(item.Cat ?? "", out var fb)) return fb;
+            return _fallbackSprites["core"];
+        }
+
+        public void Refresh(
+            GameMap gameMap,
+            bool revealAllTerrain,
+            bool showUnvisitedCollectibles,
+            bool ignoreZoneMapForCollectibles,
+            bool ignoreVanillaBenchPin,
+            bool showAllActs,
+            bool useNativeIcons,
+            bool showCore,
+            bool showRelic,
+            bool showFlea,
+            bool showRosary,
+            bool showShards,
+            float unvisitedDimFactor)
+        {
+            if (!_assets.IsLoaded || _assets.Index == null) return;
+
+            TryLoadNativeSprites(gameMap);
+
+            var pd = PlayerData.instance;
+            UpdateActLabel(pd);
+            RefreshSceneSets(pd);
+            RefreshSceneDataSnapshots();
+
+            string currentScene = GameManager.instance != null ? (GameManager.instance.sceneName ?? "") : "";
+            var rooms = _assets.Index.Rooms;
+            int rCount = rooms.Count;
+            if (RoomHasZoneMap.Length != rCount)
+            {
+                RoomHasZoneMap = new bool[rCount];
+                RoomVisited = new bool[rCount];
+                RoomBright = new bool[rCount];
+            }
+
+            bool mapAll = pd != null && GetPdBool(pd, "mapAllRooms");
+
+            for (int i = 0; i < rCount; i++)
+            {
+                var r = rooms[i];
+                bool visited = _visitedSet.Contains(r.RawScene)
+                            || _visitedSet.Contains(r.SceneLower)
+                            || _mappedSet.Contains(r.RawScene)
+                            || _mappedSet.Contains(r.SceneLower)
+                            || string.Equals(currentScene, r.RawScene, StringComparison.OrdinalIgnoreCase);
+
+                bool hasMap = mapAll;
+                if (!hasMap && gameMap != null)
+                {
+                    try
+                    {
+                        hasMap = gameMap.HasMapForScene(r.RawScene, out _);
+                    }
+                    catch
+                    {
+                        hasMap = false;
+                    }
+                }
+
+                RoomVisited[i] = visited;
+                RoomHasZoneMap[i] = hasMap;
+                // Room lights up brightly when player owns zone map & visited it, or when full-map reveal cheat is ON
+                RoomBright[i] = revealAllTerrain || (hasMap && visited);
+            }
+
+            _assets.UpdateFogTexture(RoomBright, unvisitedDimFactor);
+
+            // Rebuild visible pins (Benches + Collectibles)
+            VisiblePins.Clear();
+            int benchesShown = 0;
+            bool hasBenchPin = pd != null && pd.hasPinBench;
+
+            for (int i = 0; i < rCount; i++)
+            {
+                var r = rooms[i];
+                if (r.Benches == null || r.Benches.Count == 0) continue;
+
+                bool showRoomBench;
+                if (ignoreVanillaBenchPin || revealAllTerrain)
+                {
+                    showRoomBench = true;
+                }
+                else
+                {
+                    // Vanilla rule: must have zone map + bought Bench Pin + encountered/visited room
+                    bool enc = _benchEncSet.Contains(r.RawScene) || _benchEncSet.Contains(r.SceneLower) || RoomVisited[i];
+                    showRoomBench = RoomHasZoneMap[i] && hasBenchPin && enc;
+                }
+
+                if (!showRoomBench) continue;
+
+                for (int b = 0; b < r.Benches.Count; b++)
+                {
+                    var bench = r.Benches[b];
+                    VisiblePins.Add(new MapPinTarget
+                    {
+                        IsBench = true,
+                        RawScene = r.RawScene,
+                        SceneLower = r.SceneLower,
+                        EntryGate = r.EntryGate,
+                        Title = "长椅 (RestBench)",
+                        Subtitle = $"{r.Zh} · {r.RawScene}",
+                        Cat = "bench",
+                        Mx = bench.Mx,
+                        My = bench.My,
+                        SafeX = bench.SafeX,
+                        SafeY = bench.SafeY,
+                        Sprite = BenchSprite,
+                        Tint = Color.white
+                    });
+                    benchesShown++;
+                }
+            }
+            VisibleBenchCount = benchesShown;
+
+            int cCore = 0, cRelic = 0, cFlea = 0, cRosary = 0, cShards = 0;
+            var items = _assets.Index.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                bool stageOk = showAllActs || EvaluateConditions(it.Conds, pd);
+                if (!stageOk) continue;
+
+                bool collected = IsCollected(it, pd);
+                if (collected) continue;
+
+                switch (it.Cat)
+                {
+                    case "core": cCore++; break;
+                    case "relic": cRelic++; break;
+                    case "flea": cFlea++; break;
+                    case "rosary": cRosary++; break;
+                    case "shards": cShards++; break;
+                }
+
+                bool catOn = it.Cat switch
+                {
+                    "core" => showCore,
+                    "relic" => showRelic,
+                    "flea" => showFlea,
+                    "rosary" => showRosary,
+                    "shards" => showShards,
+                    _ => true
+                };
+                if (!catOn) continue;
+
+                int rid = it.Rid;
+                bool hasZoneMap = rid >= 0 && rid < rCount && RoomHasZoneMap[rid];
+                bool isVisited = rid >= 0 && rid < rCount && RoomVisited[rid];
+
+                bool visOk;
+                if (revealAllTerrain || ignoreZoneMapForCollectibles)
+                {
+                    // Full-reveal or ignore-zone-map cheat ON
+                    visOk = showUnvisitedCollectibles || revealAllTerrain || ignoreZoneMapForCollectibles || isVisited;
+                }
+                else if (showUnvisitedCollectibles)
+                {
+                    // Show all rooms inside owned zone maps
+                    visOk = hasZoneMap;
+                }
+                else
+                {
+                    // Strict default: must own zone map AND have entered the room
+                    visOk = hasZoneMap && isVisited;
+                }
+                if (!visOk) continue;
+
+                RoomRecord room = (rid >= 0 && rid < rCount) ? rooms[rid] : null;
+                string zhZone = room != null ? room.Zh : it.RawScene;
+                string gate = room != null ? room.EntryGate : "left1";
+                string catZh = it.Cat switch
+                {
+                    "core" => "核心成长",
+                    "relic" => "遗物/钥匙",
+                    "flea" => "走失跳蚤",
+                    "rosary" => "一次性念珠",
+                    "shards" => "甲壳碎片",
+                    _ => "收集物"
+                };
+
+                string displayName = ResolveLocalizedItemName(it);
+
+                VisiblePins.Add(new MapPinTarget
+                {
+                    IsBench = false,
+                    RawScene = it.RawScene,
+                    SceneLower = it.SceneLower,
+                    EntryGate = gate,
+                    Title = displayName,
+                    Subtitle = $"{catZh} · {zhZone} ({it.RawScene})",
+                    Cat = it.Cat,
+                    Mx = it.Mx,
+                    My = it.My,
+                    SafeX = it.SafeX,
+                    SafeY = it.SafeY,
+                    Sprite = ResolveCollectibleSprite(it, useNativeIcons),
+                    Tint = Color.white
+                });
+            }
+
+            RemCore = cCore;
+            RemRelic = cRelic;
+            RemFlea = cFlea;
+            RemRosary = cRosary;
+            RemShards = cShards;
+        }
+
+        private string ResolveLocalizedItemName(ItemRecord it)
+        {
+            if (!string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var loc) && !string.IsNullOrEmpty(loc))
+                return loc;
+            if (it.Cat == "flea") return "走失的跳蚤";
+            if (it.Cat == "rosary")
+            {
+                string n = (it.Name ?? "").ToLowerInvariant();
+                if (n.Contains("string") || n.Contains("hang")) return "悬挂念珠串";
+                if (n.Contains("chest") || n.Contains("cache") || n.Contains("shrine")) return "念珠堆 / 祭坛";
+                return "一次性念珠";
+            }
+            if (it.Cat == "shards")
+            {
+                string n = (it.Name ?? "").ToLowerInvariant();
+                if (n.Contains("fossil") || n.Contains("deposit") || n.Contains("rock")) return "甲壳碎片矿";
+                return "甲壳碎片包";
+            }
+            return string.IsNullOrEmpty(it.Name) ? "未知收集物" : it.Name;
+        }
+
+        public bool TryGetHeroMapPos(out float mx, out float my, out RoomRecord curRoom)
+        {
+            mx = 0f; my = 0f; curRoom = null;
+            if (!_assets.IsLoaded || _assets.Index == null) return false;
+            var gm = GameManager.instance;
+            var hc = HeroController.instance;
+            if (gm == null || hc == null) return false;
+            string sc = gm.sceneName;
+            if (string.IsNullOrEmpty(sc) || !_assets.RoomByScene.TryGetValue(sc, out curRoom)) return false;
+
+            Vector3 p = hc.transform.position;
+            float clampedX = Mathf.Clamp(p.x, 0f, curRoom.Tw);
+            float clampedY = Mathf.Clamp(p.y, 0f, curRoom.Th);
+            mx = (curRoom.Rx + clampedX) - _assets.Index.Ox;
+            my = _assets.Index.ImgH - ((curRoom.Ry + clampedY) - _assets.Index.Oy);
+            return true;
+        }
+
+        public bool TryGetCocoonMapPos(out float mx, out float my)
+        {
+            mx = 0f; my = 0f;
+            if (!_assets.IsLoaded || _assets.Index == null) return false;
+            var pd = PlayerData.instance;
+            if (pd == null || string.IsNullOrEmpty(pd.HeroCorpseScene)) return false;
+            if (!_assets.RoomByScene.TryGetValue(pd.HeroCorpseScene, out var room)) return false;
+
+            Vector2 p = pd.HeroDeathScenePos;
+            mx = (room.Rx + Mathf.Clamp(p.x, 0f, room.Tw)) - _assets.Index.Ox;
+            my = _assets.Index.ImgH - ((room.Ry + Mathf.Clamp(p.y, 0f, room.Th)) - _assets.Index.Oy);
+            return true;
+        }
+
+        private void RefreshSceneSets(PlayerData pd)
+        {
+            _visitedSet.Clear();
+            _mappedSet.Clear();
+            _benchEncSet.Clear();
+            if (pd == null) return;
+
+            if (pd.scenesVisited != null)
+                foreach (var s in pd.scenesVisited) if (!string.IsNullOrEmpty(s)) _visitedSet.Add(s);
+            if (pd.scenesMapped != null)
+                foreach (var s in pd.scenesMapped) if (!string.IsNullOrEmpty(s)) _mappedSet.Add(s);
+            if (pd.scenesEncounteredBench != null)
+                foreach (var s in pd.scenesEncounteredBench) if (!string.IsNullOrEmpty(s)) _benchEncSet.Add(s);
+        }
+
+        private void UpdateActLabel(PlayerData pd)
+        {
+            if (GetPdBool(pd, "blackThreadWorld"))
+                CurrentActLabel = "第三幕（黑丝世界）";
+            else if (GetPdBool(pd, "act2Started"))
+                CurrentActLabel = "第二幕";
+            else
+                CurrentActLabel = "第一幕";
+        }
+
+        private void RefreshSceneDataSnapshots()
+        {
+            _pBoolSnap.Clear();
+            _pIntSnap.Clear();
+            _geoRockSnap.Clear();
+
+            var sd = SceneData.instance;
+            if (sd == null) return;
+
+            if (!_sdFieldsResolved)
+            {
+                var t = typeof(SceneData);
+                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                _sdBoolsField = t.GetField("persistentBools", BF);
+                _sdIntsField = t.GetField("persistentInts", BF);
+                _sdGeoRocksField = t.GetField("geoRocks", BF);
+                _sdFieldsResolved = true;
+            }
+
+            FillPersistentSnapshot(sd.PersistentBools ?? _sdBoolsField?.GetValue(sd), (sc, id, val) =>
+            {
+                if (val is bool b) _pBoolSnap[(sc, id)] = b;
+            });
+
+            FillPersistentSnapshot(sd.PersistentInts ?? _sdIntsField?.GetValue(sd), (sc, id, val) =>
+            {
+                if (val is int iv) _pIntSnap[(sc, id)] = iv;
+            });
+
+            if (_sdGeoRocksField?.GetValue(sd) is IEnumerable geoList)
+            {
+                foreach (var entry in geoList)
+                {
+                    if (entry == null) continue;
+                    var et = entry.GetType();
+                    string sc = (et.GetField("sceneName")?.GetValue(entry) as string ?? "").ToLowerInvariant();
+                    string id = et.GetField("id")?.GetValue(entry) as string ?? "";
+                    object hl = et.GetField("hitsLeft")?.GetValue(entry);
+                    if (!string.IsNullOrEmpty(sc) && !string.IsNullOrEmpty(id) && hl is int h)
+                        _geoRockSnap[(sc, id)] = h;
+                }
+            }
+        }
+
+        private static void FillPersistentSnapshot(object collection, Action<string, string, object> onItem)
+        {
+            if (collection == null) return;
+            var ct = collection.GetType();
+            const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            FieldInfo scenesField = null;
+            FieldInfo listField = null;
+            for (var cur = ct; cur != null; cur = cur.BaseType)
+            {
+                scenesField ??= cur.GetField("scenes", BF);
+                listField ??= cur.GetField("serializedList", BF);
+            }
+
+            bool populated = false;
+            if (scenesField?.GetValue(collection) is IDictionary sceneDict && sceneDict.Count > 0)
+            {
+                foreach (DictionaryEntry scEntry in sceneDict)
+                {
+                    string sc = (scEntry.Key as string ?? "").ToLowerInvariant();
+                    if (scEntry.Value is IDictionary idDict)
+                    {
+                        foreach (DictionaryEntry idEntry in idDict)
+                        {
+                            string id = idEntry.Key as string ?? "";
+                            var itemObj = idEntry.Value;
+                            if (itemObj == null) continue;
+                            var val = itemObj.GetType().GetField("Value", BF)?.GetValue(itemObj);
+                            onItem(sc, id, val);
+                            populated = true;
+                        }
+                    }
+                }
+            }
+
+            if (!populated && listField?.GetValue(collection) is IEnumerable serList)
+            {
+                foreach (var itemObj in serList)
+                {
+                    if (itemObj == null) continue;
+                    var it = itemObj.GetType();
+                    string sc = (it.GetField("SceneName", BF)?.GetValue(itemObj) as string ?? "").ToLowerInvariant();
+                    string id = it.GetField("ID", BF)?.GetValue(itemObj) as string ?? "";
+                    var val = it.GetField("Value", BF)?.GetValue(itemObj);
+                    if (!string.IsNullOrEmpty(sc) && !string.IsNullOrEmpty(id))
+                        onItem(sc, id, val);
+                }
+            }
+        }
+
+        private bool IsCollected(ItemRecord item, PlayerData pd)
+        {
+            var tr = item.Track;
+            if (tr == null) return false;
+
+            string scLower = (tr.Scene ?? item.SceneLower ?? "").ToLowerInvariant();
+            string id = tr.Id ?? item.Go ?? "";
+
+            switch (tr.Kind)
+            {
+                case "pBoolAll":
+                    if (tr.Ids == null || tr.Ids.Count == 0) return false;
+                    for (int k = 0; k < tr.Ids.Count; k++)
+                        if (!_pBoolSnap.TryGetValue((scLower, tr.Ids[k]), out bool each) || !each) return false;
+                    return true;
+                case "pBool":
+                    return _pBoolSnap.TryGetValue((scLower, id), out bool bv) && bv;
+                case "pInt":
+                    if (!_pIntSnap.TryGetValue((scLower, id), out int iv)) return false;
+                    return tr.Mode == "ge" ? iv >= tr.DoneVal : iv <= tr.DoneVal;
+                case "geoRock":
+                    return _geoRockSnap.TryGetValue((scLower, id), out int hl) && hl <= 0;
+                case "pdBool":
+                    return !string.IsNullOrEmpty(tr.Field) && GetPdBool(pd, tr.Field);
+                case "savedItem":
+                    if (!string.IsNullOrEmpty(tr.Scene) && !string.IsNullOrEmpty(tr.Id) &&
+                        _pBoolSnap.TryGetValue((scLower, id), out bool sbv) && sbv)
+                        return true;
+                    return CheckSavedItemCollected(tr.ItemName ?? item.Name);
+                default:
+                    return false;
+            }
+        }
+
+        private bool CheckSavedItemCollected(string itemName)
+        {
+            if (string.IsNullOrEmpty(itemName)) return false;
+            try { var item = CollectableItemManager.GetItemByName(itemName); if (item != null && item.GetSavedAmount() > 0) return true; }
+            catch (Exception ex) { LogProbeDebug($"检查背包收集物({itemName})", ex); }
+            try { var tool = ToolItemManager.GetToolByName(itemName); if (tool != null && tool.IsUnlocked) return true; }
+            catch (Exception ex) { LogProbeDebug($"检查背包工具({itemName})", ex); }
+            try { var relic = CollectableRelicManager.GetRelic(itemName); if (relic != null && relic.SavedData.IsCollected) return true; }
+            catch (Exception ex) { LogProbeDebug($"检查背包遗物({itemName})", ex); }
+            return false;
+        }
+
+        private bool EvaluateConditions(List<ConditionRecord> conds, PlayerData pd)
+        {
+            if (conds == null || conds.Count == 0 || pd == null) return true;
+            for (int i = 0; i < conds.Count; i++)
+            {
+                var c = conds[i];
+                if (c.Groups == null || c.Groups.Count == 0) continue;
+                bool matched = false;
+                for (int g = 0; g < c.Groups.Count; g++)
+                {
+                    var grp = c.Groups[g];
+                    bool grpOk = true;
+                    for (int t = 0; t < grp.Count; t++)
+                    {
+                        if (!EvalSingleTest(grp[t], pd)) { grpOk = false; break; }
+                    }
+                    if (grpOk) { matched = true; break; }
+                }
+                if (c.Negate) matched = !matched;
+                if (!matched) return false;
+            }
+            return true;
+        }
+
+        private bool EvalSingleTest(PdTestRecord t, PlayerData pd)
+        {
+            if (string.IsNullOrEmpty(t.Field)) return true;
+            object val = GetPdValue(pd, t.Field);
+            if (val == null) return true;
+            switch (t.Type)
+            {
+                case 0: return val is bool b && b == t.BoolVal;
+                case 1:
+                case 3:
+                    int iv = Convert.ToInt32(val);
+                    return t.NumType switch
+                    {
+                        0 => iv == t.IntVal,
+                        1 => iv != t.IntVal,
+                        2 => iv < t.IntVal,
+                        3 => iv > t.IntVal,
+                        _ => iv == t.IntVal
+                    };
+                case 4: return string.Equals(val.ToString(), t.StrVal ?? "", StringComparison.Ordinal);
+                default: return true;
+            }
+        }
+
+        private bool GetPdBool(PlayerData pd, string field)
+        {
+            object v = GetPdValue(pd, field);
+            return v is bool b && b;
+        }
+
+        private object GetPdValue(PlayerData pd, string name)
+        {
+            if (pd == null || string.IsNullOrEmpty(name)) return null;
+            if (!_pdMemberCache.TryGetValue(name, out var mem))
+            {
+                var t = typeof(PlayerData);
+                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                mem = (MemberInfo)t.GetField(name, BF) ?? t.GetProperty(name, BF);
+                _pdMemberCache[name] = mem;
+            }
+            if (mem is FieldInfo fi) return fi.GetValue(pd);
+            if (mem is PropertyInfo pi) return pi.GetValue(pd);
+            return null;
+        }
+
+        /// <summary>
+        /// Draws any Unity Sprite directly in OnGUI (works even on non-readable GPU sprite atlases!).
+        /// </summary>
+        public static void DrawSpriteGUI(Rect rect, Sprite sprite, Color tint)
+        {
+            if (sprite == null || sprite.texture == null) return;
+            Texture2D tex = sprite.texture;
+            Rect tr = sprite.textureRect;
+            Rect uv = new Rect(tr.x / tex.width, tr.y / tex.height, tr.width / tex.width, tr.height / tex.height);
+
+            // Preserve sprite aspect ratio inside target square rect
+            float aspect = tr.width / Mathf.Max(1f, tr.height);
+            Rect dst = rect;
+            if (aspect > 1.02f)
+            {
+                float nh = rect.width / aspect;
+                dst = new Rect(rect.x, rect.y + (rect.height - nh) * 0.5f, rect.width, nh);
+            }
+            else if (aspect < 0.98f)
+            {
+                float nw = rect.height * aspect;
+                dst = new Rect(rect.x + (rect.width - nw) * 0.5f, rect.y, nw, rect.height);
+            }
+
+            Color prev = GUI.color;
+            GUI.color = tint;
+            GUI.DrawTextureWithTexCoords(dst, tex, uv, true);
+            GUI.color = prev;
+        }
+
+        // --- Procedural 32x32 fallback sprites ---
+        private Sprite CreateHornetMaskSprite()
+        {
+            // Crisp 32x32 Silksong-style white horned Hornet mask with dark ink outline & eyes
+            const int S = 32;
+            var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            Color white = new Color(0.98f, 0.97f, 0.95f, 1f);
+            Color ink = new Color(0.06f, 0.06f, 0.08f, 1f);
+            Color crimson = new Color(0.82f, 0.14f, 0.20f, 1f);
+
+            bool InsideMask(float x, float y)
+            {
+                // Normalized coords: x in [-1,1], y in [-1,1] (y=+1 top horns, y=-1 chin)
+                float ax = Mathf.Abs(x);
+                // Lower head oval (chin to cheeks)
+                if (y <= 0.15f)
+                {
+                    float rx = 0.62f * Mathf.Clamp01((y + 0.88f) / 0.95f);
+                    rx = Mathf.Pow(Mathf.Max(0f, rx), 0.65f) * 0.66f;
+                    return y >= -0.84f && ax <= rx;
+                }
+                // Upper curved twin horns sweeping up & slightly inward at tips
+                float t = (y - 0.15f) / 0.80f; // 0..1
+                if (t > 1f) return false;
+                float outerX = Mathf.Lerp(0.66f, 0.30f, Mathf.Pow(t, 1.15f));
+                float innerX = Mathf.Lerp(0.00f, 0.14f, Mathf.Pow(t, 0.55f));
+                if (t < 0.18f) innerX = 0f;
+                return ax <= outerX && ax >= innerX;
+            }
+
+            bool InsideEye(float x, float y)
+            {
+                float ex = Mathf.Abs(x) - 0.25f;
+                float ey = y + 0.22f;
+                // Slanted oval eyes
+                float rx = ex * 0.90f - ey * 0.35f;
+                float ry = ex * 0.35f + ey * 0.90f;
+                return (rx * rx) / (0.11f * 0.11f) + (ry * ry) / (0.20f * 0.20f) <= 1f;
+            }
+
+            bool InsideCloak(float x, float y)
+            {
+                return y >= -0.96f && y <= -0.68f && Mathf.Abs(x) <= 0.38f;
+            }
+
+            for (int py = 0; py < S; py++)
+                for (int px = 0; px < S; px++)
+                {
+                    float x = (px - 15.5f) / 14.0f;
+                    float y = (py - 15.5f) / 14.0f;
+                    bool m = InsideMask(x, y);
+                    if (m)
+                    {
+                        tex.SetPixel(px, py, InsideEye(x, y) ? ink : white);
+                    }
+                    else
+                    {
+                        // 1.5px dark ink outline around mask
+                        bool near = false;
+                        for (int dy = -2; dy <= 2 && !near; dy++)
+                            for (int dx = -2; dx <= 2 && !near; dx++)
+                            {
+                                if (dx * dx + dy * dy > 5) continue;
+                                if (InsideMask(x + dx / 14.0f, y + dy / 14.0f)) near = true;
+                            }
+                        if (near) tex.SetPixel(px, py, ink);
+                        else if (InsideCloak(x, y)) tex.SetPixel(px, py, crimson);
+                        else tex.SetPixel(px, py, Color.clear);
+                    }
+                }
+            tex.Apply();
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+        }
+
+        private Sprite CreateDiamondSprite(Color fill, Color border)
+        {
+            const int S = 32;
+            var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            float half = (S - 1) * 0.5f;
+            for (int y = 0; y < S; y++)
+                for (int x = 0; x < S; x++)
+                {
+                    float d = Mathf.Abs(x - half) + Mathf.Abs(y - half);
+                    if (d <= 10.5f) tex.SetPixel(x, y, fill);
+                    else if (d <= 14.0f) tex.SetPixel(x, y, border);
+                    else tex.SetPixel(x, y, Color.clear);
+                }
+            tex.Apply();
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+        }
+
+        private Sprite CreateHexSprite(Color fill, Color border)
+        {
+            const int S = 32;
+            var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            float half = (S - 1) * 0.5f;
+            for (int y = 0; y < S; y++)
+                for (int x = 0; x < S; x++)
+                {
+                    float ax = Mathf.Abs(x - half), ay = Mathf.Abs(y - half);
+                    float d = Mathf.Max(ay, ax * 0.866f + ay * 0.5f);
+                    if (d <= 10.0f) tex.SetPixel(x, y, fill);
+                    else if (d <= 13.0f) tex.SetPixel(x, y, border);
+                    else tex.SetPixel(x, y, Color.clear);
+                }
+            tex.Apply();
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+        }
+
+        private Sprite CreateRingCircleSprite(Color fill, Color center, Color border)
+        {
+            const int S = 32;
+            var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
+            float half = (S - 1) * 0.5f;
+            for (int y = 0; y < S; y++)
+                for (int x = 0; x < S; x++)
+                {
+                    float dx = x - half, dy = y - half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (r <= 4.5f) tex.SetPixel(x, y, center);
+                    else if (r <= 10.2f) tex.SetPixel(x, y, fill);
+                    else if (r <= 13.5f) tex.SetPixel(x, y, border);
+                    else tex.SetPixel(x, y, Color.clear);
+                }
+            tex.Apply();
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+        }
+    }
+}
