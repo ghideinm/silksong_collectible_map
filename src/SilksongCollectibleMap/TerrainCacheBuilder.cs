@@ -19,7 +19,7 @@ namespace SilksongCollectibleMap
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
-        public const int CurrentSchemaVersion = 2;
+        public const int CurrentSchemaVersion = 3;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>
@@ -662,6 +662,40 @@ namespace SilksongCollectibleMap
                     }
                     totalBenches += benchesOut.Count;
 
+                    var transOut = new List<TransitionRecord>();
+                    if (r.Transitions != null)
+                    {
+                        foreach (var tr in r.Transitions)
+                        {
+                            if (!tr.Active || string.IsNullOrEmpty(tr.TargetLower)) continue;
+                            if (!worldPos.ContainsKey(tr.TargetLower)) continue;
+                            float tmx = Round2(pos.x + tr.X - OX);
+                            float tmy = Round2(TH - (pos.y + tr.Y - OY));
+                            bool dup = false;
+                            for (int k = 0; k < transOut.Count; k++)
+                            {
+                                var ex = transOut[k];
+                                if (string.Equals(ex.TargetLower, tr.TargetLower, StringComparison.Ordinal) &&
+                                    Math.Abs(ex.Mx - tmx) < 4f && Math.Abs(ex.My - tmy) < 4f)
+                                {
+                                    dup = true;
+                                    break;
+                                }
+                            }
+                            if (!dup)
+                            {
+                                transOut.Add(new TransitionRecord
+                                {
+                                    Mx = tmx,
+                                    My = tmy,
+                                    TargetLower = tr.TargetLower,
+                                    TargetRaw = !string.IsNullOrEmpty(tr.TargetRaw) ? tr.TargetRaw : tr.TargetLower,
+                                    IsDoor = tr.IsDoor,
+                                });
+                            }
+                        }
+                    }
+
                     indexObj.Rooms.Add(new RoomRecord
                     {
                         Id = rid,
@@ -680,6 +714,7 @@ namespace SilksongCollectibleMap
                         EntryGate = PickEntryGate(r),
                         IsMain = mainSet.Contains(sc),
                         Benches = benchesOut,
+                        Transitions = transOut,
                     });
                 }
 

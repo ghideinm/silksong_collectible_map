@@ -67,6 +67,42 @@ namespace SilksongCollectibleMap
             _knownMissing.Clear();
         }
 
+        public int ClearAllSnapshots()
+        {
+            StopActiveCapture();
+            foreach (var kv in _texCache)
+            {
+                if (kv.Value.Texture != null) UnityEngine.Object.Destroy(kv.Value.Texture);
+            }
+            _texCache.Clear();
+            _lruOrder.Clear();
+            _knownMissing.Clear();
+            _darkRetryPending.Clear();
+
+            int deleted = 0;
+            if (!string.IsNullOrEmpty(_previewRootDir) && Directory.Exists(_previewRootDir))
+            {
+                try
+                {
+                    foreach (string file in Directory.GetFiles(_previewRootDir, "*.jpg", SearchOption.AllDirectories))
+                    {
+                        try { File.Delete(file); deleted++; }
+                        catch (IOException) { }
+                    }
+                    foreach (string dir in Directory.GetDirectories(_previewRootDir))
+                    {
+                        try { if (Directory.GetFiles(dir).Length == 0) Directory.Delete(dir, true); }
+                        catch (IOException) { }
+                    }
+                }
+                catch (IOException ex)
+                {
+                    _log.LogDebug($"[实景预览] 清理缩略图目录跳过: {ex.Message}");
+                }
+            }
+            return deleted;
+        }
+
         public static string MakeKey(string rawScene, bool isBench, string nameOrGo, float lx, float ly)
         {
             string tag = isBench ? "b" : "i";

@@ -20,6 +20,9 @@ namespace SilksongCollectibleMap
         public bool IsTeleporting { get; private set; }
         public string LastToastMessage { get; private set; }
         public float ToastExpireTime { get; private set; }
+        public float ArrivalFlashUntil { get; private set; }
+        public bool IsChineseUi { get; set; }
+        public bool EnableArrivalFlash { get; set; } = true;
 
         public TeleportService(MonoBehaviour host, ManualLogSource log)
         {
@@ -49,12 +52,12 @@ namespace SilksongCollectibleMap
             var hc = HeroController.instance;
             if (gm == null || hc == null)
             {
-                ShowToast("无法传送：当前不在可操控游戏场景中");
+                ShowToast(MapLocale.T(IsChineseUi, "Cannot teleport: not in an active gameplay scene", "无法传送：当前不在可操控游戏场景中"));
                 return;
             }
             if (gm.IsInSceneTransition)
             {
-                ShowToast("正在切换场景，请稍候...");
+                ShowToast(MapLocale.T(IsChineseUi, "Scene transition in progress, please wait...", "正在切换场景，请稍候..."));
                 return;
             }
 
@@ -92,7 +95,8 @@ namespace SilksongCollectibleMap
                 if (sameScene)
                 {
                     PlaceHeroSafely(hc, target.SafeX, target.SafeY, invulnSeconds);
-                    ShowToast($"已传送至：{target.Title}");
+                    if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
+                    ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
                     _log.LogInfo($"[真实地形地图] 同房间传送 -> {target.RawScene} ({target.SafeX:F1}, {target.SafeY:F1}) [{target.Title}]");
                     yield break;
                 }
@@ -110,7 +114,7 @@ namespace SilksongCollectibleMap
 
                 // Cross-scene transition via native GameManager.BeginSceneTransition
                 _log.LogInfo($"[真实地形地图] 跨房间传送 -> {target.RawScene} (gate={target.EntryGate}) -> ({target.SafeX:F1}, {target.SafeY:F1}) [{target.Title}]");
-                ShowToast($"正在传送至 {target.Subtitle}...");
+                ShowToast(MapLocale.T(IsChineseUi, $"Teleporting to {target.Subtitle}...", $"正在传送至 {target.Subtitle}..."));
 
                 var info = new GameManager.SceneLoadInfo
                 {
@@ -172,13 +176,14 @@ namespace SilksongCollectibleMap
                             _log.LogWarning($"[真实地形地图] 传送后恢复控制异常: {ex.Message}");
                         }
                     }
-                    ShowToast($"已传送至：{target.Title}");
+                    if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
+                    ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
                 }
                 else
                 {
                     var sl = GameManager.instance?.LastSceneLoad;
                     _log.LogWarning($"[真实地形地图] 传送超时: 目标={target.RawScene}, 当前={GameManager.instance?.sceneName}, inTrans={GameManager.instance?.IsInSceneTransition}, sl={(sl != null ? $"{sl.TargetSceneName}(fin={sl.IsFinished},waitFade={sl.WaitForFade},fetch={sl.IsFetchAllowed},act={sl.IsActivationAllowed})" : "null")}");
-                    ShowToast($"传送超时：{target.RawScene}");
+                    ShowToast(MapLocale.T(IsChineseUi, $"Teleport timed out: {target.RawScene}", $"传送超时：{target.RawScene}"));
                 }
             }
             finally

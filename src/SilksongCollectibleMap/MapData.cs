@@ -70,6 +70,16 @@ namespace SilksongCollectibleMap
         [JsonProperty("entryGate")] public string EntryGate;
         [JsonProperty("isMain")] public bool IsMain;
         [JsonProperty("benches")] public List<BenchRecord> Benches = new List<BenchRecord>();
+        [JsonProperty("transitions")] public List<TransitionRecord> Transitions = new List<TransitionRecord>();
+    }
+
+    public class TransitionRecord
+    {
+        [JsonProperty("mx")] public float Mx;
+        [JsonProperty("my")] public float My;
+        [JsonProperty("target")] public string TargetLower;
+        [JsonProperty("targetRaw")] public string TargetRaw;
+        [JsonProperty("isDoor")] public bool IsDoor;
     }
 
     public class BenchRecord
@@ -156,6 +166,7 @@ namespace SilksongCollectibleMap
     public struct MapPinTarget
     {
         public bool IsBench;
+        public bool IsCollected;
         public string Key; // Unique stable key for preview snapshot caching (e.g. "bench_0" or item Go/Id)
         public string RawScene;
         public string SceneLower;
@@ -173,6 +184,29 @@ namespace SilksongCollectibleMap
         public Color Tint;
         public float ScreenX;
         public float ScreenY;
+    }
+
+    public struct UnexploredExitMarker
+    {
+        public float Mx;
+        public float My;
+        public bool IsDoor;
+        public string TargetScene;
+    }
+
+    public struct RoomConnectorEdge
+    {
+        public float Ax;
+        public float Ay;
+        public float Bx;
+        public float By;
+    }
+
+    public struct TrailPoint
+    {
+        public float Mx;
+        public float My;
+        public bool BreakSegment;
     }
 
     /// <summary>
