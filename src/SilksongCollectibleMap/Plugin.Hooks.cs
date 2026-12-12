@@ -117,7 +117,8 @@ namespace SilksongCollectibleMap
             _cachedVanillaMapRoots.Clear();
             _nativeCanvas?.ResetFadeGroupCache();
 
-            CenterCameraOnHero(keepZoom: false, defaultZoom: 1.5f);
+            if (!_rememberMapCamera.Value || !_hasSavedCamera)
+                CenterCameraOnHero(keepZoom: false, defaultZoom: 1.5f);
             RefreshGameStateNow();
             SyncVanillaSuppression();
         }

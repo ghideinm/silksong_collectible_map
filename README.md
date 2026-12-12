@@ -14,7 +14,8 @@ SilksongCollectibleMap/
 └── src/
     └── SilksongCollectibleMap/
         ├── SilksongCollectibleMap.csproj
-        ├── Plugin.cs                             # 插件生命周期、配置项与后台底包热重载调度
+        ├── Plugin.cs                             # 插件生命周期、6 分区双语配置项与后台底包热重载调度
+        ├── Localization.cs                       # 中英双语 UI 文案、默认英文配置与 ConfigurationManager 排序元数据
         ├── Plugin.Hooks.cs                       # Harmony 钩子与原版地图隐藏/恢复
         ├── Plugin.GuiStyles.cs                   # 中文字体探测、原生 HUD 度量与冷启动回退提示
         ├── Plugin.FullMap.cs                     # 真实地形大地图键鼠/手柄交互与传送调度

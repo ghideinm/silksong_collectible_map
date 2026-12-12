@@ -27,9 +27,10 @@ namespace SilksongCollectibleMap
 
             if (move.sqrMagnitude > 0.01f)
             {
-                float panSpeed = 620f / Mathf.Max(0.18f, _zoom);
+                float panSpeed = (620f * _panSpeedMult.Value) / Mathf.Max(0.18f, _zoom);
                 _camX += move.x * panSpeed * dt;
                 _camY -= move.y * panSpeed * dt;
+                _hasSavedCamera = true;
             }
 
             // Zoom with Right Stick Y or +/- keys
@@ -44,7 +45,8 @@ namespace SilksongCollectibleMap
 
             if (Mathf.Abs(zoomInput) > 0.01f)
             {
-                _zoom = Mathf.Clamp(_zoom * Mathf.Pow(2.0f, zoomInput * dt), 0.16f, 8.0f);
+                _zoom = Mathf.Clamp(_zoom * Mathf.Pow(2.0f, zoomInput * _zoomSpeedMult.Value * dt), 0.16f, 8.0f);
+                _hasSavedCamera = true;
             }
 
             // Center on Hornet (Space or MenuSuper)
@@ -67,9 +69,14 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private void HandleFullMapMousePanAndZoom(Rect borderRectGui, out Vector2 cursorLocalGui, out bool clickedOnMap)
+        private void HandleFullMapMousePanAndZoom(
+            Rect borderRectGui,
+            out Vector2 cursorLocalGui,
+            out bool clickedOnMap,
+            out bool rightClickedOnMap)
         {
             clickedOnMap = false;
+            rightClickedOnMap = false;
 
             float s = _uiScale;
             float padX = Mathf.Round(10f * s);
@@ -109,7 +116,8 @@ namespace SilksongCollectibleMap
             float scrollY = Input.mouseScrollDelta.y;
             if (Mathf.Abs(scrollY) > 0.01f && viewRect.Contains(mp))
             {
-                float factor = scrollY > 0f ? 1.18f : 1f / 1.18f;
+                float step = Mathf.Pow(1.18f, _zoomSpeedMult.Value);
+                float factor = scrollY > 0f ? step : 1f / step;
                 float lx = cursorLocalGui.x;
                 float ly = cursorLocalGui.y;
                 float wx = (lx - viewRect.width * 0.5f) / effZoom + _camX;
@@ -118,6 +126,12 @@ namespace SilksongCollectibleMap
                 float newEffZoom = _zoom * s;
                 _camX = Mathf.Clamp(wx - (lx - viewRect.width * 0.5f) / newEffZoom, 0f, _assets.Index.ImgW);
                 _camY = Mathf.Clamp(wy - (ly - viewRect.height * 0.5f) / newEffZoom, 0f, _assets.Index.ImgH);
+                _hasSavedCamera = true;
+            }
+
+            if (Input.GetMouseButtonDown(1) && viewRect.Contains(mp))
+            {
+                rightClickedOnMap = true;
             }
 
             if (Input.GetMouseButtonDown(0) && viewRect.Contains(mp))
@@ -136,6 +150,7 @@ namespace SilksongCollectibleMap
                 {
                     _camX = Mathf.Clamp(_camX - delta.x / effZoom, 0f, _assets.Index.ImgW);
                     _camY = Mathf.Clamp(_camY - delta.y / effZoom, 0f, _assets.Index.ImgH);
+                    _hasSavedCamera = true;
                 }
             }
             else if (Input.GetMouseButtonUp(0) && _dragging)
@@ -148,43 +163,45 @@ namespace SilksongCollectibleMap
 
         private void CycleTeleportMode()
         {
+            bool zh = IsChineseUi;
             if (!_allowBenchTeleport.Value && !_allowIconTeleport.Value && !_allowFreeTeleport.Value)
             {
                 _allowBenchTeleport.Value = true;
-                _teleport.ShowToast("传送模式：仅长椅", 1.8f);
+                _teleport.ShowToast(MapLocale.T(zh, "Warp Mode: Benches Only", "传送模式：仅长椅"), 1.8f);
             }
             else if (_allowBenchTeleport.Value && !_allowIconTeleport.Value && !_allowFreeTeleport.Value)
             {
                 _allowIconTeleport.Value = true;
-                _teleport.ShowToast("传送模式：所有图标（长椅 + 收集物）", 1.8f);
+                _teleport.ShowToast(MapLocale.T(zh, "Warp Mode: All Pins (Benches + Collectibles)", "传送模式：所有图标（长椅 + 收集物）"), 1.8f);
             }
             else if (_allowIconTeleport.Value && !_allowFreeTeleport.Value)
             {
                 _allowFreeTeleport.Value = true;
-                _teleport.ShowToast("传送模式：任意位置自由空降", 1.8f);
+                _teleport.ShowToast(MapLocale.T(zh, "Warp Mode: Free Drop Anywhere", "传送模式：任意位置自由空降"), 1.8f);
             }
             else
             {
                 _allowBenchTeleport.Value = false;
                 _allowIconTeleport.Value = false;
                 _allowFreeTeleport.Value = false;
-                _teleport.ShowToast("传送模式：已关闭", 1.8f);
+                _teleport.ShowToast(MapLocale.T(zh, "Warp Mode: Off", "传送模式：已关闭"), 1.8f);
             }
         }
 
         private void CycleRevealMode()
         {
+            bool zh = IsChineseUi;
             if (!_revealAllTerrain.Value && !_showUnvisitedCollectibles.Value)
             {
                 _showUnvisitedCollectibles.Value = true;
-                _teleport.ShowToast("显示模式：获得区域地图即全区显示收集物", 1.8f);
+                _teleport.ShowToast(MapLocale.T(zh, "Fog Mode: Show Collectibles in Owned Zones", "显示模式：获得区域地图即全区显示收集物"), 1.8f);
             }
             else if (!_revealAllTerrain.Value && _showUnvisitedCollectibles.Value)
             {
                 _revealAllTerrain.Value = true;
                 _ignoreZoneMapForCollectibles.Value = true;
                 _ignoreVanillaBenchPin.Value = true;
-                _teleport.ShowToast("显示模式：全图上帝透视", 1.8f);
+                _teleport.ShowToast(MapLocale.T(zh, "Fog Mode: Full Map Reveal", "显示模式：全图上帝透视"), 1.8f);
             }
             else
             {
@@ -192,21 +209,22 @@ namespace SilksongCollectibleMap
                 _showUnvisitedCollectibles.Value = false;
                 _ignoreZoneMapForCollectibles.Value = false;
                 _ignoreVanillaBenchPin.Value = false;
-                _teleport.ShowToast("显示模式：默认原版规则（进房才显收集物）", 1.8f);
+                _teleport.ShowToast(MapLocale.T(zh, "Fog Mode: Vanilla Rules (Visited Rooms)", "显示模式：默认原版规则（进房才显收集物）"), 1.8f);
             }
             RefreshGameStateNow();
         }
 
         private void TryTriggerHoveredTeleport()
         {
+            bool zh = IsChineseUi;
             if (_hasHoveredPin)
             {
                 bool canTp = _hoveredPin.IsBench ? _allowBenchTeleport.Value : _allowIconTeleport.Value;
                 if (!canTp)
                 {
                     string reason = (!_allowBenchTeleport.Value && !_allowIconTeleport.Value)
-                        ? "当前已关闭传送（可在右下角或 F1 开启）"
-                        : "当前为「仅限长椅」模式，请在右下角切换为「所有图标」或 F1 开启收集物传送";
+                        ? MapLocale.T(zh, "Teleport is disabled (enable in bottom HUD or F1)", "当前已关闭传送（可在右下角或 F1 开启）")
+                        : MapLocale.T(zh, "Benches Only mode: switch to All Pins in bottom HUD or F1", "当前为「仅限长椅」模式，请在右下角切换为「所有图标」或 F1 开启收集物传送");
                     _teleport.ShowToast(reason, 2.4f);
                     return;
                 }
@@ -226,13 +244,14 @@ namespace SilksongCollectibleMap
             {
                 float lx = Mathf.Clamp((_hoveredWorldMx + _assets.Index.Ox) - _hoveredRoom.Rx, 2f, _hoveredRoom.Tw - 2f);
                 float ly = Mathf.Clamp(((_assets.Index.ImgH - _hoveredWorldMy) + _assets.Index.Oy) - _hoveredRoom.Ry, 2f, _hoveredRoom.Th - 2f);
+                string roomTitle = MapLocale.RoomDisplayName(zh, _hoveredRoom, false);
                 var freeTarget = new MapPinTarget
                 {
                     IsBench = false,
                     RawScene = _hoveredRoom.RawScene,
                     SceneLower = _hoveredRoom.SceneLower,
                     EntryGate = _hoveredRoom.EntryGate,
-                    Title = $"自由空降 · {_hoveredRoom.Zh}",
+                    Title = MapLocale.T(zh, $"Free Drop · {roomTitle}", $"自由空降 · {roomTitle}"),
                     Subtitle = $"{_hoveredRoom.RawScene} ({lx:F0}, {ly:F0})",
                     Cat = "free",
                     SafeX = lx,
