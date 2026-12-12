@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+set -e
+
+if command -v dotnet >/dev/null 2>&1; then
+  DOTNET_CMD="dotnet"
+elif [ -x "$HOME/.local/share/dotnet/dotnet" ]; then
+  DOTNET_CMD="$HOME/.local/share/dotnet/dotnet"
+else
+  echo "[pre-commit] Error: dotnet SDK not found in PATH or \$HOME/.local/share/dotnet/dotnet" >&2
+  exit 1
+fi
+
+echo "[pre-commit] Checking C# formatting..."
+"$DOTNET_CMD" format SilksongCollectibleMap.sln --verify-no-changes
+
+echo "[pre-commit] Building Release (warnings as errors)..."
+"$DOTNET_CMD" build SilksongCollectibleMap.sln -c Release --nologo
