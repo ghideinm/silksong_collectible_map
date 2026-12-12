@@ -168,33 +168,60 @@ namespace SilksongCollectibleMap
                     _cachedVanillaMapRoots.Add(c);
             }
 
+            void TryAddGo(object obj)
+            {
+                if (obj is GameObject go && go != null) TryAdd(go.transform);
+                else if (obj is Component comp) TryAdd(comp);
+            }
+
             if (_activeInvMgr != null)
             {
                 TryAdd(InvGameMapField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvWideMapField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvSceneMapField?.GetValue(_activeInvMgr) as Component);
+                TryAdd(InvSceneMapFadeField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvGameMapParentField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvWideMapParentField?.GetValue(_activeInvMgr) as Component);
+                TryAddGo(InvKeyParentField?.GetValue(_activeInvMgr));
+                TryAddGo(InvKeyPromptField?.GetValue(_activeInvMgr));
+                TryAddGo(InvPanArrowUpField?.GetValue(_activeInvMgr));
+                TryAddGo(InvPanArrowDownField?.GetValue(_activeInvMgr));
+                TryAddGo(InvPanArrowLeftField?.GetValue(_activeInvMgr));
+                TryAddGo(InvPanArrowRightField?.GetValue(_activeInvMgr));
             }
             var gmanMap = GameManager.instance != null && GameManager.instance.gameMap != null
                 ? GameManager.instance.gameMap.GetComponent<GameMap>()
                 : null;
             TryAdd(gmanMap);
+            foreach (var gm in UnityEngine.Object.FindObjectsByType<GameMap>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                TryAdd(gm);
             foreach (var wm in UnityEngine.Object.FindObjectsByType<InventoryWideMap>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
                 TryAdd(wm);
         }
 
+        private static void ClearCameraRenderTexture(Camera cam)
+        {
+            if (cam == null || cam.targetTexture == null) return;
+            var prev = RenderTexture.active;
+            RenderTexture.active = cam.targetTexture;
+            GL.Clear(true, true, Color.clear);
+            RenderTexture.active = prev;
+        }
+
         private void HideActiveSubtree(Component root)
         {
-            if (root == null || !root.gameObject.activeInHierarchy) return;
-            foreach (var r in root.GetComponentsInChildren<Renderer>(false))
+            if (root == null) return;
+            // Use forceRenderingOff on all child Renderers (including inactive/NestedFadeGroup-managed ones)
+            // so NestedFadeGroup / GameMapScene updates in LateUpdate can never bleed vanilla map lines through!
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
             {
-                if (r != null && r.enabled && r.gameObject.activeInHierarchy)
+                if (r != null && !r.forceRenderingOff)
                 {
-                    r.enabled = false;
+                    r.forceRenderingOff = true;
                     _hiddenFullMapRenderers.Add(r);
                 }
             }
+            if (!root.gameObject.activeInHierarchy) return;
             foreach (var g in root.GetComponentsInChildren<UnityEngine.UI.Graphic>(false))
             {
                 if (g != null && g.enabled && g.gameObject.activeInHierarchy)
@@ -219,15 +246,40 @@ namespace SilksongCollectibleMap
             if (wantFullReal && _activeInvMgr != null)
             {
                 var cam = InvMapCameraField?.GetValue(_activeInvMgr) as Camera;
-                if (cam != null && cam.enabled)
+                if (cam != null)
                 {
-                    _hiddenMapCamera = cam;
-                    cam.enabled = false;
+                    if (cam.enabled)
+                    {
+                        _hiddenMapCamera = cam;
+                        cam.enabled = false;
+                        ClearCameraRenderTexture(cam);
+                    }
+                    // Also hide any display quad/RawImage referencing mapCamera.targetTexture
+                    if (cam.targetTexture != null && (!_vanillaRootsCollected || _hiddenFullMapRenderers.Count == 0))
+                    {
+                        var rt = cam.targetTexture;
+                        foreach (var r in _activeInvMgr.GetComponentsInChildren<Renderer>(true))
+                        {
+                            if (r != null && !r.forceRenderingOff && r.sharedMaterial != null && r.sharedMaterial.mainTexture == rt)
+                            {
+                                r.forceRenderingOff = true;
+                                _hiddenFullMapRenderers.Add(r);
+                            }
+                        }
+                        foreach (var ri in _activeInvMgr.GetComponentsInChildren<UnityEngine.UI.RawImage>(true))
+                        {
+                            if (ri != null && ri.enabled && ri.texture == rt)
+                            {
+                                ri.enabled = false;
+                                _hiddenFullMapBehaviours.Add(ri);
+                            }
+                        }
+                    }
                 }
 
-                // Re-assert suppression on already-tracked active components in O(N)
+                // Re-assert suppression on already-tracked components in O(N)
                 foreach (var r in _hiddenFullMapRenderers)
-                    if (r != null && r.enabled) r.enabled = false;
+                    if (r != null && !r.forceRenderingOff) r.forceRenderingOff = true;
                 foreach (var b in _hiddenFullMapBehaviours)
                     if (b != null && b.enabled) b.enabled = false;
 
@@ -289,7 +341,7 @@ namespace SilksongCollectibleMap
             }
             foreach (var r in _hiddenFullMapRenderers)
             {
-                if (r != null) r.enabled = true;
+                if (r != null) r.forceRenderingOff = false;
             }
             _hiddenFullMapRenderers.Clear();
             foreach (var b in _hiddenFullMapBehaviours)

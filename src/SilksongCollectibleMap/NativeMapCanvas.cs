@@ -597,6 +597,9 @@ namespace SilksongCollectibleMap
             StretchFull(w.PinsLayer);
 
             w.HoverRing = CreateOutlineBox(w.PinsLayer, "HoverRing");
+            w.HoverRing.Rect.anchorMin = new Vector2(0.5f, 0.5f);
+            w.HoverRing.Rect.anchorMax = new Vector2(0.5f, 0.5f);
+            w.HoverRing.Rect.pivot = new Vector2(0.5f, 0.5f);
             w.HoverRing.Root.SetActive(false);
 
             w.WaypointRing = CreateSpriteImage(w.PinsLayer, "WaypointRing");

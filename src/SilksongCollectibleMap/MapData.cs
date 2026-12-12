@@ -448,7 +448,10 @@ namespace SilksongCollectibleMap
             _lastFogSignature = sig;
             _lastDimFactor = dimFactor;
 
-            byte dimAlpha = (byte)Mathf.Clamp(Mathf.RoundToInt(dimFactor * 235f), 0, 235);
+            // Apply gamma-perceptual curve (dimFactor^2) so the 0..1 slider (default 0.28) produces
+            // a true ~28% soft silhouette under Linear/SoftMask compositing instead of looking ~72% bright.
+            float clampedDim = Mathf.Clamp01(dimFactor);
+            byte dimAlpha = (byte)Mathf.Clamp(Mathf.RoundToInt(clampedDim * clampedDim * 235f), 0, 235);
             const byte brightAlpha = 238;
             int n = _fogAlpha.Length;
             int rCount = roomBright.Length;

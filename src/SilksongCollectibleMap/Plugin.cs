@@ -119,11 +119,18 @@ namespace SilksongCollectibleMap
         private readonly HashSet<SpriteRenderer> _hiddenQuickRenderers = new HashSet<SpriteRenderer>();
 
         private static readonly FieldInfo InvMapCameraField = typeof(InventoryMapManager).GetField("mapCamera", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvSceneMapFadeField = typeof(InventoryMapManager).GetField("sceneMapFade", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvGameMapField = typeof(InventoryMapManager).GetField("gameMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvWideMapField = typeof(InventoryMapManager).GetField("wideMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvSceneMapField = typeof(InventoryMapManager).GetField("sceneMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvGameMapParentField = typeof(InventoryMapManager).GetField("gameMapParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvWideMapParentField = typeof(InventoryMapManager).GetField("wideMapParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvKeyParentField = typeof(InventoryMapManager).GetField("keyParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvKeyPromptField = typeof(InventoryMapManager).GetField("keyPrompt", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowUpField = typeof(InventoryMapManager).GetField("panArrowUp", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowDownField = typeof(InventoryMapManager).GetField("panArrowDown", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowLeftField = typeof(InventoryMapManager).GetField("panArrowLeft", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowRightField = typeof(InventoryMapManager).GetField("panArrowRight", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         // --- Interactive full map camera ---
         private float _camX;
