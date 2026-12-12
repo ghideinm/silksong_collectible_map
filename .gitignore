@@ -1,0 +1,30 @@
+# .NET / C# build artifacts
+bin/
+obj/
+*.user
+*.suo
+*.cache
+*.nupkg
+*.snupkg
+*.log
+.vs/
+.idea/
+
+# Node / tooling
+node_modules/
+.pnpm-store/
+
+# Historical Python / scratch artifacts (kept locally outside Git)
+backup_v1/
+worldmap/
+tools/
+
+# Generated runtime terrain cache (auto-built in-game via TerrainCacheBuilder)
+data/terrain_full.png
+data/room_owner.rle
+data/terrain_index.json
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db
