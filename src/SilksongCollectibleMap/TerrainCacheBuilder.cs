@@ -19,20 +19,27 @@ namespace SilksongCollectibleMap
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
+        public const int CurrentSchemaVersion = 2;
+        private const int MaxTilePixelSize = 4096;
+
         /// <summary>
         /// Runs the complete cross-platform terrain pack rebuild.
         /// Safe to execute entirely on a background thread (no Unity API calls inside).
         /// </summary>
         public static BuildResult Build(
             string streamingAssetsPath,
-            string pluginDir,
             string outDataDir,
             Action<string> reportProgress = null,
-            Action<string> logInfo = null)
+            Action<string> logInfo = null,
+            int tileScale = 2,
+            CancellationToken cancellationToken = default)
         {
+            int scale = Math.Max(1, Math.Min(3, tileScale));
             var sw = Stopwatch.StartNew();
+            var createdTmpPaths = new List<string>();
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string aaRoot = Path.Combine(streamingAssetsPath, "aa");
                 if (!Directory.Exists(aaRoot))
                     return Fail($"Addressables 目录不存在: {aaRoot}");
@@ -55,10 +62,11 @@ namespace SilksongCollectibleMap
 
                 logInfo?.Invoke($"[真实地形重建] 平台目录: {Path.GetFileName(platformDir)}, catalogHash={catHash}");
 
-                // 1. Load MonoScripts map
-                reportProgress?.Invoke("读取脚本索引...");
+                // 1. Load MonoScripts map & collectible/tool/prefab data-asset index
+                reportProgress?.Invoke("读取脚本与收集物资产索引...");
                 Dictionary<long, string> msMap = LoadMonoScriptMap(msBundle);
-                logInfo?.Invoke($"[真实地形重建] 已加载 {msMap.Count} 个 MonoScript 定义 ({sw.Elapsed.TotalSeconds:F1}s)");
+                var assetIndex = LoadDataAssetIndex(platformDir, msMap, logInfo);
+                logInfo?.Invoke($"[真实地形重建] 已加载 {msMap.Count} 个 MonoScript、{assetIndex.Count} 个数据资产 ({sw.Elapsed.TotalSeconds:F1}s)");
 
                 // 2. Load GameObject names from maps_assets_all.bundle (for exact scene name casing)
                 var mapsGoNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -80,14 +88,14 @@ namespace SilksongCollectibleMap
 
                 Parallel.ForEach(
                     bundleFiles,
-                    new ParallelOptions { MaxDegreeOfParallelism = maxPar },
+                    new ParallelOptions { MaxDegreeOfParallelism = maxPar, CancellationToken = cancellationToken },
                     () => new AssetsManager(),
                     (bpath, _, localAm) =>
                     {
                         string sceneKey = Path.GetFileNameWithoutExtension(bpath).ToLowerInvariant();
                         try
                         {
-                            var room = ExtractSceneBundle(localAm, bpath, sceneKey, msMap);
+                            var room = ExtractSceneBundle(localAm, bpath, sceneKey, msMap, assetIndex);
                             if (room != null)
                                 extractedBag[sceneKey] = room;
                         }
@@ -419,27 +427,66 @@ namespace SilksongCollectibleMap
                 var sceneToRid = new Dictionary<string, int>(orderedRooms.Count, StringComparer.Ordinal);
                 for (int i = 0; i < orderedRooms.Count; i++) sceneToRid[orderedRooms[i]] = i;
 
-                // 7. Render 1x RGB terrain + features + panel borders
-                reportProgress?.Invoke("渲染真实地形大图...");
-                byte[] rgb = BuildTerrainBaseRgb(rooms, worldPos, roomCrops, OX, OY, TW, TH, zoneList, zoneToIdx);
-                DrawRoomFeatures(rgb, rooms, worldPos, roomCrops, OX, OY, TW, TH);
-                foreach (var pb in panelBoxes)
-                {
-                    int px0 = pb.X0 - OX;
-                    int py0 = TH - (pb.Y1 - OY);
-                    int px1 = pb.X1 - OX;
-                    int py1 = TH - (pb.Y0 - OY);
-                    DrawRectOutlineRgba(rgb, TW, TH, px0, py0, px1, py1, 90, 124, 158, 175, width: 2);
-                }
+                // 7. Render 1x/2x/3x tiled RGB terrain + features + panel borders (one tile at a time for low peak RAM!)
+                reportProgress?.Invoke($"构建 {scale}x 真实地形网格...");
+                BuildTerrainGrids(rooms, worldPos, roomCrops, OX, OY, TW, TH, zoneToIdx,
+                    out byte[] zoneGrid, out byte[] wallZone, out byte[] crust);
 
                 Directory.CreateDirectory(outDataDir);
-                string tmpPng = Path.Combine(outDataDir, "terrain_full.png.tmp");
                 string tmpRle = Path.Combine(outDataDir, "room_owner.rle.tmp");
                 string tmpIdx = Path.Combine(outDataDir, "terrain_index.json.tmp");
+                createdTmpPaths.Add(tmpRle);
+                createdTmpPaths.Add(tmpIdx);
 
-                reportProgress?.Invoke("编码 terrain_full.png...");
-                PngWriter.WriteRgb24(tmpPng, TW, TH, rgb);
-                rgb = null; // Free ~35 MB early
+                int tileCols = Math.Max(1, (TW * scale + MaxTilePixelSize - 1) / MaxTilePixelSize);
+                int tileRows = Math.Max(1, (TH * scale + MaxTilePixelSize - 1) / MaxTilePixelSize);
+                int totalTiles = tileCols * tileRows;
+                var tileRecords = new List<TerrainTileRecord>(totalTiles);
+                var tileSwapList = new List<(string tmpPath, string finalPath)>(totalTiles);
+
+                int tileIdx = 0;
+                for (int tr = 0; tr < tileRows; tr++)
+                {
+                    int ty0 = (tr * TH) / tileRows;
+                    int ty1 = ((tr + 1) * TH) / tileRows;
+                    int th = ty1 - ty0;
+                    for (int tc = 0; tc < tileCols; tc++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        int tx0 = (tc * TW) / tileCols;
+                        int tx1 = ((tc + 1) * TW) / tileCols;
+                        int tw = tx1 - tx0;
+                        tileIdx++;
+
+                        string fileName = $"terrain_{scale}x_{tr}_{tc}.png";
+                        string tmpTile = Path.Combine(outDataDir, fileName + ".tmp");
+                        string finalTile = Path.Combine(outDataDir, fileName);
+                        createdTmpPaths.Add(tmpTile);
+
+                        reportProgress?.Invoke($"渲染并编码 {scale}x 地形分块 ({tileIdx}/{totalTiles})...");
+                        byte[] tileRgb = RenderTerrainTileRgb(
+                            zoneGrid, wallZone, crust, TW, TH,
+                            tx0, ty0, tw, th, scale,
+                            zoneList, rooms, worldPos, roomCrops, panelBoxes, OX, OY);
+                        PngWriter.WriteRgb24(tmpTile, tw * scale, th * scale, tileRgb);
+                        tileRgb = null;
+
+                        tileRecords.Add(new TerrainTileRecord
+                        {
+                            Row = tr,
+                            Col = tc,
+                            X = tx0,
+                            Y = ty0,
+                            W = tw,
+                            H = th,
+                            File = fileName,
+                        });
+                        tileSwapList.Add((tmpTile, finalTile));
+                    }
+                }
+                zoneGrid = null;
+                wallZone = null;
+                crust = null;
 
                 // 8. Build room_owner grid + 2px wall expansion + bottom-to-top RLE
                 reportProgress?.Invoke("生成迷雾掩码 room_owner.rle...");
@@ -552,11 +599,14 @@ namespace SilksongCollectibleMap
                 reportProgress?.Invoke("计算安全传送落点与索引...");
                 var indexObj = new TerrainIndex
                 {
+                    SchemaVersion = CurrentSchemaVersion,
                     CatalogHash = catHash,
+                    TileScale = scale,
                     ImgW = TW,
                     ImgH = TH,
                     Ox = OX,
                     Oy = OY,
+                    Tiles = tileRecords,
                 };
 
                 var zoneAirPts = new Dictionary<string, List<(double x, double y, int w)>>(StringComparer.Ordinal);
@@ -668,52 +718,54 @@ namespace SilksongCollectibleMap
                     });
                 }
 
-                // Load collectibles from pluginDir/world_collectibles.json
-                string collPath = Path.Combine(pluginDir, "world_collectibles.json");
-                if (File.Exists(collPath))
+                // Build collectibles directly from pure-C# extracted scene data + Lost Fleas (no static JSON needed!)
+                foreach (string sc in orderedRooms)
                 {
-                    var collFile = JsonConvert.DeserializeObject<RawCollectiblesFile>(File.ReadAllText(collPath));
-                    if (collFile?.Items != null)
+                    var r = rooms[sc];
+                    var pos = worldPos[sc];
+                    int rid = sceneToRid[sc];
+                    string rawSc = rawSceneNames.TryGetValue(sc, out var resolvedSc) ? resolvedSc : sc;
+                    foreach (var it in r.Collectibles)
                     {
-                        foreach (var it in collFile.Items)
+                        ComputeSafeLanding(r, it.X, it.Y, out float sx, out float sy);
+                        indexObj.Items.Add(new ItemRecord
                         {
-                            if (string.IsNullOrEmpty(it.Scene)) continue;
-                            string sc = it.Scene.ToLowerInvariant();
-                            if (!worldPos.TryGetValue(sc, out var pos)) continue;
-                            var r = rooms[sc];
-                            ComputeSafeLanding(r, it.X, it.Y, out float sx, out float sy);
-                            indexObj.Items.Add(new ItemRecord
-                            {
-                                Rid = sceneToRid[sc],
-                                SceneLower = sc,
-                                RawScene = rawSceneNames.TryGetValue(sc, out var rawSc) ? rawSc : it.Scene,
-                                Cat = it.Cat,
-                                Name = !string.IsNullOrEmpty(it.Name) ? it.Name : (!string.IsNullOrEmpty(it.Go) ? it.Go : it.Cat),
-                                Go = it.Go ?? "",
-                                Act = !string.IsNullOrEmpty(it.Act) ? it.Act : "All",
-                                Lx = Round2(it.X),
-                                Ly = Round2(it.Y),
-                                Mx = Round2(pos.x + it.X - OX),
-                                My = Round2(TH - (pos.y + it.Y - OY)),
-                                SafeX = sx,
-                                SafeY = sy,
-                                Track = it.Track,
-                                Conds = it.Conds ?? new List<ConditionRecord>(),
-                            });
-                        }
+                            Rid = rid,
+                            SceneLower = sc,
+                            RawScene = rawSc,
+                            Cat = it.Cat,
+                            Name = !string.IsNullOrEmpty(it.Name) ? it.Name : (!string.IsNullOrEmpty(it.Go) ? it.Go : it.Cat),
+                            Go = it.Go ?? "",
+                            Act = !string.IsNullOrEmpty(it.Act) ? it.Act : "All",
+                            Lx = Round2(it.X),
+                            Ly = Round2(it.Y),
+                            Mx = Round2(pos.x + it.X - OX),
+                            My = Round2(TH - (pos.y + it.Y - OY)),
+                            SafeX = sx,
+                            SafeY = sy,
+                            Track = it.Track,
+                            Conds = it.Conds ?? new List<ConditionRecord>(),
+                        });
                     }
                 }
+                AppendLostFleas(rooms, worldPos, sceneToRid, rawSceneNames, OX, OY, TH, indexObj.Items);
 
+                cancellationToken.ThrowIfCancellationRequested();
                 string jsonText = JsonConvert.SerializeObject(indexObj, Formatting.None);
                 File.WriteAllText(tmpIdx, jsonText);
 
-                // Atomic swap into final data directory
-                ReplaceFile(tmpPng, Path.Combine(outDataDir, "terrain_full.png"));
+                // Atomic swap into final data directory (tiles + RLE first, index JSON last)
+                foreach (var swap in tileSwapList)
+                    ReplaceFile(swap.tmpPath, swap.finalPath);
                 ReplaceFile(tmpRle, Path.Combine(outDataDir, "room_owner.rle"));
                 ReplaceFile(tmpIdx, Path.Combine(outDataDir, "terrain_index.json"));
 
+                // Clean up stale terrain PNG tiles from previous scale/schema builds
+                var activeTiles = new HashSet<string>(tileRecords.Select(t => t.File), StringComparer.OrdinalIgnoreCase);
+                CleanupStaleTileFiles(outDataDir, activeTiles);
+
                 sw.Stop();
-                logInfo?.Invoke($"[真实地形重建] 完成！画布={TW}x{TH}, 房间={indexObj.Rooms.Count}, 长椅={totalBenches}, 收集物={indexObj.Items.Count}, 耗时={sw.Elapsed.TotalSeconds:F1}s");
+                logInfo?.Invoke($"[真实地形重建] 完成！画布={TW}x{TH} ({scale}x, {tileRecords.Count}块, 单块<={MaxTilePixelSize}px), 房间={indexObj.Rooms.Count}, 长椅={totalBenches}, 收集物={indexObj.Items.Count}, 耗时={sw.Elapsed.TotalSeconds:F1}s");
 
                 return new BuildResult
                 {
@@ -726,10 +778,42 @@ namespace SilksongCollectibleMap
                     ElapsedSeconds = sw.Elapsed.TotalSeconds,
                 };
             }
+            catch (OperationCanceledException)
+            {
+                CleanupTempFiles(createdTmpPaths);
+                return Fail("重建已取消");
+            }
             catch (Exception ex)
             {
+                CleanupTempFiles(createdTmpPaths);
                 return Fail(ex.ToString());
             }
+        }
+
+        private static void CleanupTempFiles(List<string> paths)
+        {
+            for (int i = 0; i < paths.Count; i++)
+            {
+                try { if (File.Exists(paths[i])) File.Delete(paths[i]); }
+                catch (IOException) { }
+            }
+        }
+
+        private static void CleanupStaleTileFiles(string outDataDir, HashSet<string> activeTiles)
+        {
+            try
+            {
+                foreach (string file in Directory.GetFiles(outDataDir, "terrain_*.png"))
+                {
+                    string name = Path.GetFileName(file);
+                    if (!activeTiles.Contains(name))
+                    {
+                        try { File.Delete(file); }
+                        catch (IOException) { }
+                    }
+                }
+            }
+            catch (IOException) { }
         }
 
         private static BuildResult Fail(string msg) => new BuildResult { Success = false, Error = msg };

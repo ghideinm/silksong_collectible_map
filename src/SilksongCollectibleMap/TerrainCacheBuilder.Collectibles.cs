@@ -1,0 +1,979 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using AssetsTools.NET;
+using AssetsTools.NET.Extra;
+
+namespace SilksongCollectibleMap
+{
+    internal static partial class TerrainCacheBuilder
+    {
+        private static readonly HashSet<string> AbilityPdFields = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "hasDash",
+            "hasWalljump",
+            "hasDoubleJump",
+            "hasSuperJump",
+            "hasBrolly",
+            "hasHarpoonDash",
+            "hasNeedolin",
+            "hasChargeSlash",
+            "HasMelodyArchitect",
+            "HasMelodyConductor",
+            "HasMelodyLibrarian",
+            "UnlockedFastTravelTeleport",
+            "uncagedGiantFlea",
+        };
+
+        private static readonly HashSet<string> CollectibleMonoClasses = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "PersistentBoolItem",
+            "PersistentIntItem",
+            "TestGameObjectActivator",
+            "DeactivatePlayerDataTest",
+            "CollectableItemPickup",
+            "SavedItemTrackerMarker",
+            "TreasureTrackerItemProxy",
+            "PersistentEnemyItemDrop",
+            "BreakableHolder",
+            "GeoRock",
+            "GeoControl",
+        };
+
+        private struct AssetMeta
+        {
+            public string Name;
+            public string ClassName;
+        }
+
+        private struct PersistentInfo
+        {
+            public bool IsBool;
+            public string Id;
+            public string Scene;
+        }
+
+        private struct CachedMono
+        {
+            public long PathId;
+            public string ClassName;
+            public long GoPid;
+            public AssetTypeValueField BaseField;
+        }
+
+        private static bool IsCollectibleClass(string cls)
+        {
+            return CollectibleMonoClasses.Contains(cls) || cls.StartsWith("RosaryCache", StringComparison.Ordinal);
+        }
+
+        private static List<string> GetKnownFleaFields()
+        {
+            var result = new List<string>();
+            try
+            {
+                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                foreach (var f in typeof(PlayerData).GetFields(BF))
+                {
+                    if (f.Name.StartsWith("SavedFlea_", StringComparison.Ordinal))
+                        result.Add(f.Name);
+                }
+            }
+            catch (Exception)
+            {
+                // Fallback handled cleanly if PlayerData metadata is unavailable
+            }
+            result.Sort(StringComparer.Ordinal);
+            return result;
+        }
+
+        private static Dictionary<(string cabLower, long pathId), AssetMeta> LoadDataAssetIndex(
+            string platformDir,
+            Dictionary<long, string> msMap,
+            Action<string> logInfo)
+        {
+            var index = new Dictionary<(string, long), AssetMeta>();
+            var bundlePaths = new List<string>();
+
+            void AddGlob(string subDir, string pattern, SearchOption opt)
+            {
+                string full = Path.Combine(platformDir, subDir);
+                if (Directory.Exists(full))
+                    bundlePaths.AddRange(Directory.GetFiles(full, pattern, opt));
+            }
+
+            AddGlob(Path.Combine("dataassets_assets_assets", "dataassets", "collectables"), "*.bundle", SearchOption.AllDirectories);
+            AddGlob(Path.Combine("dataassets_assets_assets", "dataassets", "tools"), "*.bundle", SearchOption.AllDirectories);
+            AddGlob(Path.Combine("dataassets_assets_assets", "dataassets"), "reelbug*.bundle", SearchOption.TopDirectoryOnly);
+
+            string gpp1 = Path.Combine(platformDir, "globalpoolprefabs_assets_all.bundle");
+            string gpp2 = Path.Combine(platformDir, "globalpoolprefabspatch_assets_all.bundle");
+            if (File.Exists(gpp1)) bundlePaths.Add(gpp1);
+            if (File.Exists(gpp2)) bundlePaths.Add(gpp2);
+
+            var am = new AssetsManager();
+            try
+            {
+                foreach (string bpath in bundlePaths)
+                {
+                    try
+                    {
+                        var bun = am.LoadBundleFile(bpath, true);
+                        var dirs = bun.file.BlockAndDirInfo.DirectoryInfos;
+                        for (int di = 0; di < dirs.Count; di++)
+                        {
+                            if ((dirs[di].Flags & 4) == 0) continue;
+                            var af = am.LoadAssetsFileFromBundle(bun, di, false);
+                            string cab = Path.GetFileName(af.name).ToLowerInvariant();
+                            var scriptTypes = af.file.Metadata.ScriptTypes;
+
+                            foreach (var info in af.file.GetAssetsOfType(AssetClassID.GameObject))
+                            {
+                                var bf = am.GetBaseField(af, info);
+                                if (bf == null) continue;
+                                string nm = bf["m_Name"].AsString;
+                                if (!string.IsNullOrEmpty(nm))
+                                    index[(cab, info.PathId)] = new AssetMeta { Name = nm, ClassName = "GameObject" };
+                            }
+
+                            foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
+                            {
+                                var bf = am.GetBaseField(af, info);
+                                if (bf == null) continue;
+                                string nm = bf["m_Name"].AsString;
+                                if (string.IsNullOrEmpty(nm)) continue;
+
+                                string cls = null;
+                                ushort sidx = info.GetScriptIndex(af.file);
+                                if (sidx != ushort.MaxValue && sidx < scriptTypes.Count)
+                                    msMap.TryGetValue(scriptTypes[sidx].PathId, out cls);
+                                if (cls == null)
+                                    msMap.TryGetValue(bf["m_Script"]["m_PathID"].AsLong, out cls);
+
+                                index[(cab, info.PathId)] = new AssetMeta { Name = nm, ClassName = cls ?? "MonoBehaviour" };
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logInfo?.Invoke($"[真实地形重建] 索引数据资产包跳过 {Path.GetFileName(bpath)}: {ex.Message}");
+                    }
+                    finally
+                    {
+                        SafeUnload(am);
+                    }
+                }
+            }
+            finally
+            {
+                SafeUnload(am);
+            }
+
+            return index;
+        }
+
+        private static bool TryResolveAssetPPtr(
+            AssetTypeValueField pptr,
+            string[] externals,
+            Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex,
+            out AssetMeta meta)
+        {
+            meta = default;
+            if (pptr == null || pptr.IsDummy || externals == null) return false;
+            int fid = pptr["m_FileID"].AsInt;
+            long pid = pptr["m_PathID"].AsLong;
+            if (fid <= 0 || pid == 0 || fid - 1 >= externals.Length) return false;
+            string cab = externals[fid - 1];
+            return assetIndex.TryGetValue((cab, pid), out meta);
+        }
+
+        private static ConditionRecord SimplifyPdTest(AssetTypeValueField pdTest, bool negate)
+        {
+            if (pdTest == null || pdTest.IsDummy) return null;
+            var groupsArr = pdTest["TestGroups"]["Array"];
+            if (groupsArr.IsDummy || groupsArr.Children.Count == 0) return null;
+
+            var cleanGroups = new List<List<PdTestRecord>>();
+            for (int gi = 0; gi < groupsArr.Children.Count; gi++)
+            {
+                var testsArr = groupsArr[gi]["Tests"]["Array"];
+                if (testsArr.IsDummy || testsArr.Children.Count == 0) continue;
+                var tests = new List<PdTestRecord>();
+                for (int ti = 0; ti < testsArr.Children.Count; ti++)
+                {
+                    var t = testsArr[ti];
+                    string fn = t["FieldName"].AsString;
+                    if (string.IsNullOrEmpty(fn)) continue;
+                    tests.Add(new PdTestRecord
+                    {
+                        Field = fn,
+                        Type = t["Type"].AsInt,
+                        BoolVal = t["BoolValue"].AsBool,
+                        NumType = t["NumType"].AsInt,
+                        IntVal = t["IntValue"].AsInt,
+                        StrVal = t["StringValue"].AsString ?? "",
+                    });
+                }
+                if (tests.Count > 0) cleanGroups.Add(tests);
+            }
+
+            if (cleanGroups.Count == 0) return null;
+            return new ConditionRecord { Negate = negate, Groups = cleanGroups };
+        }
+
+        private static string ClassifyCollectible(string itemName, string itemCls, string goName, string sourceKind)
+        {
+            string n = (itemName ?? "").ToLowerInvariant();
+            string g = (goName ?? "").ToLowerInvariant();
+            string c = (itemCls ?? "").ToLowerInvariant();
+            string combined = $"{n} {g} {c}";
+
+            if (sourceKind == "flea") return "flea";
+            if (sourceKind == "georock") return "shards";
+            if (sourceKind == "rosary_cache" || sourceKind == "geo_cluster") return "rosary";
+            if (sourceKind == "shrine") return "core";
+
+            if (sourceKind == "breakable_holder")
+            {
+                if (combined.Contains("rosary") || combined.Contains("geo") || combined.Contains("coin"))
+                    return "rosary";
+                if (combined.Contains("shard") || combined.Contains("fossil") || combined.Contains("shell"))
+                    return "shards";
+                return null;
+            }
+
+            if ((n.Contains("mask") && n.Contains("shard")) || combined.Contains("heart piece") || c.Contains("heartpiece"))
+                return "core";
+            if (combined.Contains("spool") || combined.Contains("silkheart") || combined.Contains("silk heart")
+                || combined.Contains("craftmetal") || n.Contains("pale oil") || n.Contains("pale_oil")
+                || n.Contains("locket") || c.Contains("crest") || c.Contains("toolitem")
+                || n.Contains("ability") || c.Contains("skill"))
+                return "core";
+            if (n.Contains("rosary") || c.Contains("rosary") || n.Contains("geo"))
+                return "rosary";
+            if (n.Contains("shard") || combined.Contains("shell shard"))
+                return "shards";
+            if (c.Contains("relic") || combined.Contains("memento") || n.Contains("key")
+                || combined.Contains("silkeater") || n.Contains("egg") || n.Contains("scroll")
+                || n.Contains("harp") || n.Contains("cylinder") || n.Contains("effigy")
+                || n.Contains("commandment") || combined.Contains("reelbug") || n.Contains("berry")
+                || combined.Contains("mossberry"))
+                return "relic";
+
+            if (!string.IsNullOrEmpty(itemName))
+            {
+                if (n.Contains("map") || n.Contains("bell") || n.Contains("nail") || n.Contains("needle")
+                    || n.Contains("oil") || n.Contains("metal") || n.Contains("heart") || n.Contains("crest")
+                    || n.Contains("mask") || n.Contains("spool") || n.Contains("locket"))
+                    return "core";
+                return "relic";
+            }
+            return null;
+        }
+
+        private static string DetectActHint(List<ConditionRecord> conditions)
+        {
+            if (conditions == null || conditions.Count == 0) return "All";
+            var acts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var cond in conditions)
+            {
+                if (cond?.Groups == null) continue;
+                bool neg = cond.Negate;
+                foreach (var grp in cond.Groups)
+                {
+                    foreach (var t in grp)
+                    {
+                        if (t.Field == "blackThreadWorld")
+                        {
+                            bool want = neg ? !t.BoolVal : t.BoolVal;
+                            acts.Add(want ? "Act3" : "Act1-2");
+                        }
+                        else if (t.Field == "act2Started")
+                        {
+                            bool want = neg ? !t.BoolVal : t.BoolVal;
+                            acts.Add(want ? "Act2+" : "Act1");
+                        }
+                    }
+                }
+            }
+            if (acts.Count == 0) return "All";
+            var sorted = acts.OrderBy(a => a, StringComparer.Ordinal).ToList();
+            return string.Join(",", sorted);
+        }
+
+        private static void ExtractFsmStrings(AssetTypeValueField fsmTree, HashSet<string> outStrings)
+        {
+            if (fsmTree == null || fsmTree.IsDummy) return;
+            var fsm = fsmTree["fsm"];
+            if (fsm.IsDummy) return;
+
+            var strVars = fsm["variables"]["stringVariables"]["Array"];
+            if (!strVars.IsDummy)
+            {
+                for (int i = 0; i < strVars.Children.Count; i++)
+                {
+                    string v = strVars[i]["value"].AsString;
+                    if (!string.IsNullOrEmpty(v)) outStrings.Add(v);
+                }
+            }
+
+            var states = fsm["states"]["Array"];
+            if (!states.IsDummy)
+            {
+                for (int si = 0; si < states.Children.Count; si++)
+                {
+                    var ad = states[si]["actionData"];
+                    if (ad.IsDummy) continue;
+
+                    var sp = ad["stringParams"]["Array"];
+                    if (!sp.IsDummy)
+                    {
+                        for (int k = 0; k < sp.Children.Count; k++)
+                        {
+                            string s = sp[k].AsString;
+                            if (!string.IsNullOrEmpty(s)) outStrings.Add(s);
+                        }
+                    }
+
+                    var bd = ad["byteData"]["Array"];
+                    if (!bd.IsDummy)
+                    {
+                        byte[] bytes = bd.AsByteArray;
+                        if (bytes != null && bytes.Length > 0)
+                            ScanAsciiIdentifiers(bytes, outStrings);
+                    }
+                }
+            }
+        }
+
+        private static void ScanAsciiIdentifiers(byte[] bytes, HashSet<string> outStrings)
+        {
+            int n = bytes.Length;
+            int i = 0;
+            while (i < n)
+            {
+                byte b = bytes[i];
+                if ((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z'))
+                {
+                    int start = i;
+                    i++;
+                    while (i < n && (i - start) < 46)
+                    {
+                        byte c = bytes[i];
+                        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == ' ')
+                            i++;
+                        else
+                            break;
+                    }
+                    int len = i - start;
+                    if (len >= 4)
+                        outStrings.Add(Encoding.ASCII.GetString(bytes, start, len));
+                }
+                else
+                {
+                    i++;
+                }
+            }
+        }
+
+        private static void ExtractSceneCollectibles(
+            AssetsManager am,
+            AssetsFileInstance af,
+            ExtractedRoom room,
+            string sceneKey,
+            string[] externals,
+            Dictionary<long, GoInfo> gos,
+            Dictionary<long, TrInfo> trs,
+            Dictionary<long, long> goToTr,
+            Func<long, WorldTransform> getWorld,
+            List<CachedMono> colMbs,
+            Dictionary<long, List<AssetFileInfo>> fsmInfosByGo,
+            Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex)
+        {
+            // Determine best scene display name from Persistent*/GeoRock metadata (matches scan_world.py)
+            string sceneName = !string.IsNullOrEmpty(room.RawSceneFromContainer) ? room.RawSceneFromContainer : sceneKey;
+            var explicitScenes = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var rec in colMbs)
+            {
+                string sn = null;
+                if (rec.ClassName == "PersistentBoolItem" || rec.ClassName == "PersistentIntItem")
+                    sn = rec.BaseField["itemData"]["SceneName"].AsString;
+                else if (rec.ClassName == "GeoRock")
+                    sn = rec.BaseField["geoRockData"]["sceneName"].AsString;
+
+                if (!string.IsNullOrEmpty(sn) && string.Equals(sn, sceneKey, StringComparison.OrdinalIgnoreCase))
+                    explicitScenes[sn] = explicitScenes.TryGetValue(sn, out int c) ? c + 1 : 1;
+            }
+            if (explicitScenes.Count > 0)
+            {
+                sceneName = explicitScenes.OrderByDescending(kv => kv.Value).First().Key;
+                room.RawSceneFromCollectibles = sceneName;
+            }
+
+            // Track best Flea anchor GameObject in this scene (for SavedFlea_* matching)
+            int bestFleaScore = 0;
+            foreach (var kv in gos)
+            {
+                string gn = kv.Value.Name;
+                if (string.IsNullOrEmpty(gn)) continue;
+                string gl = gn.ToLowerInvariant();
+                if (!gl.Contains("flea")) continue;
+                if (!goToTr.TryGetValue(kv.Key, out long fTr)) continue;
+                var wt = getWorld(fTr);
+                if (Math.Abs(wt.Wx) < 1e-4f && Math.Abs(wt.Wy) < 1e-4f) continue;
+
+                int score = (gl.Contains("rescue") || gl.Contains("giant")) ? 3
+                    : (gl.Contains("distressed") || gl.Contains("cage")) ? 2 : 1;
+                if (score > bestFleaScore)
+                {
+                    bestFleaScore = score;
+                    room.HasFleaAnchor = true;
+                    room.FleaAnchorGo = gn;
+                    room.FleaAnchorX = Round2(wt.Wx);
+                    room.FleaAnchorY = Round2(wt.Wy);
+                }
+            }
+
+            if (colMbs.Count == 0) return;
+
+            var mbByPid = new Dictionary<long, CachedMono>(colMbs.Count);
+            var mbsByGo = new Dictionary<long, List<CachedMono>>();
+            foreach (var rec in colMbs)
+            {
+                mbByPid[rec.PathId] = rec;
+                if (!mbsByGo.TryGetValue(rec.GoPid, out var list))
+                {
+                    list = new List<CachedMono>(4);
+                    mbsByGo[rec.GoPid] = list;
+                }
+                list.Add(rec);
+            }
+
+            // Build ancestor conditions from TestGameObjectActivator / DeactivatePlayerDataTest
+            var goConds = new Dictionary<long, List<ConditionRecord>>();
+            void AddGoCond(long targetGo, ConditionRecord c)
+            {
+                if (targetGo == 0 || c == null) return;
+                if (!goConds.TryGetValue(targetGo, out var list))
+                {
+                    list = new List<ConditionRecord>();
+                    goConds[targetGo] = list;
+                }
+                list.Add(c);
+            }
+
+            foreach (var rec in colMbs)
+            {
+                if (rec.ClassName == "TestGameObjectActivator")
+                {
+                    var pd = rec.BaseField["playerDataTest"];
+                    long actGo = rec.BaseField["activateGameObject"]["m_PathID"].AsLong;
+                    long deactGo = rec.BaseField["deactivateGameObject"]["m_PathID"].AsLong;
+                    if (actGo != 0) AddGoCond(actGo, SimplifyPdTest(pd, negate: false));
+                    if (deactGo != 0) AddGoCond(deactGo, SimplifyPdTest(pd, negate: true));
+                }
+                else if (rec.ClassName == "DeactivatePlayerDataTest")
+                {
+                    AddGoCond(rec.GoPid, SimplifyPdTest(rec.BaseField["test"], negate: true));
+                }
+            }
+
+            List<ConditionRecord> CollectConditions(long goPid)
+            {
+                var conds = new List<ConditionRecord>();
+                if (!goToTr.TryGetValue(goPid, out long cur)) return conds;
+                var seen = new HashSet<long>();
+                while (cur != 0 && trs.TryGetValue(cur, out var t) && seen.Add(cur))
+                {
+                    if (goConds.TryGetValue(t.GoPid, out var lc))
+                        conds.AddRange(lc);
+                    cur = t.FatherPid;
+                }
+                return conds;
+            }
+
+            bool TryGetPersistentInfo(AssetTypeValueField pptr, long goPid, out PersistentInfo info)
+            {
+                info = default;
+                CachedMono found = default;
+                bool hasFound = false;
+
+                if (pptr != null && !pptr.IsDummy)
+                {
+                    long pid = pptr["m_PathID"].AsLong;
+                    if (pid != 0 && mbByPid.TryGetValue(pid, out found))
+                        hasFound = true;
+                }
+                if (!hasFound && mbsByGo.TryGetValue(goPid, out var goList))
+                {
+                    for (int i = 0; i < goList.Count; i++)
+                    {
+                        if (goList[i].ClassName == "PersistentBoolItem" || goList[i].ClassName == "PersistentIntItem")
+                        {
+                            found = goList[i];
+                            hasFound = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasFound) return false;
+
+                var pbf = found.BaseField;
+                if (pbf["dontSave"].AsBool) return false;
+                var idata = pbf["itemData"];
+                if (idata.IsDummy || idata["IsSemiPersistent"].AsBool) return false;
+
+                string objId = idata["ID"].AsString;
+                if (string.IsNullOrEmpty(objId) && gos.TryGetValue(found.GoPid, out var pgo))
+                    objId = pgo.Name;
+                string sc = idata["SceneName"].AsString;
+                if (string.IsNullOrEmpty(sc)) sc = sceneName;
+
+                info = new PersistentInfo
+                {
+                    IsBool = found.ClassName == "PersistentBoolItem",
+                    Id = objId ?? "",
+                    Scene = sc,
+                };
+                return true;
+            }
+
+            var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+            var looseGeoBeads = new List<(float x, float y, string sc, string id, List<ConditionRecord> conds)>();
+
+            foreach (var rec in colMbs)
+            {
+                string cls = rec.ClassName;
+                long gp = rec.GoPid;
+                var bf = rec.BaseField;
+                string goName = gos.TryGetValue(gp, out var gi) ? gi.Name : "";
+                float wx = 0f, wy = 0f;
+                if (goToTr.TryGetValue(gp, out long trPid))
+                {
+                    var wt = getWorld(trPid);
+                    wx = wt.Wx;
+                    wy = wt.Wy;
+                }
+                var conds = CollectConditions(gp);
+
+                // A. CollectableItemPickup
+                if (cls == "CollectableItemPickup")
+                {
+                    bool hasP = TryGetPersistentInfo(bf["persistent"], gp, out var pinfo);
+                    string pdBool = bf["playerDataBool"].AsString ?? "";
+                    bool hasAsset = TryResolveAssetPPtr(bf["item"], externals, assetIndex, out var itemMeta);
+                    string itemName = hasAsset ? itemMeta.Name : "";
+                    string itemCls = hasAsset ? itemMeta.ClassName : "";
+                    string cat = ClassifyCollectible(itemName, itemCls, goName, "pickup");
+                    if (cat == null) continue;
+
+                    TrackRecord track;
+                    if (!hasP && string.IsNullOrEmpty(pdBool))
+                    {
+                        if (string.IsNullOrEmpty(itemName)) continue;
+                        track = new TrackRecord { Kind = "savedItem", ItemName = itemName };
+                    }
+                    else if (!string.IsNullOrEmpty(pdBool))
+                    {
+                        track = new TrackRecord { Kind = "pdBool", Field = pdBool };
+                    }
+                    else
+                    {
+                        track = new TrackRecord { Kind = pinfo.IsBool ? "pBool" : "pInt", Scene = pinfo.Scene, Id = pinfo.Id };
+                    }
+
+                    string label = !string.IsNullOrEmpty(itemName) ? itemName : goName;
+                    string dedup = $"pickup|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}|{cat}|{label}";
+                    if (!seenKeys.Add(dedup)) continue;
+
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = cat,
+                        Name = label,
+                        Go = goName,
+                        X = Round2(wx),
+                        Y = Round2(wy),
+                        Track = track,
+                        Conds = conds,
+                        Act = DetectActHint(conds),
+                    });
+                }
+                // B. SavedItemTrackerMarker (Heart Piece / Mask Shard, Silk Spool, etc.)
+                else if (cls == "SavedItemTrackerMarker")
+                {
+                    if (mbsByGo.TryGetValue(gp, out var gl) && gl.Any(r => r.ClassName == "CollectableItemPickup"))
+                        continue;
+                    if (!TryGetPersistentInfo(null, gp, out var pinfo)) continue;
+
+                    string itemName = "";
+                    string itemCls = "";
+                    var itemsArr = bf["items"]["Array"];
+                    if (!itemsArr.IsDummy)
+                    {
+                        for (int k = 0; k < itemsArr.Children.Count; k++)
+                        {
+                            if (TryResolveAssetPPtr(itemsArr[k], externals, assetIndex, out var ri))
+                            {
+                                itemName = ri.Name;
+                                itemCls = ri.ClassName;
+                                break;
+                            }
+                        }
+                    }
+
+                    string label = !string.IsNullOrEmpty(itemName) ? itemName : goName;
+                    string cat = ClassifyCollectible(label, itemCls, goName, "pickup") ?? "core";
+                    string dedup = $"tracker|{pinfo.Id}";
+                    if (!seenKeys.Add(dedup)) continue;
+
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = cat,
+                        Name = label,
+                        Go = goName,
+                        X = Round2(wx),
+                        Y = Round2(wy),
+                        Track = new TrackRecord { Kind = pinfo.IsBool ? "pBool" : "pInt", Scene = pinfo.Scene, Id = pinfo.Id },
+                        Conds = conds,
+                        Act = DetectActHint(conds),
+                    });
+                }
+                // C. TreasureTrackerItemProxy on Crest / Weaver Ability Shrines
+                else if (cls == "TreasureTrackerItemProxy")
+                {
+                    if (mbsByGo.TryGetValue(gp, out var gl) && gl.Any(r =>
+                        r.ClassName == "CollectableItemPickup" || r.ClassName == "SavedItemTrackerMarker"
+                        || r.ClassName == "BreakableHolder" || r.ClassName.StartsWith("RosaryCache", StringComparison.Ordinal)))
+                        continue;
+
+                    string lowGo = goName.ToLowerInvariant();
+                    if (!lowGo.Contains("shrine") && !lowGo.Contains("crest") && !lowGo.Contains("heart piece")
+                        && !lowGo.Contains("silk spool") && !lowGo.Contains("ability") && !lowGo.Contains("weaver"))
+                        continue;
+
+                    TrackRecord track = null;
+                    string label = goName;
+                    if (TryGetPersistentInfo(null, gp, out var pinfo))
+                    {
+                        track = new TrackRecord { Kind = pinfo.IsBool ? "pBool" : "pInt", Scene = pinfo.Scene, Id = pinfo.Id };
+                    }
+                    else if (fsmInfosByGo.TryGetValue(gp, out var fsmInfos))
+                    {
+                        var fsmStrs = new HashSet<string>(StringComparer.Ordinal);
+                        string crestName = null;
+                        foreach (var finfo in fsmInfos)
+                        {
+                            var fbf = am.GetBaseField(af, finfo);
+                            if (fbf == null) continue;
+                            ExtractFsmStrings(fbf, fsmStrs);
+                            var objVars = fbf["fsm"]["variables"]["objectVariables"]["Array"];
+                            if (!objVars.IsDummy)
+                            {
+                                for (int k = 0; k < objVars.Children.Count; k++)
+                                {
+                                    if (TryResolveAssetPPtr(objVars[k]["value"], externals, assetIndex, out var ri)
+                                        && ri.ClassName.Contains("crest", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        crestName = ri.Name;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!string.IsNullOrEmpty(crestName))
+                        {
+                            label = crestName;
+                            track = new TrackRecord { Kind = "savedItem", ItemName = crestName };
+                        }
+                        else
+                        {
+                            string matchedPd = AbilityPdFields.FirstOrDefault(f => fsmStrs.Contains(f));
+                            if (!string.IsNullOrEmpty(matchedPd))
+                            {
+                                label = matchedPd;
+                                track = new TrackRecord { Kind = "pdBool", Field = matchedPd };
+                            }
+                        }
+                    }
+
+                    if (track == null) continue;
+                    string dedup = $"shrine|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}|{label}";
+                    if (!seenKeys.Add(dedup)) continue;
+
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = "core",
+                        Name = label,
+                        Go = goName,
+                        X = Round2(wx),
+                        Y = Round2(wy),
+                        Track = track,
+                        Conds = conds,
+                        Act = DetectActHint(conds),
+                    });
+                }
+                // D. PersistentEnemyItemDrop
+                else if (cls == "PersistentEnemyItemDrop")
+                {
+                    if (!TryResolveAssetPPtr(bf["item"], externals, assetIndex, out var itemMeta)) continue;
+                    string itemName = itemMeta.Name;
+                    string cat = ClassifyCollectible(itemName, itemMeta.ClassName, goName, "pickup");
+                    if (cat == null || string.IsNullOrEmpty(itemName)) continue;
+
+                    bool hasP = TryGetPersistentInfo(null, gp, out var pinfo);
+                    var track = new TrackRecord
+                    {
+                        Kind = (hasP && pinfo.IsBool) ? "pBool" : "savedItem",
+                        Scene = hasP ? pinfo.Scene : sceneName,
+                        Id = hasP ? pinfo.Id : goName,
+                        ItemName = itemName,
+                    };
+
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = cat,
+                        Name = itemName,
+                        Go = goName,
+                        X = Round2(wx),
+                        Y = Round2(wy),
+                        Track = track,
+                        Conds = conds,
+                        Act = DetectActHint(conds),
+                    });
+                }
+                // E. BreakableHolder
+                else if (cls == "BreakableHolder")
+                {
+                    if (!TryGetPersistentInfo(bf["persistent"], gp, out var pinfo)) continue;
+                    if (bf["isHoldingSilk"].AsBool) continue;
+
+                    var dropNames = new List<string>();
+                    var holdArr = bf["holdingGameObjects"]["Array"];
+                    if (!holdArr.IsDummy)
+                    {
+                        for (int k = 0; k < holdArr.Children.Count; k++)
+                        {
+                            if (TryResolveAssetPPtr(holdArr[k]["Prefab"], externals, assetIndex, out var ri))
+                                dropNames.Add(ri.Name);
+                        }
+                    }
+
+                    string cat = ClassifyCollectible(string.Join(" ", dropNames), "", goName, "breakable_holder");
+                    if (cat == null) continue;
+                    string dedup = $"bh|{pinfo.Id}|{cat}";
+                    if (!seenKeys.Add(dedup)) continue;
+
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = cat,
+                        Name = goName,
+                        Go = goName,
+                        X = Round2(wx),
+                        Y = Round2(wy),
+                        Track = new TrackRecord
+                        {
+                            Kind = pinfo.IsBool ? "pBool" : "pInt",
+                            Scene = pinfo.Scene,
+                            Id = pinfo.Id,
+                            Mode = "le",
+                            DoneVal = 0,
+                        },
+                        Conds = conds,
+                        Act = DetectActHint(conds),
+                    });
+                }
+                // F. GeoRock (Shell Shard rocks)
+                else if (cls == "GeoRock")
+                {
+                    var gd = bf["geoRockData"];
+                    string rid = gd.IsDummy ? "" : (gd["id"].AsString ?? "");
+                    if (string.IsNullOrEmpty(rid)) rid = goName;
+                    string rsc = gd.IsDummy ? "" : (gd["sceneName"].AsString ?? "");
+                    if (string.IsNullOrEmpty(rsc)) rsc = sceneName;
+
+                    string dedup = $"georock|{rid}";
+                    if (!seenKeys.Add(dedup)) continue;
+
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = "shards",
+                        Name = goName,
+                        Go = goName,
+                        X = Round2(wx),
+                        Y = Round2(wy),
+                        Track = new TrackRecord { Kind = "geoRock", Scene = rsc, Id = rid },
+                        Conds = conds,
+                        Act = DetectActHint(conds),
+                    });
+                }
+                // G. RosaryCache*
+                else if (cls.StartsWith("RosaryCache", StringComparison.Ordinal))
+                {
+                    if (!TryGetPersistentInfo(bf["persistent"], gp, out var pinfo)) continue;
+                    var hsArr = bf["hitStates"]["Array"];
+                    int doneVal = hsArr.IsDummy ? 0 : Math.Max(0, hsArr.Children.Count - 1);
+                    string dedup = $"rc|{pinfo.Id}";
+                    if (!seenKeys.Add(dedup)) continue;
+
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = "rosary",
+                        Name = goName,
+                        Go = goName,
+                        X = Round2(wx),
+                        Y = Round2(wy),
+                        Track = new TrackRecord
+                        {
+                            Kind = pinfo.IsBool ? "pBool" : "pInt",
+                            Scene = pinfo.Scene,
+                            Id = pinfo.Id,
+                            Mode = "ge",
+                            DoneVal = doneVal,
+                        },
+                        Conds = conds,
+                        Act = DetectActHint(conds),
+                    });
+                }
+                // H. Permanent loose GeoControl Rosaries (clustered below)
+                else if (cls == "GeoControl")
+                {
+                    if (TryGetPersistentInfo(null, gp, out var pinfo) && pinfo.IsBool)
+                        looseGeoBeads.Add((wx, wy, pinfo.Scene, pinfo.Id, conds));
+                }
+            }
+
+            // Cluster nearby loose permanent GeoControl beads within 7.5 world units
+            if (looseGeoBeads.Count > 0)
+            {
+                bool[] used = new bool[looseGeoBeads.Count];
+                var q = new Stack<int>();
+                for (int i = 0; i < looseGeoBeads.Count; i++)
+                {
+                    if (used[i]) continue;
+                    used[i] = true;
+                    var cluster = new List<int> { i };
+                    q.Push(i);
+                    while (q.Count > 0)
+                    {
+                        int cur = q.Pop();
+                        float cx = looseGeoBeads[cur].x, cy = looseGeoBeads[cur].y;
+                        for (int j = 0; j < looseGeoBeads.Count; j++)
+                        {
+                            if (used[j]) continue;
+                            float dx = looseGeoBeads[j].x - cx;
+                            float dy = looseGeoBeads[j].y - cy;
+                            if (dx * dx + dy * dy <= 7.5f * 7.5f)
+                            {
+                                used[j] = true;
+                                cluster.Add(j);
+                                q.Push(j);
+                            }
+                        }
+                    }
+
+                    double sumX = 0, sumY = 0;
+                    var idSet = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (int idx in cluster)
+                    {
+                        sumX += looseGeoBeads[idx].x;
+                        sumY += looseGeoBeads[idx].y;
+                        idSet.Add(looseGeoBeads[idx].id);
+                    }
+                    var ids = idSet.OrderBy(s => s, StringComparer.Ordinal).ToList();
+                    var first = looseGeoBeads[cluster[0]];
+                    room.Collectibles.Add(new RawCollectibleItem
+                    {
+                        Scene = sceneName,
+                        Cat = "rosary",
+                        Name = $"念珠堆 ({ids.Count}颗)",
+                        Go = ids[0],
+                        X = Round2(sumX / cluster.Count),
+                        Y = Round2(sumY / cluster.Count),
+                        Track = new TrackRecord { Kind = "pBoolAll", Scene = first.sc, Ids = ids },
+                        Conds = first.conds,
+                        Act = DetectActHint(first.conds),
+                    });
+                }
+            }
+        }
+
+        private static void AppendLostFleas(
+            Dictionary<string, ExtractedRoom> rooms,
+            Dictionary<string, (int x, int y)> worldPos,
+            Dictionary<string, int> sceneToRid,
+            Dictionary<string, string> rawSceneNames,
+            int OX, int OY, int TH,
+            List<ItemRecord> itemsOut)
+        {
+            var fleaSpecs = new List<(string field, string sceneGuess)>();
+            foreach (string ff in GetKnownFleaFields())
+                fleaSpecs.Add((ff, ff.Substring("SavedFlea_".Length).ToLowerInvariant()));
+            fleaSpecs.Add(("uncagedGiantFlea", "arborium_08"));
+
+            foreach (var spec in fleaSpecs)
+            {
+                string sc = spec.sceneGuess;
+                if (!rooms.ContainsKey(sc))
+                {
+                    int lastUs = sc.LastIndexOf('_');
+                    if (lastUs > 0)
+                    {
+                        string alt = sc.Substring(0, lastUs);
+                        if (rooms.ContainsKey(alt)) sc = alt;
+                        else continue;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+
+                if (!worldPos.TryGetValue(sc, out var pos)) continue;
+                var r = rooms[sc];
+                float fx, fy;
+                string fgo;
+                if (r.HasFleaAnchor)
+                {
+                    fx = r.FleaAnchorX;
+                    fy = r.FleaAnchorY;
+                    fgo = r.FleaAnchorGo;
+                }
+                else
+                {
+                    fx = Round2(r.TmOx + r.TmW * 0.5);
+                    fy = Round2(r.TmOy + r.TmH * 0.5);
+                    fgo = "Flea";
+                }
+
+                ComputeSafeLanding(r, fx, fy, out float sx, out float sy);
+                itemsOut.Add(new ItemRecord
+                {
+                    Rid = sceneToRid[sc],
+                    SceneLower = sc,
+                    RawScene = rawSceneNames.TryGetValue(sc, out var rawSc) ? rawSc : sc,
+                    Cat = "flea",
+                    Name = spec.field,
+                    Go = fgo,
+                    Act = "All",
+                    Lx = fx,
+                    Ly = fy,
+                    Mx = Round2(pos.x + fx - OX),
+                    My = Round2(TH - (pos.y + fy - OY)),
+                    SafeX = sx,
+                    SafeY = sy,
+                    Track = new TrackRecord { Kind = "pdBool", Field = spec.field },
+                    Conds = new List<ConditionRecord>(),
+                });
+            }
+        }
+    }
+}

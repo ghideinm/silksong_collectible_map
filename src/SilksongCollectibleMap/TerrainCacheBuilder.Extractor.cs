@@ -92,7 +92,12 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private static ExtractedRoom ExtractSceneBundle(AssetsManager am, string bpath, string sceneKey, Dictionary<long, string> msMap)
+        private static ExtractedRoom ExtractSceneBundle(
+            AssetsManager am,
+            string bpath,
+            string sceneKey,
+            Dictionary<long, string> msMap,
+            Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex)
         {
             var bun = am.LoadBundleFile(bpath, true);
             var dirs = bun.file.BlockAndDirInfo.DirectoryInfos;
@@ -210,11 +215,18 @@ namespace SilksongCollectibleMap
                 // Pass 1: MonoBehaviours (fast pre-filter via ScriptTypes when available)
                 var waterGoPids = new HashSet<long>();
                 var hazardGoPids = new HashSet<long>();
+                var colMbs = new List<CachedMono>();
+                var fsmInfosByGo = new Dictionary<long, List<AssetFileInfo>>();
                 var scriptTypes = af.file.Metadata.ScriptTypes;
+
+                var extMeta = af.file.Metadata.Externals;
+                string[] externals = new string[extMeta.Count];
+                for (int ei = 0; ei < extMeta.Count; ei++)
+                    externals[ei] = Path.GetFileName(extMeta[ei].PathName ?? "").ToLowerInvariant();
 
                 foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
                 {
-                    // Fast class check via ScriptTypes (avoids decoding ~99% of MonoBehaviours!)
+                    // Fast class check via ScriptTypes (avoids decoding ~98% of MonoBehaviours!)
                     string cls = null;
                     ushort scriptIdx = info.GetScriptIndex(af.file);
                     if (scriptIdx != ushort.MaxValue && scriptIdx < scriptTypes.Count)
@@ -226,14 +238,40 @@ namespace SilksongCollectibleMap
                     AssetTypeValueField bf = null;
                     if (cls == null)
                     {
-                        // Fallback: check binary header or GetBaseField
                         bf = am.GetBaseField(af, info);
                         if (bf == null) continue;
                         long scrPid = bf["m_Script"]["m_PathID"].AsLong;
                         if (!msMap.TryGetValue(scrPid, out cls)) continue;
                     }
 
-                    if (!TargetMonoClasses.Contains(cls)) continue;
+                    // For PlayMakerFSM: read only the 12-byte m_GameObject PPtr header without deserializing FSM TypeTree!
+                    if (cls == "PlayMakerFSM")
+                    {
+                        long fsmGoPid;
+                        if (bf != null)
+                        {
+                            fsmGoPid = bf["m_GameObject"]["m_PathID"].AsLong;
+                        }
+                        else
+                        {
+                            af.file.Reader.Position = info.GetAbsoluteByteOffset(af.file) + 4;
+                            fsmGoPid = af.file.Reader.ReadInt64();
+                        }
+                        if (fsmGoPid != 0)
+                        {
+                            if (!fsmInfosByGo.TryGetValue(fsmGoPid, out var flist))
+                            {
+                                flist = new List<AssetFileInfo>(2);
+                                fsmInfosByGo[fsmGoPid] = flist;
+                            }
+                            flist.Add(info);
+                        }
+                        continue;
+                    }
+
+                    bool isTerrain = TargetMonoClasses.Contains(cls);
+                    bool isCollectible = IsCollectibleClass(cls);
+                    if (!isTerrain && !isCollectible) continue;
 
                     if (bf == null)
                     {
@@ -242,6 +280,18 @@ namespace SilksongCollectibleMap
                     }
 
                     long goPid = bf["m_GameObject"]["m_PathID"].AsLong;
+                    if (isCollectible)
+                    {
+                        colMbs.Add(new CachedMono
+                        {
+                            PathId = info.PathId,
+                            ClassName = cls,
+                            GoPid = goPid,
+                            BaseField = bf,
+                        });
+                    }
+
+                    if (!isTerrain) continue;
                     if (!goToTr.TryGetValue(goPid, out long trPid)) continue;
                     var wt = GetWorld(trPid);
                     gos.TryGetValue(goPid, out var goi);
@@ -381,6 +431,9 @@ namespace SilksongCollectibleMap
                         }
                     }
                 }
+
+                // Pass 3: Extract collectibles & Lost Flea anchors in the same scene pass
+                ExtractSceneCollectibles(am, af, room, sceneKey, externals, gos, trs, goToTr, GetWorld, colMbs, fsmInfosByGo, assetIndex);
             }
 
             return room;

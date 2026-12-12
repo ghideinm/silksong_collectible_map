@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Newtonsoft.Json;
 
 namespace SilksongCollectibleMap
 {
@@ -159,6 +158,7 @@ namespace SilksongCollectibleMap
         {
             public string SceneKey;
             public string RawSceneFromContainer;
+            public string RawSceneFromCollectibles;
             public bool HasTilemap;
             public int TmW, TmH;
             public float TmOx, TmOy;
@@ -169,6 +169,11 @@ namespace SilksongCollectibleMap
             public List<Aabb> Platforms = new List<Aabb>();
             public List<Aabb> Hazards = new List<Aabb>();
             public List<Aabb> Water = new List<Aabb>();
+            public List<RawCollectibleItem> Collectibles = new List<RawCollectibleItem>();
+            public bool HasFleaAnchor;
+            public string FleaAnchorGo;
+            public float FleaAnchorX;
+            public float FleaAnchorY;
         }
 
         private struct GoInfo
@@ -200,20 +205,15 @@ namespace SilksongCollectibleMap
 
         private sealed class RawCollectibleItem
         {
-            [JsonProperty("scene")] public string Scene { get; set; }
-            [JsonProperty("cat")] public string Cat { get; set; }
-            [JsonProperty("name")] public string Name { get; set; }
-            [JsonProperty("go")] public string Go { get; set; }
-            [JsonProperty("act")] public string Act { get; set; }
-            [JsonProperty("x")] public float X { get; set; }
-            [JsonProperty("y")] public float Y { get; set; }
-            [JsonProperty("track")] public TrackRecord Track { get; set; }
-            [JsonProperty("conds")] public List<ConditionRecord> Conds { get; set; }
-        }
-
-        private sealed class RawCollectiblesFile
-        {
-            [JsonProperty("items")] public List<RawCollectibleItem> Items { get; set; }
+            public string Scene { get; set; }
+            public string Cat { get; set; }
+            public string Name { get; set; }
+            public string Go { get; set; }
+            public string Act { get; set; }
+            public float X { get; set; }
+            public float Y { get; set; }
+            public TrackRecord Track { get; set; }
+            public List<ConditionRecord> Conds { get; set; }
         }
 
         public struct BuildResult

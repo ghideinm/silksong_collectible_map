@@ -212,16 +212,18 @@ namespace SilksongCollectibleMap
             return placements;
         }
 
-        private static byte[] BuildTerrainBaseRgb(
+        private static void BuildTerrainGrids(
             Dictionary<string, ExtractedRoom> rooms,
             Dictionary<string, (int x, int y)> worldPos,
             Dictionary<string, IntCrop> roomCrops,
             int OX, int OY, int TW, int TH,
-            List<ZoneRule> zoneList,
-            Dictionary<string, byte> zoneToIdx)
+            Dictionary<string, byte> zoneToIdx,
+            out byte[] zoneGrid,
+            out byte[] wallZone,
+            out byte[] crust)
         {
             int total = TW * TH;
-            byte[] zoneGrid = new byte[total];
+            zoneGrid = new byte[total];
 
             foreach (var kv in worldPos)
             {
@@ -259,8 +261,8 @@ namespace SilksongCollectibleMap
                 }
             }
 
-            // 8-neighbor wall outline (1px adjacent to air)
-            byte[] wallZone = new byte[total];
+            // 8-neighbor wall outline (1 tile adjacent to air)
+            wallZone = new byte[total];
             int[] drs = { -1, 1, 0, 0, -1, -1, 1, 1 };
             int[] dcs = { 0, 0, -1, 1, -1, 1, -1, 1 };
             for (int k = 0; k < 8; k++)
@@ -286,12 +288,11 @@ namespace SilksongCollectibleMap
             }
 
             // 5-iteration 8-connected dilation for dark rock crust
-            byte[] crust = new byte[total];
+            crust = new byte[total];
             byte[] crustNext = new byte[total];
             for (int i = 0; i < total; i++) if (zoneGrid[i] > 0) crust[i] = 1;
             for (int pass = 0; pass < 5; pass++)
             {
-                // Separable horizontal then vertical 3-wide dilation = exact 8-connected dilation!
                 Array.Clear(crustNext, 0, total);
                 for (int y = 0; y < TH; y++)
                 {
@@ -323,8 +324,21 @@ namespace SilksongCollectibleMap
                     }
                 }
             }
-            crustNext = null;
+        }
 
+        private static byte[] RenderTerrainTileRgb(
+            byte[] zoneGrid,
+            byte[] wallZone,
+            byte[] crust,
+            int TW, int TH,
+            int tx0, int ty0, int tw, int th, int scale,
+            List<ZoneRule> zoneList,
+            Dictionary<string, ExtractedRoom> rooms,
+            Dictionary<string, (int x, int y)> worldPos,
+            Dictionary<string, IntCrop> roomCrops,
+            List<PanelBox> panelBoxes,
+            int OX, int OY)
+        {
             byte[] fillR = new byte[zoneList.Count + 1], fillG = new byte[zoneList.Count + 1], fillB = new byte[zoneList.Count + 1];
             byte[] edgeR = new byte[zoneList.Count + 1], edgeG = new byte[zoneList.Count + 1], edgeB = new byte[zoneList.Count + 1];
             fillR[0] = 10; fillG[0] = 13; fillB[0] = 19;
@@ -334,56 +348,183 @@ namespace SilksongCollectibleMap
                 edgeR[i + 1] = zoneList[i].EdgeR; edgeG[i + 1] = zoneList[i].EdgeG; edgeB[i + 1] = zoneList[i].EdgeB;
             }
 
-            byte[] rgb = new byte[total * 3];
-            for (int i = 0; i < total; i++)
+            int pw = tw * scale;
+            int ph = th * scale;
+            byte[] rgb = new byte[pw * ph * 3];
+
+            for (int ly = 0; ly < th; ly++)
             {
-                byte z = zoneGrid[i];
-                byte w = wallZone[i];
-                int p = i * 3;
-                if (w > 0)
+                int gy = ty0 + ly;
+                int gRow = gy * TW;
+                int gUp = gy > 0 ? (gy - 1) * TW : -1;
+                int gDn = gy + 1 < TH ? (gy + 1) * TW : -1;
+
+                for (int lx = 0; lx < tw; lx++)
                 {
-                    rgb[p] = edgeR[w]; rgb[p + 1] = edgeG[w]; rgb[p + 2] = edgeB[w];
-                }
-                else if (z > 0)
-                {
-                    rgb[p] = fillR[z]; rgb[p + 1] = fillG[z]; rgb[p + 2] = fillB[z];
-                }
-                else if (crust[i] != 0)
-                {
-                    rgb[p] = 20; rgb[p + 1] = 24; rgb[p + 2] = 33;
-                }
-                else
-                {
-                    rgb[p] = 10; rgb[p + 1] = 13; rgb[p + 2] = 19;
+                    int gx = tx0 + lx;
+                    int gi = gRow + gx;
+                    byte z = zoneGrid[gi];
+                    byte w = wallZone[gi];
+
+                    if (scale == 1)
+                    {
+                        int p = (ly * pw + lx) * 3;
+                        if (w > 0)
+                        {
+                            rgb[p] = edgeR[w]; rgb[p + 1] = edgeG[w]; rgb[p + 2] = edgeB[w];
+                        }
+                        else if (z > 0)
+                        {
+                            byte r = fillR[z], g = fillG[z], b = fillB[z];
+                            if (gDn >= 0 && zoneGrid[gDn + gx] == 0)
+                            {
+                                r = (byte)Math.Min(255, r + 16);
+                                g = (byte)Math.Min(255, g + 16);
+                                b = (byte)Math.Min(255, b + 16);
+                            }
+                            rgb[p] = r; rgb[p + 1] = g; rgb[p + 2] = b;
+                        }
+                        else if (crust[gi] != 0)
+                        {
+                            rgb[p] = 20; rgb[p + 1] = 24; rgb[p + 2] = 33;
+                        }
+                        else
+                        {
+                            rgb[p] = 10; rgb[p + 1] = 13; rgb[p + 2] = 19;
+                        }
+                        continue;
+                    }
+
+                    // High-res 2x / 3x sub-tile rendering!
+                    if (z > 0)
+                    {
+                        byte fr = fillR[z], fg = fillG[z], fb = fillB[z];
+                        bool floorBelow = gDn >= 0 && zoneGrid[gDn + gx] == 0;
+                        bool ceilAbove = gUp >= 0 && zoneGrid[gUp + gx] == 0;
+                        for (int sy = 0; sy < scale; sy++)
+                        {
+                            byte rr = fr, gg = fg, bb = fb;
+                            if (floorBelow && sy == scale - 1)
+                            {
+                                rr = (byte)Math.Min(255, fr + 20);
+                                gg = (byte)Math.Min(255, fg + 20);
+                                bb = (byte)Math.Min(255, fb + 20);
+                            }
+                            else if (ceilAbove && sy == 0 && scale >= 3)
+                            {
+                                rr = (byte)Math.Max(0, fr - 8);
+                                gg = (byte)Math.Max(0, fg - 8);
+                                bb = (byte)Math.Max(0, fb - 8);
+                            }
+                            int dstRow = (ly * scale + sy) * pw + lx * scale;
+                            for (int sx = 0; sx < scale; sx++)
+                            {
+                                int p = (dstRow + sx) * 3;
+                                rgb[p] = rr; rgb[p + 1] = gg; rgb[p + 2] = bb;
+                            }
+                        }
+                    }
+                    else if (w > 0)
+                    {
+                        bool airUp = gUp >= 0 && zoneGrid[gUp + gx] > 0;
+                        bool airDn = gDn >= 0 && zoneGrid[gDn + gx] > 0;
+                        bool airLt = gx > 0 && zoneGrid[gRow + gx - 1] > 0;
+                        bool airRt = gx + 1 < TW && zoneGrid[gRow + gx + 1] > 0;
+                        bool airUL = gUp >= 0 && gx > 0 && zoneGrid[gUp + gx - 1] > 0;
+                        bool airUR = gUp >= 0 && gx + 1 < TW && zoneGrid[gUp + gx + 1] > 0;
+                        bool airDL = gDn >= 0 && gx > 0 && zoneGrid[gDn + gx - 1] > 0;
+                        bool airDR = gDn >= 0 && gx + 1 < TW && zoneGrid[gDn + gx + 1] > 0;
+
+                        byte er = edgeR[w], eg = edgeG[w], eb = edgeB[w];
+                        byte mr = (byte)((er * 45 + 20 * 55) / 100);
+                        byte mg = (byte)((eg * 45 + 24 * 55) / 100);
+                        byte mb = (byte)((eb * 45 + 33 * 55) / 100);
+                        int last = scale - 1;
+
+                        for (int sy = 0; sy < scale; sy++)
+                        {
+                            int dstRow = (ly * scale + sy) * pw + lx * scale;
+                            for (int sx = 0; sx < scale; sx++)
+                            {
+                                bool isEdge =
+                                    (airUp && sy == 0) ||
+                                    (airDn && sy == last) ||
+                                    (airLt && sx == 0) ||
+                                    (airRt && sx == last) ||
+                                    (airUL && sy == 0 && sx == 0) ||
+                                    (airUR && sy == 0 && sx == last) ||
+                                    (airDL && sy == last && sx == 0) ||
+                                    (airDR && sy == last && sx == last);
+
+                                bool isBevel = !isEdge && scale >= 3 && (
+                                    (airUp && sy == 1) ||
+                                    (airDn && sy == last - 1) ||
+                                    (airLt && sx == 1) ||
+                                    (airRt && sx == last - 1));
+
+                                int p = (dstRow + sx) * 3;
+                                if (isEdge)
+                                {
+                                    rgb[p] = er; rgb[p + 1] = eg; rgb[p + 2] = eb;
+                                }
+                                else if (isBevel)
+                                {
+                                    rgb[p] = mr; rgb[p + 1] = mg; rgb[p + 2] = mb;
+                                }
+                                else
+                                {
+                                    rgb[p] = 20; rgb[p + 1] = 24; rgb[p + 2] = 33;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        byte cr = crust[gi] != 0 ? (byte)20 : (byte)10;
+                        byte cg = crust[gi] != 0 ? (byte)24 : (byte)13;
+                        byte cb = crust[gi] != 0 ? (byte)33 : (byte)19;
+                        for (int sy = 0; sy < scale; sy++)
+                        {
+                            int dstRow = (ly * scale + sy) * pw + lx * scale;
+                            for (int sx = 0; sx < scale; sx++)
+                            {
+                                int p = (dstRow + sx) * 3;
+                                rgb[p] = cr; rgb[p + 1] = cg; rgb[p + 2] = cb;
+                            }
+                        }
+                    }
                 }
             }
 
-            // Subtle +16 floor-touch highlight on air pixels directly above non-air
-            for (int y = 0; y < TH - 1; y++)
+            // Draw Room Features (Water, Platforms, Spikes/Hazards) at full sub-tile scale, clipped to this tile!
+            DrawRoomFeaturesForTile(rgb, pw, ph, tx0, ty0, tw, th, scale, rooms, worldPos, roomCrops, OX, OY, TH);
+
+            // Draw Inset Panel Borders clipped to this tile
+            int borderW = Math.Max(2, scale);
+            foreach (var pb in panelBoxes)
             {
-                int rowOff = y * TW;
-                int nextOff = (y + 1) * TW;
-                for (int x = 0; x < TW; x++)
-                {
-                    if (zoneGrid[rowOff + x] > 0 && zoneGrid[nextOff + x] == 0)
-                    {
-                        int p = (rowOff + x) * 3;
-                        rgb[p] = (byte)Math.Min(255, rgb[p] + 16);
-                        rgb[p + 1] = (byte)Math.Min(255, rgb[p + 1] + 16);
-                        rgb[p + 2] = (byte)Math.Min(255, rgb[p + 2] + 16);
-                    }
-                }
+                int gx0 = pb.X0 - OX;
+                int gy0 = TH - (pb.Y1 - OY);
+                int gx1 = pb.X1 - OX;
+                int gy1 = TH - (pb.Y0 - OY);
+                if (gx1 < tx0 || gx0 > tx0 + tw || gy1 < ty0 || gy0 > ty0 + th) continue;
+                int px0 = (gx0 - tx0) * scale;
+                int py0 = (gy0 - ty0) * scale;
+                int px1 = (gx1 - tx0) * scale + scale - 1;
+                int py1 = (gy1 - ty0) * scale + scale - 1;
+                DrawRectOutlineRgba(rgb, pw, ph, px0, py0, px1, py1, 90, 124, 158, 175, width: borderW);
             }
 
             return rgb;
         }
 
-        private static void DrawRoomFeatures(
-            byte[] rgb,
+        private static void DrawRoomFeaturesForTile(
+            byte[] rgb, int pw, int ph,
+            int tx0, int ty0, int tw, int th, int scale,
             Dictionary<string, ExtractedRoom> rooms,
             Dictionary<string, (int x, int y)> worldPos,
             Dictionary<string, IntCrop> roomCrops,
-            int OX, int OY, int TW, int TH)
+            int OX, int OY, int TH)
         {
             foreach (var kv in worldPos)
             {
@@ -395,6 +536,14 @@ namespace SilksongCollectibleMap
                 float byMin = hasCrop ? cr.Y0 : 0;
                 float bxMax = hasCrop ? cr.X1 : r.TmW;
                 float byMax = hasCrop ? cr.Y1 : r.TmH;
+
+                // Quick tile overlap cull in 1x global coords
+                float rGx0 = rx + bxMin - OX;
+                float rGx1 = rx + bxMax - OX;
+                float rGy0 = TH - (ry + byMax - OY);
+                float rGy1 = TH - (ry + byMin - OY);
+                if (rGx1 < tx0 - 2 || rGx0 > tx0 + tw + 2 || rGy1 < ty0 - 2 || rGy0 > ty0 + th + 2)
+                    continue;
 
                 bool TouchesAir(float x0, float y0, float x1, float y1)
                 {
@@ -416,10 +565,12 @@ namespace SilksongCollectibleMap
                     float cx0 = Clamp(box.X0, bxMin, bxMax), cy0 = Clamp(box.Y0, byMin, byMax);
                     float cx1 = Clamp(box.X1, bxMin, bxMax), cy1 = Clamp(box.Y1, byMin, byMax);
                     if (cx1 - cx0 < 0.5f || cy1 - cy0 < 0.2f || !TouchesAir(cx0, cy0, cx1, cy1)) continue;
-                    int px0 = (int)Math.Floor(rx + cx0 - OX), py0 = (int)Math.Floor(TH - (ry + cy1 - OY));
-                    int px1 = (int)Math.Floor(rx + cx1 - OX), py1 = (int)Math.Floor(TH - (ry + cy0 - OY));
-                    FillRectRgba(rgb, TW, TH, px0, py0, px1, py1, 38, 162, 198, 115);
-                    FillRectRgba(rgb, TW, TH, px0, py0, px1, py0, 120, 232, 255, 210);
+                    int px0 = (int)Math.Floor((rx + cx0 - OX - tx0) * scale);
+                    int py0 = (int)Math.Floor((TH - (ry + cy1 - OY) - ty0) * scale);
+                    int px1 = (int)Math.Floor((rx + cx1 - OX - tx0) * scale);
+                    int py1 = (int)Math.Floor((TH - (ry + cy0 - OY) - ty0) * scale);
+                    FillRectRgba(rgb, pw, ph, px0, py0, px1, py1, 38, 162, 198, 115);
+                    FillRectRgba(rgb, pw, ph, px0, py0, px1, py0 + Math.Max(0, scale - 2), 120, 232, 255, 215);
                 }
 
                 foreach (var box in r.Platforms)
@@ -428,10 +579,12 @@ namespace SilksongCollectibleMap
                     float cx0 = Clamp(box.X0, bxMin, bxMax), cy0 = Clamp(box.Y0, byMin, byMax);
                     float cx1 = Clamp(box.X1, bxMin, bxMax), cy1 = Clamp(box.Y1, byMin, byMax);
                     if (cx1 - cx0 < 0.4f || cy1 - cy0 < 0.15f || !TouchesAir(cx0, cy0, cx1, cy1)) continue;
-                    int px0 = (int)Math.Floor(rx + cx0 - OX), py0 = (int)Math.Floor(TH - (ry + cy1 - OY));
-                    int px1 = (int)Math.Floor(rx + cx1 - OX), py1 = (int)Math.Floor(TH - (ry + cy0 - OY));
-                    FillRectRgba(rgb, TW, TH, px0, py0, px1, py1, 168, 152, 128, 175);
-                    DrawRectOutlineRgba(rgb, TW, TH, px0, py0, px1, py1, 224, 208, 180, 215, width: 1);
+                    int px0 = (int)Math.Floor((rx + cx0 - OX - tx0) * scale);
+                    int py0 = (int)Math.Floor((TH - (ry + cy1 - OY) - ty0) * scale);
+                    int px1 = (int)Math.Floor((rx + cx1 - OX - tx0) * scale);
+                    int py1 = (int)Math.Floor((TH - (ry + cy0 - OY) - ty0) * scale);
+                    FillRectRgba(rgb, pw, ph, px0, py0, px1, py1, 168, 152, 128, 175);
+                    DrawRectOutlineRgba(rgb, pw, ph, px0, py0, px1, py1, 224, 208, 180, 220, width: 1);
                 }
 
                 foreach (var box in r.Hazards)
@@ -439,9 +592,13 @@ namespace SilksongCollectibleMap
                     float cx0 = Clamp(box.X0, bxMin, bxMax), cy0 = Clamp(box.Y0, byMin, byMax);
                     float cx1 = Clamp(box.X1, bxMin, bxMax), cy1 = Clamp(box.Y1, byMin, byMax);
                     if (cx1 - cx0 < 0.3f || cy1 - cy0 < 0.2f || !TouchesAir(cx0, cy0, cx1, cy1)) continue;
-                    int px0 = (int)Math.Floor(rx + cx0 - OX), py0 = (int)Math.Floor(TH - (ry + cy1 - OY));
-                    int px1 = (int)Math.Floor(rx + cx1 - OX), py1 = (int)Math.Floor(TH - (ry + cy0 - OY));
-                    FillRectRgba(rgb, TW, TH, px0, py0, px1, py1, 224, 68, 68, 170);
+                    int px0 = (int)Math.Floor((rx + cx0 - OX - tx0) * scale);
+                    int py0 = (int)Math.Floor((TH - (ry + cy1 - OY) - ty0) * scale);
+                    int px1 = (int)Math.Floor((rx + cx1 - OX - tx0) * scale);
+                    int py1 = (int)Math.Floor((TH - (ry + cy0 - OY) - ty0) * scale);
+                    FillRectRgba(rgb, pw, ph, px0, py0, px1, py1, 224, 68, 68, 165);
+                    if (scale >= 2 && py1 - py0 >= 1)
+                        FillRectRgba(rgb, pw, ph, px0, py0, px1, py0, 255, 132, 118, 210);
                 }
             }
         }
