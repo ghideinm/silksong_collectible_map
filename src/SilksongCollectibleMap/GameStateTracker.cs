@@ -23,6 +23,7 @@ namespace SilksongCollectibleMap
         public bool[] RoomHasZoneMap { get; private set; }
         public bool[] RoomVisited { get; private set; }
         public bool[] RoomBright { get; private set; }
+        public int[] RoomRemainingCount { get; private set; }
 
         // Live scene sets (case-insensitive)
         private readonly HashSet<string> _visitedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -58,7 +59,8 @@ namespace SilksongCollectibleMap
         private bool _nativeSpritesLoaded;
 
         // HUD stats
-        public string CurrentActLabel { get; private set; } = "第一幕";
+        public int CurrentActNumber { get; private set; } = 1;
+        public string CurrentActLabel { get; private set; } = "Act 1";
         public int RemCore { get; private set; }
         public int RemRelic { get; private set; }
         public int RemFlea { get; private set; }
@@ -66,8 +68,10 @@ namespace SilksongCollectibleMap
         public int RemShards { get; private set; }
         public int VisibleBenchCount { get; private set; }
 
-        // Cached visible pins for rendering & cursor snapping
+        // Cached visible pins, unexplored exits, and room transition connectors
         public List<MapPinTarget> VisiblePins { get; } = new List<MapPinTarget>(256);
+        public List<UnexploredExitMarker> UnexploredExits { get; } = new List<UnexploredExitMarker>(64);
+        public List<RoomConnectorEdge> RoomConnectors { get; } = new List<RoomConnectorEdge>(128);
         public int PinsVersion { get; private set; }
 
         public GameStateTracker(TerrainAssetStore assets, ManualLogSource log = null)
@@ -78,6 +82,7 @@ namespace SilksongCollectibleMap
             RoomHasZoneMap = new bool[n];
             RoomVisited = new bool[n];
             RoomBright = new bool[n];
+            RoomRemainingCount = new int[n];
             BuildFallbackSprites();
         }
 
@@ -358,6 +363,11 @@ namespace SilksongCollectibleMap
             bool ignoreZoneMapForCollectibles,
             bool ignoreVanillaBenchPin,
             bool showAllActs,
+            bool showCollectedItems,
+            bool highlightUnexploredExits,
+            bool showRoomConnectors,
+            bool isChineseUi,
+            bool showTechnicalSceneIds,
             bool useNativeIcons,
             bool showCore,
             bool showRelic,
@@ -371,7 +381,7 @@ namespace SilksongCollectibleMap
             TryLoadNativeSprites(gameMap);
 
             var pd = PlayerData.instance;
-            UpdateActLabel(pd);
+            UpdateActLabel(pd, isChineseUi);
             RefreshSceneSets(pd);
             RefreshSceneDataSnapshots();
 
@@ -383,6 +393,11 @@ namespace SilksongCollectibleMap
                 RoomHasZoneMap = new bool[rCount];
                 RoomVisited = new bool[rCount];
                 RoomBright = new bool[rCount];
+                RoomRemainingCount = new int[rCount];
+            }
+            else
+            {
+                Array.Clear(RoomRemainingCount, 0, rCount);
             }
 
             bool mapAll = pd != null && GetPdBool(pd, "mapAllRooms");
@@ -447,12 +462,13 @@ namespace SilksongCollectibleMap
                     VisiblePins.Add(new MapPinTarget
                     {
                         IsBench = true,
+                        IsCollected = false,
                         Key = bench.PreviewKey ?? PreviewCaptureService.MakeKey(r.RawScene, true, bench.Name, bench.Lx, bench.Ly),
                         RawScene = r.RawScene,
                         SceneLower = r.SceneLower,
                         EntryGate = r.EntryGate,
-                        Title = "长椅 (RestBench)",
-                        Subtitle = $"{r.Zh} · {r.RawScene}",
+                        Title = MapLocale.T(isChineseUi, "Rest Bench", "长椅 (RestBench)"),
+                        Subtitle = MapLocale.RoomDisplayName(isChineseUi, r, showTechnicalSceneIds),
                         Cat = "bench",
                         Lx = bench.Lx,
                         Ly = bench.Ly,
@@ -477,15 +493,22 @@ namespace SilksongCollectibleMap
                 if (!stageOk) continue;
 
                 bool collected = IsCollected(it, pd);
-                if (collected) continue;
-
-                switch (it.Cat)
+                int rid = it.Rid;
+                if (!collected)
                 {
-                    case "core": cCore++; break;
-                    case "relic": cRelic++; break;
-                    case "flea": cFlea++; break;
-                    case "rosary": cRosary++; break;
-                    case "shards": cShards++; break;
+                    if (rid >= 0 && rid < rCount) RoomRemainingCount[rid]++;
+                    switch (it.Cat)
+                    {
+                        case "core": cCore++; break;
+                        case "relic": cRelic++; break;
+                        case "flea": cFlea++; break;
+                        case "rosary": cRosary++; break;
+                        case "shards": cShards++; break;
+                    }
+                }
+                else if (!showCollectedItems)
+                {
+                    continue;
                 }
 
                 bool catOn = it.Cat switch
@@ -499,7 +522,6 @@ namespace SilksongCollectibleMap
                 };
                 if (!catOn) continue;
 
-                int rid = it.Rid;
                 bool hasZoneMap = rid >= 0 && rid < rCount && RoomHasZoneMap[rid];
                 bool isVisited = rid >= 0 && rid < rCount && RoomVisited[rid];
 
@@ -527,29 +549,23 @@ namespace SilksongCollectibleMap
                 if (!visOk) continue;
 
                 RoomRecord room = (rid >= 0 && rid < rCount) ? rooms[rid] : null;
-                string zhZone = room != null ? room.Zh : it.RawScene;
+                string roomLabel = room != null
+                    ? MapLocale.RoomDisplayName(isChineseUi, room, showTechnicalSceneIds)
+                    : it.RawScene;
                 string gate = room != null ? room.EntryGate : "left1";
-                string catZh = it.Cat switch
-                {
-                    "core" => "核心成长",
-                    "relic" => "遗物/钥匙",
-                    "flea" => "走失跳蚤",
-                    "rosary" => "一次性念珠",
-                    "shards" => "甲壳碎片",
-                    _ => "收集物"
-                };
-
-                string displayName = ResolveLocalizedItemName(it);
+                string catLabel = MapLocale.CategoryName(isChineseUi, it.Cat);
+                string displayName = ResolveLocalizedItemName(it, isChineseUi);
 
                 VisiblePins.Add(new MapPinTarget
                 {
                     IsBench = false,
+                    IsCollected = collected,
                     Key = it.PreviewKey ?? PreviewCaptureService.MakeKey(it.RawScene, false, string.IsNullOrEmpty(it.Go) ? it.Name : it.Go, it.Lx, it.Ly),
                     RawScene = it.RawScene,
                     SceneLower = it.SceneLower,
                     EntryGate = gate,
                     Title = displayName,
-                    Subtitle = $"{catZh} · {zhZone} ({it.RawScene})",
+                    Subtitle = $"{catLabel} · {roomLabel}",
                     Cat = it.Cat,
                     Lx = it.Lx,
                     Ly = it.Ly,
@@ -562,6 +578,72 @@ namespace SilksongCollectibleMap
                 });
             }
 
+            // Build Unexplored Exits & Room Transition Connectors
+            UnexploredExits.Clear();
+            RoomConnectors.Clear();
+            if (highlightUnexploredExits || showRoomConnectors)
+            {
+                var seenEdges = showRoomConnectors ? new HashSet<long>() : null;
+                for (int i = 0; i < rCount; i++)
+                {
+                    var r = rooms[i];
+                    if (r.Transitions == null || r.Transitions.Count == 0) continue;
+                    bool srcVisited = RoomVisited[i];
+                    bool srcVisible = revealAllTerrain || RoomBright[i] || srcVisited;
+                    if (!srcVisible) continue;
+
+                    for (int t = 0; t < r.Transitions.Count; t++)
+                    {
+                        var tr = r.Transitions[t];
+                        if (string.IsNullOrEmpty(tr.TargetLower)) continue;
+                        if (!_assets.RoomByScene.TryGetValue(tr.TargetLower, out var targetRoom) || targetRoom == null) continue;
+                        int targetRid = targetRoom.Id;
+                        if (targetRid < 0 || targetRid >= rCount || targetRid == i) continue;
+
+                        if (highlightUnexploredExits && (srcVisited || revealAllTerrain) && !RoomVisited[targetRid])
+                        {
+                            UnexploredExits.Add(new UnexploredExitMarker
+                            {
+                                Mx = tr.Mx,
+                                My = tr.My,
+                                IsDoor = tr.IsDoor,
+                                TargetScene = targetRoom.RawScene,
+                            });
+                        }
+
+                        if (showRoomConnectors && seenEdges != null)
+                        {
+                            long pairKey = i < targetRid
+                                ? (((long)i << 32) | (uint)targetRid)
+                                : (((long)targetRid << 32) | (uint)i);
+                            if (seenEdges.Add(pairKey))
+                            {
+                                float bx = targetRoom.X + targetRoom.W * 0.5f;
+                                float by = targetRoom.Y + targetRoom.H * 0.5f;
+                                if (targetRoom.Transitions != null)
+                                {
+                                    float bestSq = float.MaxValue;
+                                    for (int k = 0; k < targetRoom.Transitions.Count; k++)
+                                    {
+                                        var back = targetRoom.Transitions[k];
+                                        if (!string.Equals(back.TargetLower, r.SceneLower, StringComparison.OrdinalIgnoreCase)) continue;
+                                        float dx = back.Mx - tr.Mx;
+                                        float dy = back.My - tr.My;
+                                        float sq = dx * dx + dy * dy;
+                                        if (sq < bestSq) { bestSq = sq; bx = back.Mx; by = back.My; }
+                                    }
+                                }
+                                float dSq = (bx - tr.Mx) * (bx - tr.Mx) + (by - tr.My) * (by - tr.My);
+                                if (dSq >= 16f && dSq <= 450f * 450f)
+                                {
+                                    RoomConnectors.Add(new RoomConnectorEdge { Ax = tr.Mx, Ay = tr.My, Bx = bx, By = by });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             RemCore = cCore;
             RemRelic = cRelic;
             RemFlea = cFlea;
@@ -570,25 +652,29 @@ namespace SilksongCollectibleMap
             PinsVersion++;
         }
 
-        private string ResolveLocalizedItemName(ItemRecord it)
+        private string ResolveLocalizedItemName(ItemRecord it, bool isChineseUi)
         {
-            if (!string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var loc) && !string.IsNullOrEmpty(loc))
+            if (isChineseUi && !string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var loc) && !string.IsNullOrEmpty(loc))
                 return loc;
-            if (it.Cat == "flea") return "走失的跳蚤";
+            if (it.Cat == "flea") return MapLocale.T(isChineseUi, "Lost Flea", "走失的跳蚤");
             if (it.Cat == "rosary")
             {
                 string n = (it.Name ?? "").ToLowerInvariant();
-                if (n.Contains("string") || n.Contains("hang")) return "悬挂念珠串";
-                if (n.Contains("chest") || n.Contains("cache") || n.Contains("shrine")) return "念珠堆 / 祭坛";
-                return "一次性念珠";
+                if (n.Contains("string") || n.Contains("hang")) return MapLocale.T(isChineseUi, "Rosary String", "悬挂念珠串");
+                if (n.Contains("chest") || n.Contains("cache") || n.Contains("shrine")) return MapLocale.T(isChineseUi, "Rosary Cache / Shrine", "念珠堆 / 祭坛");
+                return MapLocale.T(isChineseUi, "Rosary Beads", "一次性念珠");
             }
             if (it.Cat == "shards")
             {
                 string n = (it.Name ?? "").ToLowerInvariant();
-                if (n.Contains("fossil") || n.Contains("deposit") || n.Contains("rock")) return "甲壳碎片矿";
-                return "甲壳碎片包";
+                if (n.Contains("fossil") || n.Contains("deposit") || n.Contains("rock")) return MapLocale.T(isChineseUi, "Shell Shard Deposit", "甲壳碎片矿");
+                return MapLocale.T(isChineseUi, "Shell Shard Bundle", "甲壳碎片包");
             }
-            return string.IsNullOrEmpty(it.Name) ? "未知收集物" : it.Name;
+            if (!isChineseUi && !string.IsNullOrEmpty(it.Name))
+                return it.Name.Replace('_', ' ');
+            if (!string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var anyLoc) && !string.IsNullOrEmpty(anyLoc))
+                return anyLoc;
+            return string.IsNullOrEmpty(it.Name) ? MapLocale.T(isChineseUi, "Collectible", "未知收集物") : it.Name;
         }
 
         public bool TryGetHeroMapPos(out float mx, out float my, out RoomRecord curRoom)
@@ -638,14 +724,15 @@ namespace SilksongCollectibleMap
                 foreach (var s in pd.scenesEncounteredBench) if (!string.IsNullOrEmpty(s)) _benchEncSet.Add(s);
         }
 
-        private void UpdateActLabel(PlayerData pd)
+        private void UpdateActLabel(PlayerData pd, bool isChineseUi)
         {
             if (GetPdBool(pd, "blackThreadWorld"))
-                CurrentActLabel = "第三幕（黑丝世界）";
+                CurrentActNumber = 3;
             else if (GetPdBool(pd, "act2Started"))
-                CurrentActLabel = "第二幕";
+                CurrentActNumber = 2;
             else
-                CurrentActLabel = "第一幕";
+                CurrentActNumber = 1;
+            CurrentActLabel = MapLocale.ActLabel(isChineseUi, CurrentActNumber);
         }
 
         private void RefreshSceneDataSnapshots()
