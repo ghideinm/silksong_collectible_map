@@ -1,0 +1,88 @@
+[center][size=5][b]Silksong Real-Terrain Collectible Map[/b][/size]
+[i]Pure-C# · Cross-Platform (Windows / Linux / Steam Deck) · Zero External Scripts or Texture Packs[/i]
+[url=https://github.com/ghideinm/silksong_collectible_map]GitHub Source & Issues[/url] · [url=https://space.bilibili.com/398692528]Author Bilibili[/url] · [url=https://github.com/ghideinm/silksong_collectible_map/blob/main/CHANGELOG.md]Changelog[/url][/center]
+
+[line]
+
+[size=4][b]Overview (English)[/b][/size]
+A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically extracts and stitches actual physical room terrain, collectibles, benches, quests, landmarks, and death cocoon directly from your local game files—with [b]zero hardcoded collectible tables[/b], [b]zero Python dependencies[/b], and [b]automatic background rebuilds[/b] whenever the game or DLC updates.
+
+[size=3][b]Key Features[/b][/size]
+[list]
+[*][b]Seamless Vanilla Map Integration:[/b] Preserves vanilla [i]Wide Map[/i] zone overview & paging when zoomed out; zooms cleanly with [b]zero vanilla flash[/b] into tiled 1x / 2x / 3x real terrain and smoothly cross-fades back out on [b]Esc / B[/b].
+[*][b]Full Native Icon Parity:[/b] Dynamically extracts vanilla [b]tk2dSprite[/b] Hornet compass icon, death cocoon ([b]Shade_Pin[/b], with room & rosary hover card), active main/side quest pins ([b]QuestMapMarker[/b]), Bellway / Ventrica / Vendor / Hot Spring landmarks ([b]MapPin[/b]), player-placed custom markers, collectibles, and benches.
+[*][b]Off-Screen Edge Arrows:[/b] Automatically shows directional native-icon arrows along the full-map border when active quests, death cocoon, or custom waypoints are off-screen.
+[*][b]Live Corner Minimap & Quick Map Replacement:[/b] 4 corner anchors ([b]TopLeft[/b] auto-avoids HUD), 3 frame styles (Classic / Corner Brackets / Frameless), 3 GPU SoftMask fog quality tiers, live room remaining counter, and silk breadcrumb trail.
+[*][b]16:9 In-Game Hover Snapshots & 3-Tier Safe Teleport:[/b] Subtly captures off-screen room previews while exploring; supports Bench-Only / All-Icon / Free-Drop teleport with collision-safe landing, brief invulnerability, and golden arrival vignette.
+[*][b]Decoupled Map UI & F1 Menu Languages:[/b] Independently configure [b]Map UI Language[/b] and [b]F1 Menu Language[/b] ([b]Auto / English / Chinese[/b]) with live hot-switching.
+[*][b]Pure-C# Automatic Cache Builder:[/b] Parses game Addressables on a background thread with a live progress bar—no external scripts or texture packs needed.
+[/list]
+
+[size=3][b]Installation[/b][/size]
+[list=1]
+[*]Install [b]BepInEx 5.x[/b] for [i]Hollow Knight: Silksong[/i] (and optionally [b]BepInEx ConfigurationManager[/b] for the [b]F1[/b] menu).
+[*]Extract the downloaded archive into your [i]Hollow Knight: Silksong[/i] game folder so both [b]SilksongCollectibleMap.dll[/b] and [b]AssetsTools.NET.dll[/b] sit inside [i]BepInEx/plugins/SilksongCollectibleMap/[/i].
+[*]Launch the game—the terrain cache builds automatically in the background on first startup.
+[/list]
+
+[spoiler=Controls (Keyboard, Mouse & Controller)]
+[list]
+[*][b]Pan:[/b] Left-drag / [b]WASD[/b] / Arrow keys / Left Stick / D-Pad
+[*][b]Zoom:[/b] Mouse wheel / [b]+ -[/b] / Right Stick Up & Down
+[*][b]Center on Hornet:[/b] [b]Space[/b] / [b]MenuSuper[/b]
+[*][b]Teleport to Hovered Target / Free-Drop:[/b] Left-click / [b]Enter[/b] / [b]T[/b] / Controller [b]A[/b]
+[*][b]Toggle Vanilla / Real Terrain:[/b] [b]M[/b] / Controller [b]Y[/b]
+[*][b]Toggle Fog / Reveal All:[/b] [b]G[/b] / Controller [b]X[/b]
+[*][b]Cycle Teleport Mode:[/b] [b]V[/b] / Controller [b]RT[/b]
+[*][b]Place / Clear Custom Waypoint:[/b] Right-click / [b]B[/b] / Controller [b]R3[/b]
+[*][b]Zoom Out to Wide Map:[/b] [b]Esc[/b] / Controller [b]B[/b]
+[*][b]Toggle Corner Minimap / Open Config:[/b] [b]F9[/b] / [b]F1[/b]
+[/list]
+[/spoiler]
+
+[spoiler=FAQ & Linux / Steam Deck Tips]
+[list]
+[*][b]Chinese labels show as boxes in F1 menu on Linux / Steam Deck?[/b] Set [b]Map UI Language = Chinese[/b] and [b]F1 Menu Language = English[/b] with the original English ConfigurationManager—the map stays full Chinese while F1 stays crisp.
+[*][b]Game updated or new DLC installed?[/b] [b]Auto Rebuild On Update[/b] detects [i]catalog.hash[/i] changes automatically, or trigger [b]Manual Rebuild Now[/b] under [i]Cache & Performance[/i] in F1.
+[/list]
+[/spoiler]
+
+[line]
+
+[size=4][b]中文简介（简体中文）[/b][/size]
+《空洞骑士：丝之歌》[b]纯 C# 跨平台真实地形全收集地图[/b] BepInEx 5 插件——零外部脚本、零预制贴图包、零收集物硬编码表，兼容 Windows / Linux 原生 / Steam Deck & Proton，游戏更新或推出 DLC 时自动在后台重建地形缓存。
+
+[size=3][b]核心特性[/b][/size]
+[list]
+[*][b]无缝融合原版大地图：[/b]1x 缩略总览完整保留原版 [b]Wide Map[/b] 区域方块与翻页交互；放大[b]零帧闪屏[/b]切入 1x / 2x / 3x 高清拼接真实物理地形，按 [b]Esc / B[/b] 平滑交叉淡出回总览。
+[*][b]原版原生图标全覆盖：[/b]动态提取游戏原生 [b]tk2dSprite[/b] 大黄蜂罗盘头像、死亡丝茧（[b]Shade_Pin[/b]，悬停显示房间与留存念珠数）、全部激活的主/支线任务图钉、钟道车站/传运站/商人/温泉设施、玩家自插图钉、全收集物与长椅。
+[*][b]三向离屏边缘箭头：[/b]视野外的激活任务、死亡丝茧与自定义信标会自动在屏幕边缘贴附带方向的原生图标箭头。
+[*][b]角落实时小地图 & 快捷预览图：[/b]支持 4 角落停靠（左上角自动避让血条 HUD）、3 种边框风格、3 档 GPU SoftMask 迷雾画质、实时房间剩余数与丝绸探索足迹。
+[*][b]16:9 实景悬停预览卡 & 三档安全传送：[/b]进房后台无感抓拍实景缩略图；支持「仅长椅 / 全图标 / 任意空降」3 档传送，附带安全落点防卡墙计算、落地无敌保护与金色丝绸边缘光晕。
+[*][b]地图语言与 F1 面板语言独立解耦：[/b]支持地图中文 + 英文 F1 并行，彻底规避 Linux / Steam Deck 下 F1 面板中文方块问题。
+[/list]
+
+[size=3][b]安装方法[/b][/size]
+[list=1]
+[*]先为《空洞骑士：丝之歌》安装 [b]BepInEx 5.x[/b]（推荐同时安装原版 [b]ConfigurationManager[/b] 方便按 [b]F1[/b] 调参）。
+[*]将下载的压缩包直接解压到游戏根目录，确保 [i]BepInEx/plugins/SilksongCollectibleMap/[/i] 中同时包含 [b]SilksongCollectibleMap.dll[/b] 和 [b]AssetsTools.NET.dll[/b]。
+[*]启动游戏即可，首次进入会自动在后台建包（带实时进度条）。
+[/list]
+
+[spoiler=完整键鼠与手柄快捷键（点击展开）]
+[list]
+[*][b]平移地图：[/b]鼠标左键拖拽 / [b]WASD[/b] / 方向键 / 手柄左摇杆或十字键
+[*][b]缩放地图：[/b]鼠标滚轮 / [b]+ -[/b] / 手柄右摇杆上下
+[*][b]居中大黄蜂：[/b][b]Space[/b] / 手柄 [b]MenuSuper[/b]
+[*][b]传送到悬停目标 / 任意空降：[/b]左键点击 / [b]Enter[/b] / [b]T[/b] / 手柄 [b]A[/b]
+[*][b]切换原版手绘 / 真实地形：[/b][b]M[/b] / 手柄 [b]Y[/b]
+[*][b]切换迷雾 / 全图透视：[/b][b]G[/b] / 手柄 [b]X[/b]
+[*][b]切换传送权限档位：[/b][b]V[/b] / 手柄 [b]RT[/b]
+[*][b]插 / 清除自定义信标：[/b]鼠标右键 / [b]B[/b] / 手柄 [b]R3[/b]
+[*][b]缩回原版区域总览：[/b][b]Esc[/b] / 手柄 [b]B[/b]
+[*][b]开关角落小地图 / 打开 F1 配置：[/b][b]F9[/b] / [b]F1[/b]
+[/list]
+[/spoiler]
+
+[line]
+[i]Open-source under MIT License: [url=https://github.com/ghideinm/silksong_collectible_map]github.com/ghideinm/silksong_collectible_map[/url][/i]

@@ -10,9 +10,11 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  github-release:
     name: Build & Publish GitHub Release
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,16 +23,19 @@ jobs:
         uses: actions/setup-dotnet@v4
 
       - name: Verify tag matches Directory.Build.props version
-        if: startsWith(github.ref, 'refs/tags/v')
+        id: meta
         shell: bash
         run: |
-          TAG_VER="${GITHUB_REF_NAME#v}"
           PROP_VER="$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props | head -n 1)"
-          echo "Tag version: $TAG_VER | Directory.Build.props version: $PROP_VER"
-          if [ "$TAG_VER" != "$PROP_VER" ]; then
-            echo "::error::Tag v$TAG_VER does not match Directory.Build.props <Version>$PROP_VER</Version>"
-            exit 1
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            echo "Tag version: $TAG_VER | Directory.Build.props version: $PROP_VER"
+            if [ "$TAG_VER" != "$PROP_VER" ]; then
+              echo "::error::Tag v$TAG_VER does not match Directory.Build.props <Version>$PROP_VER</Version>"
+              exit 1
+            fi
           fi
+          echo "version=$PROP_VER" >> "$GITHUB_OUTPUT"
 
       - name: Restore, format check, build & test
         run: |
@@ -46,6 +51,16 @@ jobs:
           sha256sum SilksongCollectibleMap-v*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Upload release files for downstream platform publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: |
+            dist/SilksongCollectibleMap-v*.zip
+            src/SilksongCollectibleMap/bin/Release/netstandard2.1/SilksongCollectibleMap.dll
+            src/SilksongCollectibleMap/bin/Release/netstandard2.1/AssetsTools.NET.dll
+          if-no-files-found: error
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -54,3 +69,51 @@ jobs:
           files: |
             dist/SilksongCollectibleMap-v*.zip
             dist/SHA256SUMS.txt
+
+  publish-platforms:
+    name: Publish to Thunderstore & Nexus Mods (Requires Approval)
+    needs: github-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: publish
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: .
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+
+      - name: Publish to Thunderstore
+        env:
+          TCLI_AUTH_TOKEN: ${{ secrets.TCLI_AUTH_TOKEN }}
+          MOD_VERSION: ${{ needs.github-release.outputs.version }}
+        shell: bash
+        run: |
+          if [ -z "$TCLI_AUTH_TOKEN" ]; then
+            echo "TCLI_AUTH_TOKEN secret not set; skipping Thunderstore publish."
+            exit 0
+          fi
+          dotnet tool install -g tcli
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          sed -i "s/^versionNumber = .*/versionNumber = \"$MOD_VERSION\"/" thunderstore/thunderstore.toml
+          tcli publish --config-path thunderstore/thunderstore.toml --token "$TCLI_AUTH_TOKEN"
+
+      - name: Publish to Nexus Mods
+        if: ${{ vars.NEXUSMODS_MOD_ID != '' && vars.NEXUSMODS_FILE_ID != '' }}
+        uses: Nexus-Mods/upload-action@v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          mod_id: ${{ vars.NEXUSMODS_MOD_ID }}
+          file_id: ${{ vars.NEXUSMODS_FILE_ID }}
+          filename: dist/SilksongCollectibleMap-v${{ needs.github-release.outputs.version }}.zip
+          version: ${{ needs.github-release.outputs.version }}
+          display_name: Silksong Real-Terrain Collectible Map v${{ needs.github-release.outputs.version }}
+          category: main
+          archive_existing_version: 'true'
+          update_mod_version: 'true'

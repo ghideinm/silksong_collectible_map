@@ -1,0 +1,41 @@
+[config]
+schemaVersion = "0.0.1"
+
+[package]
+namespace = "GHideInM"
+name = "SilksongCollectibleMap"
+versionNumber = "2.2.1"
+description = "Pure-C# cross-platform real-terrain collectible map with native icons, live corner minimap, hover snapshots, and safe teleport."
+websiteUrl = "https://github.com/ghideinm/silksong_collectible_map"
+containsNsfwContent = false
+
+[package.dependencies]
+BepInEx-BepInExPack_Silksong = "5.4.75304"
+
+[build]
+icon = "./icon.png"
+readme = "../README.en.md"
+outdir = "../dist/thunderstore"
+
+[[build.copy]]
+source = "../src/SilksongCollectibleMap/bin/Release/netstandard2.1/SilksongCollectibleMap.dll"
+target = "SilksongCollectibleMap.dll"
+
+[[build.copy]]
+source = "../src/SilksongCollectibleMap/bin/Release/netstandard2.1/AssetsTools.NET.dll"
+target = "AssetsTools.NET.dll"
+
+[[build.copy]]
+source = "../CHANGELOG.md"
+target = "CHANGELOG.md"
+
+[[build.copy]]
+source = "../LICENSE"
+target = "LICENSE"
+
+[publish]
+repository = "https://thunderstore.io"
+communities = ["hollow-knight-silksong"]
+
+[publish.categories]
+hollow-knight-silksong = ["mods", "utility", "ai-generated"]
