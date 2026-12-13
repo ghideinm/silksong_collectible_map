@@ -644,7 +644,7 @@ namespace SilksongCollectibleMap
 
             SceneManager.sceneLoaded += OnSceneLoaded;
 
-            Logger.LogInfo("[SilksongCollectibleMap v2.2] Initialized. Press M/Y in map to toggle vanilla, F9 for minimap, F1 for config.");
+            Logger.LogInfo($"[SilksongCollectibleMap v{MyPluginInfo.PLUGIN_VERSION}] Initialized. Press M/Y in map to toggle vanilla, F9 for minimap, F1 for config.");
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)

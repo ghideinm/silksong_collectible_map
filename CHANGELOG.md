@@ -7,20 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- MIT `LICENSE`, `.gitattributes`, `global.json`, `nuget.config`, `CONTRIBUTING.md`, and bilingual `README.md` / `README.en.md`.
-- Public NuGet compile references (`Silksong.GameLibs`, `BepInEx.Core`, `BepInEx.PluginInfoProps`, `UnityEngine.Modules`) enabling zero-game-install builds and cloud CI.
-- `PackageRelease` MSBuild target producing ready-to-extract `dist/SilksongCollectibleMap-v<Version>.zip` archives.
-- GitHub Actions workflows for CI (`format`, `build`, `test`, `package`, `commitlint`) and tag-driven GitHub Releases (`v*` with version-match validation and `SHA256SUMS.txt`).
-- xUnit test project (`tests/SilksongCollectibleMap.Tests`) covering `PngWriter`, `FogMaskCodec`, `MapLocale`, and preview key generation (35 tests).
-- Centralized `Interop/GameReflection.cs` registry with startup binding health diagnostics.
-- Automatic one-time migration from legacy `local.silksong.collectiblemap.cfg` to `io.github.ghideinm.silksong.collectiblemap.cfg`.
-
-### Changed
-- Unified plugin version and metadata into `Directory.Build.props` (`MyPluginInfo` single source of truth) and standardized plugin GUID to `io.github.ghideinm.silksong.collectiblemap`.
-- Organized source tree into domain subdirectories (`Core/`, `Interop/`, `Tracking/`, `Terrain/`, `Services/`, `UI/`) and decomposed `GameStateTracker` into 4 focused files.
-- Tightened static analysis: reduced `NoWarn` from 31 rules to 2 (`CA1051;CA1707`), enabled dead-code rules (`IDE0051`, `IDE0052`), and enabled `#nullable enable` on core/interop modules and tests.
-
 ## [2.2.0] - 2026-12-13
 
 ### Added
@@ -29,10 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Smooth `0.22s` cross-fade transition when zooming back out to vanilla `Wide Map`.
 - Full controller hotkey parity across full-map navigation, toggles, teleportation, and waypoints.
 - Decoupled `Map UI Language` and `F1 Menu Language` settings (`Auto / English / Chinese`) plus live background rebuild progress bar.
+- Centralized `Interop/GameReflection.cs` registry with startup binding health diagnostics (`39/39` bindings verified).
+- Automatic one-time migration from legacy `local.silksong.collectiblemap.cfg` to `io.github.ghideinm.silksong.collectiblemap.cfg`.
+- Public NuGet compile references (`Silksong.GameLibs`, `BepInEx.Core`, `BepInEx.PluginInfoProps`, `UnityEngine.Modules`), `PackageRelease` ZIP target, xUnit test suite (35 tests), GitHub Actions CI/CD workflows, MIT `LICENSE`, and bilingual `README.md` / `README.en.md`.
 
 ### Changed
 - Preserved vanilla `Wide Map` overview when zoomed out and eliminated the 1-frame vanilla map flash on `ZoomIn` / `AutoZoomIn`.
 - Decluttered full-map HUD and removed the redundant bottom-left 5-icon counter strip.
+- Unified plugin version and metadata into `Directory.Build.props` (`MyPluginInfo` single source of truth), standardized plugin GUID to `io.github.ghideinm.silksong.collectiblemap`, organized source tree into domain subdirectories, and tightened static analysis (`NoWarn` reduced from 31 rules to 2; dead-code rules `IDE0051`/`IDE0052` enforced).
 
 ## [2.1.0] - 2026-12-12
 

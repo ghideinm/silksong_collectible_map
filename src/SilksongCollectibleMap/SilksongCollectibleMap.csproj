@@ -121,7 +121,7 @@
     <RemoveDir Directories="$(StageDir)" />
     <MakeDir Directories="$(DistDir);$(PluginStageDir)" />
     <Copy SourceFiles="$(TargetPath);$(TargetDir)AssetsTools.NET.dll" DestinationFolder="$(PluginStageDir)" />
-    <Copy SourceFiles="$(MSBuildThisFileDirectory)../../README.md;$(MSBuildThisFileDirectory)../../LICENSE" DestinationFolder="$(StageDir)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)../../README.md;$(MSBuildThisFileDirectory)../../README.en.md;$(MSBuildThisFileDirectory)../../LICENSE" DestinationFolder="$(StageDir)" />
     <Delete Files="$(ZipPath)" Condition="Exists('$(ZipPath)')" />
     <ZipDirectory SourceDirectory="$(StageDir)" DestinationFile="$(ZipPath)" Overwrite="true" />
     <Message Importance="high" Text="Packaged release archive: $(ZipPath)" />
