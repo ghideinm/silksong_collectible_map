@@ -15,3 +15,6 @@ echo "[pre-commit] Checking C# formatting..."
 
 echo "[pre-commit] Building Release (warnings as errors)..."
 "$DOTNET_CMD" build SilksongCollectibleMap.sln -c Release --nologo
+
+echo "[pre-commit] Running unit tests..."
+"$DOTNET_CMD" test SilksongCollectibleMap.sln -c Release --no-build --nologo
