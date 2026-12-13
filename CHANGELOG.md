@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.3] - 2026-12-14
+
+### Fixed
+- **Unique Pickup Collection Tracking**: Resolved missed collected badges on unique `CollectableItemPickup` items (Relics such as `Seal Chit Aspid_01`, unique Tools, Crests, and unique key items) whose `Awake()` destroys `PersistentBoolItem` and stores progress exclusively in `CollectableRelicManager` / `ToolItemManager` / `CollectableItemManager`.
+- **Zone Map Pickup Tracking**: Marked `savedItem` zone map pickups (e.g. `Abyss Map`, `Slab Map`, `Cog Map`, DLC maps) as collected via Silksong's native `GameMap.HasMapForScene` (`RoomHasZoneMap`).
+- **SceneData.geoRocks & Live In-Room Sync**: Parsed Silksong's `PersistentIntCollection` format for `SceneData.geoRocks` (with case-insensitive key normalization across all persistent snapshots) and added live active-scene state overlay for `GeoRock`, `RosaryCache`, `BreakableHolder`, `CollectableItemPickup`, and `CurrencyObjectBase` (with inactive-object guards) so collected badges update immediately before leaving the room.
+- **GeoRock Classification & RosaryCacheString Thresholds**: Reclassified all 33 `GeoRock` deposits from Shell Shards to Rosaries (`Rosary Deposit` / `念珠矿堆`, matching actual in-game rosary drops) and corrected `RosaryCacheString` `DoneVal` expansion (`maxHits - 1`) in `TerrainCacheBuilder` (bumping `CurrentSchemaVersion` to `4` for automatic background cache upgrade).
+- **Grounded Native POI Positioning**: Snapped Bellway and Ventrica `MapPin` icons directly to their room's physical transition doors, projected remaining POIs into their known parent room's `VanillaSceneBounds`, and clamped sky-floating schematic pins in tall outdoor rooms (e.g. `Bonetown`) onto the room's walkable floor band.
+
+### Added
+- Expanded `Interop/GameReflection.cs` startup health check to `52/52` verified bindings covering all live-room collectible components.
+
 ## [2.2.2] - 2026-12-13
 
 ### Fixed
