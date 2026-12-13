@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 
 namespace SilksongCollectibleMap
 {
-    [BepInPlugin("local.silksong.collectiblemap", "Silksong Real-Terrain Collectible Map", "2.1.0")]
+    [BepInPlugin("local.silksong.collectiblemap", "Silksong Real-Terrain Collectible Map", "2.2.0")]
     public partial class CollectibleMapPlugin : BaseUnityPlugin
     {
         public static CollectibleMapPlugin Instance { get; private set; }
@@ -612,7 +612,7 @@ namespace SilksongCollectibleMap
 
             SceneManager.sceneLoaded += OnSceneLoaded;
 
-            Logger.LogInfo("[SilksongCollectibleMap v2.1] Initialized. Press M/Y in map to toggle vanilla, F9 for minimap, F1 for bilingual config.");
+            Logger.LogInfo("[SilksongCollectibleMap v2.2] Initialized. Press M/Y in map to toggle vanilla, F9 for minimap, F1 for config.");
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
