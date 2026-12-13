@@ -134,7 +134,7 @@ namespace SilksongCollectibleMap
         {
             if (gameMap != null && (!_nativeHornetLoaded || !_nativeBenchLoaded))
             {
-                // Native Hornet compass icon (retry once GameMap is live!)
+                // Native Hornet compass icon (tk2dSprite / MeshRenderer OR SpriteRenderer fallback!)
                 if (!_nativeHornetLoaded)
                 {
                     try
@@ -142,10 +142,18 @@ namespace SilksongCollectibleMap
                         var compField = typeof(GameMap).GetField("compassIcon", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                         if (compField?.GetValue(gameMap) is GameObject compGo && compGo != null)
                         {
-                            var sr = compGo.GetComponentInChildren<SpriteRenderer>(true);
-                            if (sr != null && sr.sprite != null)
+                            Sprite extracted = null;
+                            var tk2d = compGo.GetComponentInChildren<tk2dBaseSprite>(true);
+                            if (tk2d != null)
+                                extracted = ExtractTk2dSprite(tk2d);
+                            if (extracted == null)
                             {
-                                HornetSprite = sr.sprite;
+                                var sr = compGo.GetComponentInChildren<SpriteRenderer>(true);
+                                if (sr != null && sr.sprite != null) extracted = sr.sprite;
+                            }
+                            if (extracted != null)
+                            {
+                                HornetSprite = extracted;
                                 _nativeHornetLoaded = true;
                             }
                         }
@@ -285,6 +293,12 @@ namespace SilksongCollectibleMap
             foreach (var sn in new[] { "Great Shard", "Shard Pouch" })
                 if (_nativeByName.TryGetValue(sn, out var sp)) { _nativeByCat["shards"] = sp; break; }
 
+            foreach (var cn in new[] { "Mask Shard", "Spool Fragment", "Pale Oil", "Craftmetal" })
+                if (_nativeByName.TryGetValue(cn, out var sp)) { _nativeByCat["core"] = sp; break; }
+
+            foreach (var rel in new[] { "Bone Scroll", "Psalm Cylinder", "Rune Harp", "Mossberry" })
+                if (_nativeByName.TryGetValue(rel, out var sp)) { _nativeByCat["relic"] = sp; break; }
+
             if (gameMap != null && !_nativeByCat.ContainsKey("flea"))
             {
                 try
@@ -341,6 +355,113 @@ namespace SilksongCollectibleMap
                 LogProbeDebug("读取纹章图标", ex);
                 return null;
             }
+        }
+
+        private Sprite ExtractTk2dSprite(tk2dBaseSprite tk)
+        {
+            var def = tk?.GetCurrentSpriteDef();
+            if (def == null || def.uvs == null || def.uvs.Length < 4) return null;
+            var mat = def.materialInst != null ? def.materialInst : def.material;
+            if (mat == null || !(mat.mainTexture is Texture2D atlas) || atlas == null) return null;
+
+            // Determine UV bounding box and output pixel dimensions from tk2dSpriteDefinition
+            float minU = 1f, maxU = 0f, minV = 1f, maxV = 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 uv = def.uvs[i];
+                if (uv.x < minU) minU = uv.x;
+                if (uv.x > maxU) maxU = uv.x;
+                if (uv.y < minV) minV = uv.y;
+                if (uv.y > maxV) maxV = uv.y;
+            }
+            int srcW = Mathf.Clamp(Mathf.RoundToInt((maxU - minU) * atlas.width), 4, 256);
+            int srcH = Mathf.Clamp(Mathf.RoundToInt((maxV - minV) * atlas.height), 4, 256);
+
+            // Blit ONLY the sprite's UV sub-rectangle into a tiny readable Texture2D (works on non-readable GPU atlases!)
+            var rt = RenderTexture.GetTemporary(srcW, srcH, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
+            var prev = RenderTexture.active;
+            Texture2D rawTex = null;
+            try
+            {
+                Graphics.Blit(atlas, rt, new Vector2(maxU - minU, maxV - minV), new Vector2(minU, minV));
+                RenderTexture.active = rt;
+                rawTex = new Texture2D(srcW, srcH, TextureFormat.RGBA32, false);
+                rawTex.ReadPixels(new Rect(0, 0, srcW, srcH), 0, 0, false);
+                rawTex.Apply(false, false);
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+            }
+
+            // Remap pixels using the exact 4-corner (positions -> uvs) mapping so 90-degree rotated tk2d atlases come out perfectly upright!
+            Vector3[] pos = def.positions;
+            Vector2[] uvs = def.uvs;
+            bool rotated = def.flipped != tk2dSpriteDefinition.FlipMode.None;
+            int outW = rotated ? srcH : srcW;
+            int outH = rotated ? srcW : srcH;
+
+            // Identify BL(0), BR(1), TL(2), TR(3) in local sprite space
+            int iBL = 0, iBR = 1, iTL = 2, iTR = 3;
+            if (pos != null && pos.Length >= 4)
+            {
+                float cx = (pos[0].x + pos[1].x + pos[2].x + pos[3].x) * 0.25f;
+                float cy = (pos[0].y + pos[1].y + pos[2].y + pos[3].y) * 0.25f;
+                for (int i = 0; i < 4; i++)
+                {
+                    bool right = pos[i].x >= cx;
+                    bool top = pos[i].y >= cy;
+                    if (!right && !top) iBL = i;
+                    else if (right && !top) iBR = i;
+                    else if (!right && top) iTL = i;
+                    else iTR = i;
+                }
+            }
+
+            float uSpan = Mathf.Max(1e-5f, maxU - minU);
+            float vSpan = Mathf.Max(1e-5f, maxV - minV);
+            Vector2 NormUv(Vector2 uv) => new Vector2((uv.x - minU) / uSpan, (uv.y - minV) / vSpan);
+            Vector2 nBL = NormUv(uvs[iBL]);
+            Vector2 nBR = NormUv(uvs[iBR]);
+            Vector2 nTL = NormUv(uvs[iTL]);
+            Vector2 nTR = NormUv(uvs[iTR]);
+
+            var outTex = new Texture2D(outW, outH, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            Color32[] srcPx = rawTex.GetPixels32();
+            Color32[] dstPx = new Color32[outW * outH];
+            for (int y = 0; y < outH; y++)
+            {
+                float ty = outH > 1 ? (float)y / (outH - 1) : 0.5f;
+                for (int x = 0; x < outW; x++)
+                {
+                    float tx = outW > 1 ? (float)x / (outW - 1) : 0.5f;
+                    Vector2 bot = Vector2.Lerp(nBL, nBR, tx);
+                    Vector2 top = Vector2.Lerp(nTL, nTR, tx);
+                    Vector2 nuv = Vector2.Lerp(bot, top, ty);
+                    int sx = Mathf.Clamp(Mathf.RoundToInt(nuv.x * (srcW - 1)), 0, srcW - 1);
+                    int sy = Mathf.Clamp(Mathf.RoundToInt(nuv.y * (srcH - 1)), 0, srcH - 1);
+                    dstPx[y * outW + x] = srcPx[sy * srcW + sx];
+                }
+            }
+            outTex.SetPixels32(dstPx);
+            outTex.Apply(false, true);
+            UnityEngine.Object.Destroy(rawTex);
+
+            return RegisterOwnedSprite(outTex, Sprite.Create(outTex, new Rect(0, 0, outW, outH), new Vector2(0.5f, 0.5f), 100f));
+        }
+
+        public Sprite GetCategoryIconSprite(string cat)
+        {
+            if (!string.IsNullOrEmpty(cat) && _nativeByCat.TryGetValue(cat, out var sp) && sp != null)
+                return sp;
+            if (!string.IsNullOrEmpty(cat) && _fallbackSprites.TryGetValue(cat, out var fb))
+                return fb;
+            return _fallbackSprites["core"];
         }
 
         public Sprite ResolveCollectibleSprite(ItemRecord item, bool useNative)
@@ -578,7 +699,7 @@ namespace SilksongCollectibleMap
                 });
             }
 
-            // Build Unexplored Exits & Room Transition Connectors
+            // Build Unexplored Exits (strictly frontier doors of ACTUALLY VISITED rooms!) & Room Connectors
             UnexploredExits.Clear();
             RoomConnectors.Clear();
             if (highlightUnexploredExits || showRoomConnectors)
@@ -600,15 +721,27 @@ namespace SilksongCollectibleMap
                         int targetRid = targetRoom.Id;
                         if (targetRid < 0 || targetRid >= rCount || targetRid == i) continue;
 
-                        if (highlightUnexploredExits && (srcVisited || revealAllTerrain) && !RoomVisited[targetRid])
+                        // Strictly visited rooms only — never spam 1300+ unvisited rooms when RevealAllTerrain is ON!
+                        if (highlightUnexploredExits && srcVisited && !RoomVisited[targetRid])
                         {
-                            UnexploredExits.Add(new UnexploredExitMarker
+                            bool tooClose = false;
+                            for (int e = 0; e < UnexploredExits.Count; e++)
                             {
-                                Mx = tr.Mx,
-                                My = tr.My,
-                                IsDoor = tr.IsDoor,
-                                TargetScene = targetRoom.RawScene,
-                            });
+                                var prev = UnexploredExits[e];
+                                float dx = prev.Mx - tr.Mx;
+                                float dy = prev.My - tr.My;
+                                if (dx * dx + dy * dy < 12f * 12f) { tooClose = true; break; }
+                            }
+                            if (!tooClose)
+                            {
+                                UnexploredExits.Add(new UnexploredExitMarker
+                                {
+                                    Mx = tr.Mx,
+                                    My = tr.My,
+                                    IsDoor = tr.IsDoor,
+                                    TargetScene = targetRoom.RawScene,
+                                });
+                            }
                         }
 
                         if (showRoomConnectors && seenEdges != null)
@@ -634,7 +767,8 @@ namespace SilksongCollectibleMap
                                     }
                                 }
                                 float dSq = (bx - tr.Mx) * (bx - tr.Mx) + (by - tr.My) * (by - tr.My);
-                                if (dSq >= 16f && dSq <= 450f * 450f)
+                                // Only draw connectors for actual doorways or non-touching room gaps (avoid cluttering touching borders)
+                                if ((tr.IsDoor && dSq >= 36f && dSq <= 550f * 550f) || (dSq >= 256f && dSq <= 550f * 550f))
                                 {
                                     RoomConnectors.Add(new RoomConnectorEdge { Ax = tr.Mx, Ay = tr.My, Bx = bx, By = by });
                                 }

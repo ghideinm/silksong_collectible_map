@@ -76,6 +76,10 @@
       <HintPath>$(ManagedDir)/TeamCherry.NestedFadeGroup.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="TeamCherry.TK2D">
+      <HintPath>$(ManagedDir)/TeamCherry.TK2D.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="PlayMaker">
       <HintPath>$(ManagedDir)/PlayMaker.dll</HintPath>
       <Private>false</Private>
