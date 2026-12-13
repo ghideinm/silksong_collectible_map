@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-13
+
+### Fixed
+- Fixed critical runtime `FieldAccessException` on `HeroController::transform` caused by NuGet `Silksong.GameLibs` publicizing a private `HeroController.transform` field that shadows `UnityEngine.Component.transform`; explicitly cast `HeroController` to `Component` in `Plugin.Update`, `GameStateTracker.TryGetHeroMapPos`, and `TeleportService.PlaceHeroSafely`.
+- Migrated Thunderstore package dependency from deprecated `BepInEx-BepInExPack_Silksong` to the official community-maintained `silksong_modding-BepInExPack_Silksong-1.0.3`, and published under the clean package name `SilksongRealTerrainMap`.
+
+### Added
+- Added `PublicizedMemberGuardTests` PE metadata unit test to prevent future accidental IL bindings to shadowed private `transform` / `gameObject` fields on `Assembly-CSharp` types.
+
+### Changed
+- Upgraded all GitHub Actions in `.github/workflows/ci.yml` and `.github/workflows/release.yml` to native Node.js 24 major versions (`checkout@v7`, `setup-dotnet@v6`, `upload-artifact@v7`, `download-artifact@v8`, `action-gh-release@v3`, `pnpm/action-setup@v6`, `setup-node@v7`).
+
 ## [2.2.1] - 2026-12-13
 
 ### Added
