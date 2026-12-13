@@ -198,6 +198,64 @@ namespace SilksongCollectibleMap
             return true;
         }
 
+        private bool TryProjectIntoKnownRoom(Vector3 gmLocalPos, RoomRecord room, out float mx, out float my)
+        {
+            mx = 0f;
+            my = 0f;
+            if (room == null || _assets == null || !_assets.IsLoaded || _assets.Index == null) return false;
+
+            for (int i = 0; i < _vanillaSceneBounds.Count; i++)
+            {
+                var sb = _vanillaSceneBounds[i];
+                if (sb.Room == null || sb.Room.Id != room.Id) continue;
+
+                float bw = sb.MaxX - sb.MinX;
+                float bh = sb.MaxY - sb.MinY;
+                float u = bw > 0.05f ? Mathf.Clamp((gmLocalPos.x - sb.MinX) / bw, 0.12f, 0.88f) : 0.5f;
+                float v = bh > 0.05f ? Mathf.Clamp((gmLocalPos.y - sb.MinY) / bh, 0.12f, 0.88f) : 0.5f;
+
+                mx = (room.Rx + u * room.Tw) - _assets.Index.Ox;
+                my = _assets.Index.ImgH - ((room.Ry + v * room.Th) - _assets.Index.Oy);
+                return true;
+            }
+            return false;
+        }
+
+        private bool TryEstimateRoomFloorBand(RoomRecord room, out float minLy, out float maxLy)
+        {
+            minLy = float.MaxValue;
+            maxLy = float.MinValue;
+            if (room == null || _assets?.Index == null) return false;
+
+            int count = 0;
+            if (room.Benches != null)
+            {
+                for (int i = 0; i < room.Benches.Count; i++)
+                {
+                    float ly = room.Benches[i].Ly;
+                    if (ly < minLy) minLy = ly;
+                    if (ly > maxLy) maxLy = ly;
+                    count++;
+                }
+            }
+
+            if (room.Transitions != null)
+            {
+                for (int i = 0; i < room.Transitions.Count; i++)
+                {
+                    var tr = room.Transitions[i];
+                    float ly = ((_assets.Index.ImgH - tr.My) + _assets.Index.Oy) - room.Ry;
+                    if (!tr.IsDoor && ly > room.Th * 0.45f) continue;
+                    if (ly < 1f || ly > room.Th - 1f) continue;
+                    if (ly < minLy) minLy = ly;
+                    if (ly > maxLy) maxLy = ly;
+                    count++;
+                }
+            }
+
+            return count > 0 && minLy <= maxLy;
+        }
+
         private void AppendNativeQuestPins(GameMap gameMap, bool isChineseUi, bool showTechnicalSceneIds)
         {
             EnsureGameMapSpatialCache(gameMap);
@@ -375,12 +433,58 @@ namespace SilksongCollectibleMap
                     continue;
 
                 Vector3 pinLocal = gmTf.InverseTransformPoint(mp.transform.position);
-                float mx, my;
-                if (!TryProjectGameMapLocalPos(gameMap, pinLocal, null, gameMap.GetMapZoneForScene(parentScene.transform), out mx, out my, out var projRoom)
-                    || projRoom == null || projRoom.Id != room.Id)
+                string pinNameLower = ((mp.gameObject.name ?? "") + "_" + (sp != null ? sp.name : "")).ToLowerInvariant();
+                float mx = 0f, my = 0f;
+                bool positioned = false;
+
+                // 1. Fast-travel stations (Bellway / Ventrica): snap directly to the exact physical transition door in this room when present
+                if (room.Transitions != null && room.Transitions.Count > 0)
+                {
+                    bool isBellwayPin = pinNameLower.Contains("bellway") || pinNameLower.Contains("stag");
+                    bool isVentricaPin = pinNameLower.Contains("tube") || pinNameLower.Contains("ventrica");
+                    if (isBellwayPin || isVentricaPin)
+                    {
+                        TransitionRecord bestDoor = null;
+                        for (int t = 0; t < room.Transitions.Count; t++)
+                        {
+                            var tr = room.Transitions[t];
+                            string tgt = (tr.TargetLower ?? "").ToLowerInvariant();
+                            bool match = isBellwayPin ? tgt.Contains("bellway") : (tgt.Contains("tube") || tgt.Contains("ventrica"));
+                            if (!match) continue;
+                            if (bestDoor == null || (tr.IsDoor && !bestDoor.IsDoor))
+                                bestDoor = tr;
+                        }
+                        if (bestDoor != null)
+                        {
+                            mx = bestDoor.Mx;
+                            my = bestDoor.My;
+                            positioned = true;
+                        }
+                    }
+                }
+
+                // 2. Otherwise project directly into the known parent room's vanilla bounds (never mis-match neighbor rooms!)
+                if (!positioned && TryProjectIntoKnownRoom(pinLocal, room, out mx, out my))
+                {
+                    positioned = true;
+                }
+
+                if (!positioned)
                 {
                     mx = (room.Rx + room.Tw * 0.5f) - _assets.Index.Ox;
                     my = _assets.Index.ImgH - ((room.Ry + room.Th * 0.5f) - _assets.Index.Oy);
+                }
+
+                // 3. Tall outdoor rooms (e.g. Bonetown 315x90): prevent vanilla schematic MapPins from floating high in empty sky
+                //    by clamping Y to the room's walkable floor band derived purely from its real benches and ground doors/exits.
+                if (room.Th >= 35)
+                {
+                    float curLy = ((_assets.Index.ImgH - my) + _assets.Index.Oy) - room.Ry;
+                    if (TryEstimateRoomFloorBand(room, out float floorMinLy, out float floorMaxLy) && curLy > floorMaxLy + 8f)
+                    {
+                        float clampedLy = Mathf.Clamp(floorMinLy + (floorMaxLy - floorMinLy) * 0.5f, 3f, room.Th - 3f);
+                        my = _assets.Index.ImgH - ((room.Ry + clampedLy) - _assets.Index.Oy);
+                    }
                 }
 
                 // Gently separate stacked Pin Layout icons (e.g. Bellway + Merchant in Bonetown/Belltown) so both are clearly clickable
