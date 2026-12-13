@@ -45,6 +45,8 @@ namespace SilksongCollectibleMap
         public bool HasWaypoint;
         public float WaypointMx;
         public float WaypointMy;
+        public float FadeMultiplier; // 1.0 normally; 1..0 during smooth ZoomOut cross-fade
+        public bool Interactive;     // false during ZoomOut fade-out (hides hover card & bottom HUD)
         public Action OnCenterHero;
         public Action OnCycleReveal;
         public Action OnCycleTeleport;

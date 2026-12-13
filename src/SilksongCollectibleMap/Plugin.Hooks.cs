@@ -175,6 +175,7 @@ namespace SilksongCollectibleMap
             _viewVanillaTemp = false;
             _mapOpenedTime = Time.unscaledTime;
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
+            _zoomOutFadeEndTime = 0f;
             _dragging = false;
             _mouseInit = false;
             _nextRefreshTime = 0f;
@@ -196,6 +197,7 @@ namespace SilksongCollectibleMap
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
+            _zoomOutFadeEndTime = 0f;
             _vanillaRootsCollected = false;
             _cachedVanillaMapRoots.Clear();
 
@@ -217,6 +219,7 @@ namespace SilksongCollectibleMap
             _fullMapOpen = true;
             _mapOpenedTime = Time.unscaledTime;
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
+            _zoomOutFadeEndTime = 0f;
             _dragging = false;
             _mouseInit = false;
             _vanillaRootsCollected = false;
@@ -247,10 +250,59 @@ namespace SilksongCollectibleMap
             if (_activeInvMgr == mgr || mgr == null)
             {
                 _dragging = false;
-                // Restore vanilla WideMap immediately so the player sees Silksong's schematic region blocks!
-                RestoreVanillaInvCamera();
-                _nativeCanvas?.HideAll();
+                if (_enableRealTerrain.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded)
+                {
+                    // Restore vanilla WideMap immediately so it fades in cleanly beneath our smooth 0.22s real-terrain fade-out!
+                    RestoreWideMapVisualsOnly();
+                    _zoomOutFadeEndTime = Time.unscaledTime + ZoomOutFadeDuration;
+                }
+                else
+                {
+                    _zoomOutFadeEndTime = 0f;
+                    RestoreVanillaInvCamera();
+                    _nativeCanvas?.HideAll();
+                }
             }
+        }
+
+        private void RestoreWideMapVisualsOnly()
+        {
+            if (_activeInvMgr == null) return;
+            var wideRoots = new List<Transform>(4);
+            if (InvWideMapField?.GetValue(_activeInvMgr) is Component wm && wm != null) wideRoots.Add(wm.transform);
+            if (InvWideMapParentField?.GetValue(_activeInvMgr) is Component wmp && wmp != null) wideRoots.Add(wmp.transform);
+            foreach (var iwm in UnityEngine.Object.FindObjectsByType<InventoryWideMap>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (iwm != null) wideRoots.Add(iwm.transform);
+
+            bool IsUnderWideMap(Transform t)
+            {
+                if (t == null) return false;
+                for (int i = 0; i < wideRoots.Count; i++)
+                    if (t == wideRoots[i] || t.IsChildOf(wideRoots[i])) return true;
+                return false;
+            }
+
+            var toRemoveR = new List<Renderer>();
+            foreach (var r in _hiddenFullMapRenderers)
+            {
+                if (r == null || IsUnderWideMap(r.transform))
+                {
+                    if (r != null) r.enabled = true;
+                    toRemoveR.Add(r);
+                }
+            }
+            for (int i = 0; i < toRemoveR.Count; i++) _hiddenFullMapRenderers.Remove(toRemoveR[i]);
+
+            var toRemoveB = new List<Behaviour>();
+            foreach (var b in _hiddenFullMapBehaviours)
+            {
+                if (b == null || IsUnderWideMap(b.transform))
+                {
+                    if (b != null) b.enabled = true;
+                    toRemoveB.Add(b);
+                }
+            }
+            for (int i = 0; i < toRemoveB.Count; i++) _hiddenFullMapBehaviours.Remove(toRemoveB[i]);
         }
 
         private bool FocusCameraOnMapZone(MapZone zone)
@@ -279,6 +331,7 @@ namespace SilksongCollectibleMap
             if (_activeInvMgr == mgr || mgr == null)
             {
                 _fullMapOpen = false;
+                _zoomOutFadeEndTime = 0f;
                 _dragging = false;
                 _vanillaRootsCollected = false;
                 _cachedVanillaMapRoots.Clear();
@@ -412,6 +465,14 @@ namespace SilksongCollectibleMap
                     for (int i = 0; i < _cachedVanillaMapRoots.Count; i++)
                         HideActiveSubtree(_cachedVanillaMapRoots[i]);
                 }
+            }
+            else if (IsFadingOutFullRealMap())
+            {
+                // Keep vanilla gameMap & Game Map Quads suppressed during the brief 0.22s ZoomOut cross-fade
+                foreach (var r in _hiddenFullMapRenderers)
+                    if (r != null && r.enabled) r.enabled = false;
+                foreach (var b in _hiddenFullMapBehaviours)
+                    if (b != null && b.enabled) b.enabled = false;
             }
             else
             {

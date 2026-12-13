@@ -55,6 +55,29 @@ namespace SilksongCollectibleMap
                 CenterCameraOnHero(keepZoom: true);
             }
 
+            // Full Controller + Keyboard quick toggles (zero conflict with Inventory FSM!)
+            if (Time.unscaledTime - _mapOpenedTime > 0.25f)
+            {
+                // Fog / Reveal Mode: G or Controller Attack (X / Square)
+                if (Input.GetKeyDown(KeyCode.G) || (actions != null && actions.Attack.WasPressed))
+                {
+                    CycleRevealMode();
+                }
+
+                // Warp Mode: V or Controller Dash (RT / R2)
+                if (Input.GetKeyDown(KeyCode.V) || (actions != null && actions.Dash.WasPressed))
+                {
+                    CycleTeleportMode();
+                }
+
+                // Place / Clear Waypoint at crosshair: B or Controller Taunt (R3 / Right Stick Click)
+                if (_enableRightClickWaypoint.Value &&
+                    (Input.GetKeyDown(KeyCode.B) || (actions != null && actions.Taunt.WasPressed)))
+                {
+                    _pendingControlWaypoint = true;
+                }
+            }
+
             _camX = Mathf.Clamp(_camX, 0f, _assets.Index.ImgW);
             _camY = Mathf.Clamp(_camY, 0f, _assets.Index.ImgH);
 

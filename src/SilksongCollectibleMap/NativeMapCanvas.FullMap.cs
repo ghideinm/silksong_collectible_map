@@ -152,7 +152,10 @@ namespace SilksongCollectibleMap
 
             float s = p.UiScale;
             float effZoom = p.Zoom * s;
-            float fadeAlpha = ReadNativeInventoryFadeAlpha(p.ActiveInvMgr);
+            float fadeMult = p.FadeMultiplier > 0f ? Mathf.Clamp01(p.FadeMultiplier) : 1f;
+            float fadeAlpha = p.Interactive
+                ? ReadNativeInventoryFadeAlpha(p.ActiveInvMgr) * fadeMult
+                : fadeMult;
             if (Mathf.Abs(_fullGroup.alpha - fadeAlpha) > 0.004f) _fullGroup.alpha = fadeAlpha;
             if (Mathf.Abs(_overlayGroup.alpha - fadeAlpha) > 0.004f) _overlayGroup.alpha = fadeAlpha;
 
@@ -342,7 +345,7 @@ namespace SilksongCollectibleMap
 
             // Check hover hit-testing against Death Cocoon (so player can inspect rosaries inside cocoon & warp if enabled!)
             bool hasCocoon = p.Tracker.TryGetCocoonTarget(p.IsChineseUi, p.ShowTechnicalSceneIds, out var cocoonPin);
-            if (hasCocoon)
+            if (p.Interactive && hasCocoon)
             {
                 float cvx = (cocoonPin.Mx - p.CamX) * effZoom;
                 float cvy = (p.CamY - cocoonPin.My) * effZoom;
@@ -394,7 +397,7 @@ namespace SilksongCollectibleMap
             HideUnusedEdgeIndicators(_fullViewport, edgeUsed);
 
             // Hover ring
-            if (result.HasHoveredPin)
+            if (p.Interactive && result.HasHoveredPin)
             {
                 float hs = iconBase * 1.54f;
                 bool canTp = result.HoveredPin.IsBench ? p.AllowBenchTp : p.AllowIconTp;
@@ -412,7 +415,7 @@ namespace SilksongCollectibleMap
             UpdateWaypointMarker(_fullViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.CamX, p.CamY, effZoom, 18f * s, 1f, clampEdgeArrow: true, animatePulse: true);
             UpdateHeroAndCocoon(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, 18f * s, 1f, pulseHornet: false);
 
-            bool showCross = !p.UsingMouseCursor;
+            bool showCross = p.Interactive && !p.UsingMouseCursor;
             if (_fullViewport.CrosshairH.gameObject.activeSelf != showCross) _fullViewport.CrosshairH.gameObject.SetActive(showCross);
             if (_fullViewport.CrosshairV.gameObject.activeSelf != showCross) _fullViewport.CrosshairV.gameObject.SetActive(showCross);
             if (showCross)
@@ -440,7 +443,7 @@ namespace SilksongCollectibleMap
                     break;
                 }
             }
-            if (p.ShowTechnicalSceneIds && result.HoveredRoom != null)
+            if (p.Interactive && p.ShowTechnicalSceneIds && result.HoveredRoom != null)
             {
                 if (!_hoveredRoomText.gameObject.activeSelf) _hoveredRoomText.gameObject.SetActive(true);
                 SetFontSizeIfChanged(_hoveredRoomText, Mathf.Max(10, Mathf.RoundToInt(12f * s)));
@@ -454,7 +457,7 @@ namespace SilksongCollectibleMap
             }
 
             // 6. Real-Render Hover Preview Card (Full / Compact / Off)
-            if (result.HasHoveredPin && p.HoverMode != HoverPreviewMode.Off)
+            if (p.Interactive && result.HasHoveredPin && p.HoverMode != HoverPreviewMode.Off)
             {
                 UpdateHoverCard(vpCanvasPos, vpW, vpH, s, result.HoveredPin, in p);
             }
@@ -463,8 +466,8 @@ namespace SilksongCollectibleMap
                 _hoverCardGo.SetActive(false);
             }
 
-            // 7. Bottom Inline HUD Strip
-            if (p.ShowBottomHud)
+            // 7. Bottom Inline HUD Strip (right-aligned concise buttons only)
+            if (p.Interactive && p.ShowBottomHud)
             {
                 result.BottomHudConsumedClick = UpdateBottomHud(in p, hudPr, hudCenterGuiX, hudCenterGuiY, s);
             }

@@ -113,6 +113,8 @@ namespace SilksongCollectibleMap
         private bool _viewVanillaTemp;
         private float _mapOpenedTime;
         private float _zoomInSuppressUntil;
+        private float _zoomOutFadeEndTime;
+        private const float ZoomOutFadeDuration = 0.22f;
         private bool _hasSavedCamera;
         private InventoryMapManager _activeInvMgr;
         private Camera _hiddenMapCamera;
@@ -138,6 +140,7 @@ namespace SilksongCollectibleMap
         private bool _dragMoved;
         private bool _usingMouseCursor;
         private bool _pendingControlTeleport;
+        private bool _pendingControlWaypoint;
         private bool _hasHoveredPin;
         private MapPinTarget _hoveredPin;
         private RoomRecord _hoveredRoom;
@@ -778,6 +781,7 @@ namespace SilksongCollectibleMap
             else
             {
                 _pendingControlTeleport = false;
+                _pendingControlWaypoint = false;
             }
 
             // Gameplay tracking: proximity snapshots, breadcrumb trail, waypoint arrival & smooth minimap follow
@@ -843,6 +847,10 @@ namespace SilksongCollectibleMap
 
         private bool IsShowingFullRealMap() =>
             _fullMapOpen && IsVanillaMapZoomedIn() && _enableRealTerrain.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
+
+        private bool IsFadingOutFullRealMap() =>
+            _fullMapOpen && !IsVanillaMapZoomedIn() && _enableRealTerrain.Value && !_viewVanillaTemp
+            && _assets != null && _assets.IsLoaded && Time.unscaledTime < _zoomOutFadeEndTime;
 
         private bool IsShowingQuickRealMap() =>
             _quickMapOpen && !_fullMapOpen && _enableRealTerrain.Value && _replaceQuickMap.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
@@ -944,6 +952,8 @@ namespace SilksongCollectibleMap
                     HasWaypoint = _hasWaypoint,
                     WaypointMx = _waypointMx,
                     WaypointMy = _waypointMy,
+                    FadeMultiplier = 1f,
+                    Interactive = true,
                     OnCenterHero = () => CenterCameraOnHero(keepZoom: true),
                     OnCycleReveal = CycleRevealMode,
                     OnCycleTeleport = CycleTeleportMode,
@@ -961,8 +971,10 @@ namespace SilksongCollectibleMap
                 _hoveredWorldMx = frameRes.HoveredWorldMx;
                 _hoveredWorldMy = frameRes.HoveredWorldMy;
 
-                // Right-click custom waypoint placement / toggle
-                if (rightClickedOnMap && _enableRightClickWaypoint.Value && !frameRes.BottomHudConsumedClick)
+                // Right-click OR Controller R3 (Taunt) / B custom waypoint placement / toggle
+                bool wantWaypoint = (rightClickedOnMap && !frameRes.BottomHudConsumedClick) || _pendingControlWaypoint;
+                _pendingControlWaypoint = false;
+                if (wantWaypoint && _enableRightClickWaypoint.Value)
                 {
                     float effZoom = _zoom * _uiScale;
                     float clearRadiusWorld = (24f * _uiScale) / Mathf.Max(0.15f, effZoom);
@@ -991,6 +1003,46 @@ namespace SilksongCollectibleMap
                     TryTriggerHoveredTeleport();
                 }
 
+                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
+            }
+            else if (IsFadingOutFullRealMap())
+            {
+                SyncVanillaSuppression();
+                float rem = Mathf.Clamp01((_zoomOutFadeEndTime - Time.unscaledTime) / ZoomOutFadeDuration);
+                Rect borderRect = GetNativeInventoryBorderRect();
+                var fadeParams = new FullMapRenderParams
+                {
+                    HudCam = hudCam,
+                    HudPpu = _hudPpu,
+                    UiScale = _uiScale,
+                    BorderRectGui = borderRect,
+                    ActiveInvMgr = _activeInvMgr,
+                    Assets = _assets,
+                    Tracker = _tracker,
+                    Previews = _previews,
+                    CamX = _camX,
+                    CamY = _camY,
+                    Zoom = _zoom,
+                    IconSizePx = _iconSizePx.Value,
+                    IsChineseUi = zh,
+                    ShowZoneLabels = _showZoneLabels.Value,
+                    ShowBottomHud = false,
+                    ShowTechnicalSceneIds = false,
+                    UsingMouseCursor = false,
+                    HoverMode = HoverPreviewMode.Off,
+                    ShowPinColorRings = _showPinColorRings.Value,
+                    HighValuePinPulse = false,
+                    HighlightUnexploredExits = _highlightUnexploredExits.Value,
+                    ShowRoomConnectors = _showRoomConnectors.Value,
+                    ShowBreadcrumbTrail = _showBreadcrumbTrail.Value,
+                    BreadcrumbTrail = _breadcrumbTrail,
+                    HasWaypoint = _hasWaypoint,
+                    WaypointMx = _waypointMx,
+                    WaypointMy = _waypointMy,
+                    FadeMultiplier = rem * rem,
+                    Interactive = false,
+                };
+                _nativeCanvas.RenderFullMap(in fadeParams, out _);
                 _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
             }
             else if (IsShowingQuickRealMap())
@@ -1070,6 +1122,11 @@ namespace SilksongCollectibleMap
             }
             else
             {
+                if (_zoomOutFadeEndTime > 0f && Time.unscaledTime >= _zoomOutFadeEndTime)
+                {
+                    _zoomOutFadeEndTime = 0f;
+                    RestoreVanillaInvCamera();
+                }
                 _nativeCanvas.HideAll();
                 _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
             }
