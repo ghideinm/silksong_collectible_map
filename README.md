@@ -1,16 +1,53 @@
-# SilksongCollectibleMap (v2.2.0)
+# Silksong Collectible Map
 
-Hollow Knight: Silksong 真实地形全收集地图 BepInEx 插件（纯 C# 跨平台，零外部脚本依赖，兼容 Windows / Linux Proton / Linux 原生）。
+[![CI](https://github.com/ghideinm/silksong_collectible_map/actions/workflows/ci.yml/badge.svg)](https://github.com/ghideinm/silksong_collectible_map/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ghideinm/silksong_collectible_map?display_name=tag)](https://github.com/ghideinm/silksong_collectible_map/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![BepInEx 5](https://img.shields.io/badge/BepInEx-5.x-orange.svg)](https://github.com/BepInEx/BepInEx)
+[![Bilibili](https://img.shields.io/badge/Bilibili-%E4%B8%AA%E4%BA%BA%E4%B8%BB%E9%A1%B5-FB7299?logo=bilibili&logoColor=white)](https://space.bilibili.com/398692528)
+
+**简体中文** | [English](README.en.md)
+
+《空洞骑士：丝之歌（Hollow Knight: Silksong）》真实物理地形全收集地图 BepInEx 插件——**纯 C# 跨平台**，零外部脚本、零外置贴图包、零静态收集物硬编码表，兼容 Windows / Linux 原生 / Steam Deck & Proton，并在游戏更新或推出 DLC 时自动在后台重建地形缓存。
+
+---
 
 ## 核心特性
 
-- **无缝融合原版大地图（方案 3A）**：缩小状态完整保留原版 `Wide Map` 区域方块总览与翻页滑动；放大零闪屏平滑进入 `1x / 2x / 3x` 高清拼接真实地形，按 `Esc / B` 平滑淡出回 `Wide Map`。
-- **原版原生图标全覆盖**：动态提取游戏原版 `tk2dSprite` 大黄蜂罗盘图标、死亡丝茧（`Shade_Pin`，悬停显示房间与内含念珠数）、全部激活的主/支线任务图钉（`QuestMapMarker`）、钟道车站 / 传运站 / 商人 / 温泉（`MapPin`）、玩家自插图钉（`placedMarkers`）、697 项全收集物与长椅，**零硬编码表**，自动兼容后续 DLC。
+- **无缝融合原版大地图**：1x 概览完整保留游戏原版 `Wide Map` 区域方块总览与翻页滑动；放大零闪屏平滑进入 `1x / 2x / 3x` 高清拼接真实物理地形，按 `Esc / B` 平滑淡出回 `Wide Map`。
+- **原版原生图标全覆盖（零硬编码表）**：动态提取游戏原版 `tk2dSprite` 大黄蜂罗盘图标、死亡丝茧（`Shade_Pin`，悬停显示房间与内含念珠数）、全部激活的主/支线任务图钉（`QuestMapMarker`）、钟道车站 / 传运站 / 商人 / 温泉（`MapPin`）、玩家自插图钉（`placedMarkers`）、全收集物与长椅，自动兼容后续 DLC。
 - **视野外边缘指向箭头**：大地图上当死亡丝茧、激活任务或自定义信标位于当前视野外时，自动在视口边缘贴附带方向的原生图标箭头。
 - **角落实时小地图 & 快捷预览图**：支持 4 角落停靠（`TopLeft` 自动避让血量与灵丝 HUD）、3 种边框风格（经典细框 / 丝绸四角标 / 无边框漂浮）、3 档 GPU `SoftMask` 迷雾画质、实时房间剩余数与丝绸探索足迹。
-- **16:9 实景悬停预览卡 & 一键传送**：进房后台无感离屏抓拍实景缩略图，支持仅长椅 / 全图标 / 任意空降 3 档传送模式，附带落地无敌保护与柔和金色丝绸边缘光晕。
-- **独立语言控制（地图 UI / F1 面板解耦）**：`Map UI Language` 与 `F1 Menu Language` 均支持 `Auto / English / Chinese` 实时热切，支持地图中文 + 原版英文 F1 并行无方块。
-- **纯 C# 后台自动建包与热重载**：检测到游戏更新或切换清晰度档位时，自动在后台解析场景资源并带进度条热重载，无需任何 Python 或静态 JSON 依赖。
+- **16:9 实景悬停预览卡 & 三档安全传送**：进房后台无感离屏抓拍实景缩略图，支持「仅长椅 / 全图标 / 任意空降」3 档传送模式，附带安全落点防卡墙计算、落地无敌保护与柔和金色丝绸边缘光晕。
+- **地图语言与 F1 面板语言独立解耦**：`Map UI Language` 与 `F1 Menu Language` 均支持 `Auto / English / Chinese` 实时热切。
+- **纯 C# 后台建包与热重载**：首次运行、检测到游戏资源版本变化或切换清晰度档位时，自动在后台线程解析场景资源并带进度条热重载。
+
+---
+
+## 玩家安装指南
+
+### 前置要求
+
+1. **BepInEx 5.x**（适用于 Hollow Knight: Silksong）
+2. *（可选，强烈推荐）* **[BepInEx ConfigurationManager](https://github.com/BepInEx/BepInEx.ConfigurationManager)**：用于在游戏中按 `F1` 可视化调整全部配置项。
+
+### 安装步骤
+
+1. 从 [GitHub Releases](https://github.com/ghideinm/silksong_collectible_map/releases) 下载最新 `SilksongCollectibleMap-v*.zip`。
+2. 直接解压到《空洞骑士：丝之歌》游戏根目录，确保目录结构如下：
+   ```text
+   Hollow Knight Silksong/
+   └── BepInEx/
+       └── plugins/
+           └── SilksongCollectibleMap/
+               ├── SilksongCollectibleMap.dll
+               └── AssetsTools.NET.dll
+   ```
+3. 启动游戏即可。首次进入时插件会在后台自动解析本地游戏资源并生成地形缓存（右上角/屏幕提示带进度条），无需任何手工脚本。
+
+> **配置文件迁移说明**：若你曾使用早期本地开发版（`local.silksong.collectiblemap.cfg`），插件会在首次启动时自动复制并迁移到新配置文件 `BepInEx/config/io.github.ghideinm.silksong.collectiblemap.cfg`。
+
+---
 
 ## 快捷键与手柄操作（大地图放大态）
 
@@ -28,56 +65,90 @@ Hollow Knight: Silksong 真实地形全收集地图 BepInEx 插件（纯 C# 跨�
 | 开关角落小地图（全局） | `F9` | — |
 | 打开配置面板（全局） | `F1` | — |
 
-## 目录结构
+---
+
+## 常见问题（FAQ）
+
+- **Linux / Steam Deck 下按 `F1` 中文配置名显示为方块（`口口口`）？**
+  - 这是 Steam Linux `pressure-vessel` 容器隔离系统字体导致的 Unity IMGUI 已知限制。只需在 `F1` 中将 `Map UI Language` 设为 `Chinese`、将 `F1 Menu Language` 设为 `English`，即可让游戏内地图全部显示高清中文，同时 F1 面板清爽无乱码。
+- **更新游戏或安装 DLC 后地图缺失新房间？**
+  - 插件默认开启 `Auto Rebuild On Update`，检测到 `catalog.hash` 变动时会自动后台重建；也可在 F1 的 `Cache & Performance` 分组里一键手动触发重建。
+
+---
+
+## 项目结构
 
 ```text
-SilksongCollectibleMap/
+silksong_collectible_map/
 ├── .editorconfig                             # C# 编程风格与 Roslyn 分析器规范
-├── .husky/                                   # Git hooks (pre-commit + commit-msg)
-├── commitlint.config.cjs                     # Conventional Commits 校验规则
-├── Directory.Build.props                     # 统一编译配置（零警告即错误、跨平台游戏路径自动探测）
-├── SilksongCollectibleMap.sln                # .NET 解决方案
-└── src/
-    └── SilksongCollectibleMap/
-        ├── SilksongCollectibleMap.csproj
-        ├── Plugin.cs                         # 插件生命周期、独立双语配置项、平滑缩放与后台重建调度
-        ├── Localization.cs                   # 中英纯单语动态热切与 ConfigurationManager 实时刷新
-        ├── Plugin.Hooks.cs                   # Harmony 钩子（零闪屏 ZoomIn / 平滑 ZoomOut / 翻页同步）
-        ├── Plugin.GuiStyles.cs               # 中文字体探测、原生 HUD 度量与冷启动回退提示
-        ├── Plugin.FullMap.cs                 # 真实地形大地图键鼠与全手柄交互调度
-        ├── NativeMapCanvas.cs                # 原生 HudCamera WorldSpace Canvas、SoftMask 合成与边缘箭头
-        ├── NativeMapCanvas.FullMap.cs        # 大地图渲染、实景悬停预览卡、丝茧悬停与极简底部按钮
-        ├── NativeMapCanvas.MiniAndQuick.cs   # 快捷预览图、角落小地图、重建进度条与落地光晕
-        ├── PreviewCaptureService.cs          # 进房无感离屏实景抓拍与 O(1) LRU 缩略图缓存
-        ├── TerrainCacheBuilder.cs            # 纯 C# 跨平台底包重建流水线（<=4096px 分块）与安全落点计算
-        ├── TerrainCacheBuilder.Models.cs     # 区域配色表、过滤列表与内部数据结构
-        ├── TerrainCacheBuilder.Extractor.cs  # AssetsTools.NET 场景资源包并行解析
-        ├── TerrainCacheBuilder.Collectibles.cs # 纯 C# 收集物与迷途跳蚤提取（零静态 JSON 依赖）
-        ├── TerrainCacheBuilder.LayoutAndRender.cs # 图拉普拉斯 CG 拼接、1x/2x/3x 分块地形渲染与迷雾 RLE
-        ├── PngWriter.cs                      # 零依赖纯 C# 后台线程 PNG 编码器
-        ├── MapData.cs                        # 地图索引数据结构与 Alpha8 迷雾掩码管理
-        ├── GameStateTracker.cs               # 探索进度、收集物/任务/原生 POI/自插图钉/丝茧/大黄蜂提取
-        └── TeleportService.cs                # 安全传送、落地无敌保护与提示条
+├── .gitattributes                            # 跨平台 LF 换行规范
+├── .github/                                  # CI/CD 工作流与 Issue/PR 模板
+├── .husky/                                   # Git hooks（pre-commit + commit-msg）
+├── Directory.Build.props                     # 单一版本源、插件元数据与零警告严格构建配置
+├── global.json                               # .NET SDK 版本锁定
+├── nuget.config                              # NuGet + BepInEx 源配置
+├── SilksongCollectibleMap.sln                # .NET 解决方案（插件 + 单元测试）
+├── src/
+│   └── SilksongCollectibleMap/
+│       ├── SilksongCollectibleMap.csproj
+│       ├── Plugin.cs                         # 插件生命周期、配置项绑定、平滑缩放与重建调度
+│       ├── Plugin.FullMap.cs                 # 大地图键鼠与全手柄交互调度
+│       ├── Plugin.GuiStyles.cs               # 字体探测、HUD 度量与冷启动兜底提示
+│       ├── Plugin.Hooks.cs                   # Harmony 钩子（零闪屏 ZoomIn / 平滑 ZoomOut）
+│       ├── Core/
+│       │   ├── FogMaskCodec.cs               # 纯 C# RLE 编解码、Gamma 迷雾与面板描边算法
+│       │   ├── Localization.cs               # 中英单语动态热切与 ConfigurationManager 刷新
+│       │   ├── MapData.cs                    # 地图索引数据结构与 Alpha8 迷雾纹理管理
+│       │   └── PngWriter.cs                  # 零依赖纯 C# 后台线程 PNG 编码器
+│       ├── Interop/
+│       │   └── GameReflection.cs             # 游戏反射成员集中注册表与启动健康自检
+│       ├── Tracking/
+│       │   ├── GameStateTracker.cs           # 探索进度、收集物状态与刷新主流程
+│       │   ├── GameStateTracker.Sprites.cs   # 原生 tk2d/UI 图标提取与程序化兜底图标
+│       │   ├── GameStateTracker.NativePins.cs # 空间投影、任务图钉、原生 POI、自插图钉与丝茧
+│       │   └── GameStateTracker.Persistence.cs # SceneData 快照与 PlayerData 条件求值
+│       ├── Terrain/
+│       │   ├── TerrainCacheBuilder.cs        # 纯 C# 跨平台底包重建流水线与安全落点计算
+│       │   ├── TerrainCacheBuilder.Models.cs # 区域配色表、过滤规则与内部数据结构
+│       │   ├── TerrainCacheBuilder.Extractor.cs # AssetsTools.NET 场景资源包并行解析
+│       │   ├── TerrainCacheBuilder.Collectibles.cs # 纯 C# 收集物与迷途跳蚤提取
+│       │   └── TerrainCacheBuilder.LayoutAndRender.cs # 图拉普拉斯 CG 拼接、分块渲染与 RLE
+│       ├── Services/
+│       │   ├── PreviewCaptureService.cs      # 进房无感离屏实景抓拍与 O(1) LRU 缓存
+│       │   └── TeleportService.cs            # 安全跨房传送、落地无敌保护与边缘光晕
+│       └── UI/
+│           ├── NativeMapCanvas.cs            # 原生 HudCamera Canvas、SoftMask 合成与边缘箭头
+│           ├── NativeMapCanvas.FullMap.cs    # 大地图渲染、实景悬停预览卡与极简底栏
+│           └── NativeMapCanvas.MiniAndQuick.cs # 快捷预览图、角落小地图与重建进度条
+└── tests/
+    └── SilksongCollectibleMap.Tests/         # xUnit 单元测试（PNG 编码、RLE/迷雾算法、本地化等）
 ```
 
-## 构建与格式检查
+---
 
-可通过环境变量 `SILKSONG_GAME_DIR` 指定游戏目录（默认自动探测 Linux/Windows Steam 默认路径）：
+## 开发者构建、测试与打包
+
+默认直接通过公开 NuGet（`Silksong.GameLibs` + `BepInEx.Core` + `UnityEngine.Modules`）编译，**无需本机安装游戏本体即可完整编译、测试与打包**：
 
 ```bash
-# 编译 Release（零警告零错误）
+# 编译 Release（零警告即错误）
 dotnet build SilksongCollectibleMap.sln -c Release
 
-# 检查代码格式
-dotnet format SilksongCollectibleMap.sln --verify-no-changes
+# 运行 xUnit 单元测试
+dotnet test SilksongCollectibleMap.sln -c Release
 
-# 自动格式化代码
+# 检查 / 自动修复 C# 代码格式
+dotnet format SilksongCollectibleMap.sln --verify-no-changes
 dotnet format SilksongCollectibleMap.sln
+
+# 一键打包可直接分发的 BepInEx Release ZIP（输出至 dist/）
+dotnet build src/SilksongCollectibleMap/SilksongCollectibleMap.csproj -c Release -t:PackageRelease
 ```
 
-## Git Hooks & 提交规范
+如需针对本机 Steam 游戏目录中的本地 DLL 编译，传入 `-p:UseLocalGameLibs=true`（可选配合环境变量 `SILKSONG_GAME_DIR`）即可。更多开发与提交流程请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
-本项目使用 `husky` + `commitlint`（Conventional Commits）：
+---
 
-- `pre-commit`：自动执行 `dotnet format --verify-no-changes` 与 `dotnet build -c Release`，不通过则拦截提交；
-- `commit-msg`：强制遵循 Conventional Commits。
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
