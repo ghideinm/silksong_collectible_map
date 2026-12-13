@@ -4,6 +4,8 @@
 [![Release](https://img.shields.io/github/v/release/ghideinm/silksong_collectible_map?display_name=tag)](https://github.com/ghideinm/silksong_collectible_map/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![BepInEx 5](https://img.shields.io/badge/BepInEx-5.x-orange.svg)](https://github.com/BepInEx/BepInEx)
+[![Nexus Mods](https://img.shields.io/badge/Nexus_Mods-1529-DA8E35?logo=nexusmods&logoColor=white)](https://www.nexusmods.com/hollowknightsilksong/mods/1529)
+[![Thunderstore](https://img.shields.io/badge/Thunderstore-GHideInM-23A8E0?logo=thunderstore&logoColor=white)](https://thunderstore.io/c/hollow-knight-silksong/p/GHideInM/SilksongCollectibleMap/)
 [![Bilibili](https://img.shields.io/badge/Bilibili-%E4%B8%AA%E4%BA%BA%E4%B8%BB%E9%A1%B5-FB7299?logo=bilibili&logoColor=white)](https://space.bilibili.com/398692528)
 
 **简体中文** | [English](README.en.md)

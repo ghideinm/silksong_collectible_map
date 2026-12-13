@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-13
+
+### Added
+- Added `SUPPORT.md` self-service troubleshooting and issue routing guide.
+- Added automated multi-platform publishing workflow (GitHub Release + approval-gated Nexus Mods & Thunderstore sync), Thunderstore `256x256` icon and `thunderstore/thunderstore.toml`, plus bilingual Nexus Mods BBCode template (`docs/nexusmods.bbcode`).
+- Added Nexus Mods and Thunderstore badges to bilingual README headers.
+
+### Fixed
+- Fixed Thunderstore package layout to place plugin DLLs at the archive root (matching `r2modman` / `Cogfly` Silksong conventions) and added the community `ai-generated` category tag.
+
 ## [2.2.0] - 2026-12-13
 
 ### Added
