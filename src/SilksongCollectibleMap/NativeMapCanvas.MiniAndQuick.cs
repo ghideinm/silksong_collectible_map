@@ -135,7 +135,7 @@ namespace SilksongCollectibleMap
                     SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(itemSz, itemSz));
                     if (slot.Halo.gameObject.activeSelf) slot.Halo.gameObject.SetActive(false);
 
-                    bool showRing = showPinColorRings && !p.IsCollected && !p.IsQuest;
+                    bool showRing = showPinColorRings && !p.IsCollected && !p.IsQuest && !p.IsPoi && !p.IsPlayerMarker;
                     if (slot.Ring.gameObject.activeSelf != showRing) slot.Ring.gameObject.SetActive(showRing);
                     if (showRing)
                     {
@@ -256,7 +256,7 @@ namespace SilksongCollectibleMap
                     SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(itemSz, itemSz));
                     if (slot.Halo.gameObject.activeSelf) slot.Halo.gameObject.SetActive(false);
 
-                    bool showRing = p.ShowPinColorRings && !pin.IsCollected && !pin.IsQuest;
+                    bool showRing = p.ShowPinColorRings && !pin.IsCollected && !pin.IsQuest && !pin.IsPoi && !pin.IsPlayerMarker;
                     if (slot.Ring.gameObject.activeSelf != showRing) slot.Ring.gameObject.SetActive(showRing);
                     if (showRing)
                     {

@@ -54,6 +54,7 @@ namespace SilksongCollectibleMap
         private ConfigEntry<bool> _showRosary;
         private ConfigEntry<bool> _showShards;
         private ConfigEntry<bool> _showQuestPins;
+        private ConfigEntry<bool> _showPoiAndMarkers;
         private ConfigEntry<bool> _useNativeIcons;
         private ConfigEntry<bool> _showPinColorRings;
         private ConfigEntry<bool> _highValuePinPulse;
@@ -375,6 +376,10 @@ namespace SilksongCollectibleMap
                 "Show Native Quest Pins", "显示原版任务图标",
                 "Dynamically display Silksong's active main & side quest markers on the real-terrain map using native icons.",
                 "动态读取并显示游戏当前激活的主线与支线原版任务图标（自动兼容后续更新）。");
+            _showPoiAndMarkers = BindOpt(S4, S4Z, "ShowNativePoiAndMarkers", true, 92,
+                "Show Stations, Vendors & Custom Pins", "显示车站、商人及自插图钉",
+                "Dynamically display Bellway/Ventrica stations, merchants, hot springs, and your vanilla placed map markers.",
+                "动态显示钟道车站、传运站、商人、温泉及你在原版地图上自己插的自定义图钉。");
             _useNativeIcons = BindOpt(S4, S4Z, "UseNativeGameIcons", true, 90,
                 "Use Native Game Icons", "使用游戏原生图标",
                 "Extract official in-game item, rosary, shard, flea, Hornet, and bench sprites directly from memory.",
@@ -678,6 +683,7 @@ namespace SilksongCollectibleMap
                 _showRosary.Value,
                 _showShards.Value,
                 _showQuestPins.Value,
+                _showPoiAndMarkers.Value,
                 _unvisitedOutlineBrightness.Value);
         }
 

@@ -530,6 +530,9 @@ namespace SilksongCollectibleMap
                 "rosary" => new Color(1.00f, 0.62f, 0.22f, 0.90f),
                 "shards" => new Color(0.32f, 0.80f, 1.00f, 0.90f),
                 "quest" => new Color(1.00f, 0.90f, 0.44f, 0.96f),
+                "poi" => new Color(0.76f, 0.90f, 1.00f, 0.92f),
+                "marker" => new Color(0.95f, 0.80f, 0.46f, 0.92f),
+                "cocoon" => new Color(0.92f, 0.96f, 1.00f, 0.96f),
                 _ => new Color(0.90f, 0.88f, 0.82f, 0.85f),
             };
         }

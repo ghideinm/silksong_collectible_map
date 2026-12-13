@@ -76,6 +76,7 @@ namespace SilksongCollectibleMap
         private GameMap _cachedSpatialGameMap;
         private readonly List<VanillaSceneBounds> _vanillaSceneBounds = new List<VanillaSceneBounds>(256);
         private readonly List<QuestMapMarker> _cachedQuestMarkers = new List<QuestMapMarker>(64);
+        private readonly List<MapPin> _cachedPoiPins = new List<MapPin>(64);
         private static readonly MethodInfo QuestMarkerIsActiveMethod = typeof(QuestMapMarker).GetMethod(
             "IsActive",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
@@ -88,6 +89,8 @@ namespace SilksongCollectibleMap
         private static readonly FieldInfo MapMarkerInitialPosField = typeof(MapMarkerArrow).GetField("initialPos", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo DeactPdTestField = typeof(DeactivatePlayerDataTest).GetField("test", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo GameMapSceneExcludeBoundsField = typeof(GameMapScene).GetField("excludeBounds", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo MapPinParentSceneField = typeof(MapPin).GetField("parentScene", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo GameMapMarkerTemplatesField = typeof(GameMap).GetField("mapMarkerTemplates", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly MethodInfo GameMapSceneTryBoundsMethod = typeof(GameMapScene).GetMethod(
             "TryGetSpriteBounds",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
@@ -161,6 +164,8 @@ namespace SilksongCollectibleMap
             _fallbackSprites["rosary"] = CreateRingCircleSprite(new Color(1.00f, 0.58f, 0.26f, 1f), new Color(1.00f, 0.86f, 0.72f, 1f), new Color(0.28f, 0.10f, 0.02f, 1f));
             _fallbackSprites["shards"] = CreateDiamondSprite(new Color(0.37f, 0.77f, 1.00f, 1f), new Color(0.06f, 0.18f, 0.28f, 1f));
             _fallbackSprites["quest"] = CreateDiamondSprite(new Color(1.00f, 0.88f, 0.44f, 1f), new Color(0.28f, 0.16f, 0.04f, 1f));
+            _fallbackSprites["poi"] = CreateRingCircleSprite(new Color(0.76f, 0.88f, 1.00f, 1f), new Color(0.96f, 0.98f, 1.00f, 1f), new Color(0.10f, 0.18f, 0.28f, 1f));
+            _fallbackSprites["marker"] = CreateDiamondSprite(new Color(0.95f, 0.78f, 0.42f, 1f), new Color(0.24f, 0.14f, 0.04f, 1f));
 
             BenchSprite = CreateRingCircleSprite(new Color(1.00f, 0.82f, 0.28f, 1f), new Color(1.00f, 0.96f, 0.82f, 1f), new Color(0.22f, 0.14f, 0.03f, 1f));
             _fallbackHornetSprite = CreateHornetMaskSprite();
@@ -569,6 +574,7 @@ namespace SilksongCollectibleMap
             bool showRosary,
             bool showShards,
             bool showQuestPins,
+            bool showPoiAndMarkers,
             float unvisitedDimFactor)
         {
             if (!_assets.IsLoaded || _assets.Index == null) return;
@@ -779,6 +785,13 @@ namespace SilksongCollectibleMap
                 AppendNativeQuestPins(gameMap, isChineseUi, showTechnicalSceneIds);
             }
 
+            // Dynamic native POI pins (Bellway / Ventrica / Vendors / Spas / NPCs) + player-placed vanilla markers
+            if (showPoiAndMarkers && gameMap != null)
+            {
+                AppendNativePoiPins(gameMap, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
+                AppendPlayerCustomMarkers(gameMap, pd, isChineseUi, showTechnicalSceneIds);
+            }
+
             // Build Unexplored Exits (strictly frontier doors of ACTUALLY VISITED rooms!) & Room Connectors
             UnexploredExits.Clear();
             RoomConnectors.Clear();
@@ -930,6 +943,7 @@ namespace SilksongCollectibleMap
             _cachedSpatialGameMap = gameMap;
             _vanillaSceneBounds.Clear();
             _cachedQuestMarkers.Clear();
+            _cachedPoiPins.Clear();
 
             Transform gmTf = gameMap.transform;
             foreach (var gms in gameMap.GetComponentsInChildren<GameMapScene>(true))
@@ -1011,6 +1025,17 @@ namespace SilksongCollectibleMap
             foreach (var qm in gameMap.GetComponentsInChildren<QuestMapMarker>(true))
             {
                 if (qm != null) _cachedQuestMarkers.Add(qm);
+            }
+
+            foreach (var mp in gameMap.GetComponentsInChildren<MapPin>(true))
+            {
+                if (mp == null) continue;
+                var sr = mp.GetComponent<SpriteRenderer>() ?? mp.GetComponentInChildren<SpriteRenderer>(true);
+                string nm = (mp.gameObject.name + "_" + (sr?.sprite?.name ?? "")).ToLowerInvariant();
+                // Skip benches (tracked directly with safe coords), flea tracker pins (we show all Lost Fleas), and shade/cocoon
+                if (nm.Contains("bench") || nm.Contains("flea") || nm.Contains("shade") || nm.Contains("cocoon"))
+                    continue;
+                _cachedPoiPins.Add(mp);
             }
         }
 
@@ -1203,19 +1228,231 @@ namespace SilksongCollectibleMap
             }
         }
 
-        public bool TryGetCocoonMapPos(out float mx, out float my)
+        private static string ResolvePoiDisplayTitle(string rawName, string spriteName, bool zh)
         {
-            mx = 0f; my = 0f;
+            string s = (rawName + "_" + spriteName).ToLowerInvariant();
+            if (s.Contains("stag") || s.Contains("bellway") || s.Contains("bellbeast"))
+                return MapLocale.T(zh, "Bellway Station", "钟道车站");
+            if (s.Contains("tube") || s.Contains("ventrica"))
+                return MapLocale.T(zh, "Ventrica Station", "传运站");
+            if (s.Contains("shop") || s.Contains("vendor") || s.Contains("merchant") || s.Contains("shakra") || s.Contains("mapper"))
+                return MapLocale.T(zh, "Merchant / Shop", "商人 / 商店");
+            if (s.Contains("spa") || s.Contains("spring") || s.Contains("bath"))
+                return MapLocale.T(zh, "Hot Spring", "温泉");
+            if (s.Contains("smith") || s.Contains("forge") || s.Contains("craft"))
+                return MapLocale.T(zh, "Forge / Smith", "铁匠 / 锻造");
+            if (s.Contains("shrine") || s.Contains("bell"))
+                return MapLocale.T(zh, "Bellshrine", "钟之圣坛");
+            if (s.Contains("caravan") || s.Contains("camp"))
+                return MapLocale.T(zh, "Caravan", "商队营地");
+            return MapLocale.T(zh, "Landmark", "原生设施");
+        }
+
+        private static bool IsActiveUnderGameMap(Transform t, Transform gameMapRoot)
+        {
+            for (var cur = t; cur != null && cur != gameMapRoot; cur = cur.parent)
+            {
+                if (!cur.gameObject.activeSelf) return false;
+            }
+            return true;
+        }
+
+        private void AppendNativePoiPins(GameMap gameMap, bool revealAllTerrain, bool isChineseUi, bool showTechnicalSceneIds)
+        {
+            EnsureGameMapSpatialCache(gameMap);
+            if (_cachedPoiPins.Count == 0) return;
+
+            Transform gmTf = gameMap.transform;
+            var usedRoomPositions = new List<(int RoomId, float Mx, float My)>(16);
+
+            for (int i = 0; i < _cachedPoiPins.Count; i++)
+            {
+                var mp = _cachedPoiPins[i];
+                if (mp == null) continue;
+
+                // Strictly honor Silksong's own activation hierarchy below GameMap unless full-map reveal cheat is ON
+                if (!revealAllTerrain && (!mp.IsActive || !IsActiveUnderGameMap(mp.transform, gmTf)))
+                    continue;
+
+                var sr = mp.GetComponent<SpriteRenderer>() ?? mp.GetComponentInChildren<SpriteRenderer>(true);
+                Sprite sp = sr != null && sr.sprite != null ? sr.sprite : _fallbackSprites["poi"];
+
+                var parentScene = (MapPinParentSceneField?.GetValue(mp) as GameMapScene)
+                    ?? mp.GetComponentInParent<GameMapScene>(true);
+                if (parentScene == null) continue;
+
+                string hintScene = !string.IsNullOrEmpty(parentScene.Name) ? parentScene.Name : parentScene.gameObject.name;
+                if (string.IsNullOrEmpty(hintScene) || !_assets.RoomByScene.TryGetValue(hintScene, out var room) || room == null)
+                    continue;
+
+                // Honor fog/discovery rule on the parent room unless RevealAllTerrain is ON
+                if (!revealAllTerrain && room.Id >= 0 && room.Id < RoomVisited.Length && !(RoomVisited[room.Id] && RoomHasZoneMap[room.Id]))
+                    continue;
+
+                Vector3 pinLocal = gmTf.InverseTransformPoint(mp.transform.position);
+                float mx, my;
+                if (!TryProjectGameMapLocalPos(gameMap, pinLocal, null, gameMap.GetMapZoneForScene(parentScene.transform), out mx, out my, out var projRoom)
+                    || projRoom == null || projRoom.Id != room.Id)
+                {
+                    mx = (room.Rx + room.Tw * 0.5f) - _assets.Index.Ox;
+                    my = _assets.Index.ImgH - ((room.Ry + room.Th * 0.5f) - _assets.Index.Oy);
+                }
+
+                // Gently separate stacked Pin Layout icons (e.g. Bellway + Merchant in Bonetown/Belltown) so both are clearly clickable
+                int overlapCount = 0;
+                for (int u = 0; u < usedRoomPositions.Count; u++)
+                {
+                    var prev = usedRoomPositions[u];
+                    if (prev.RoomId == room.Id && Mathf.Abs(prev.Mx - mx) < 12f && Mathf.Abs(prev.My - my) < 12f)
+                        overlapCount++;
+                }
+                if (overlapCount > 0)
+                {
+                    float sign = (overlapCount % 2 == 1) ? 1f : -1f;
+                    int ring = (overlapCount + 1) / 2;
+                    mx += sign * ring * 16f;
+                }
+                usedRoomPositions.Add((room.Id, mx, my));
+
+                string title = ResolvePoiDisplayTitle(mp.gameObject.name, sp != null ? sp.name : "", isChineseUi);
+                string roomLabel = MapLocale.RoomDisplayName(isChineseUi, room, showTechnicalSceneIds);
+                float lx = Mathf.Clamp((mx + _assets.Index.Ox) - room.Rx, 2f, room.Tw - 2f);
+                float ly = Mathf.Clamp(((_assets.Index.ImgH - my) + _assets.Index.Oy) - room.Ry, 2f, room.Th - 2f);
+
+                VisiblePins.Add(new MapPinTarget
+                {
+                    IsBench = false,
+                    IsPoi = true,
+                    IsCollected = false,
+                    Key = $"poi_{mp.gameObject.name}_{room.SceneLower}",
+                    RawScene = room.RawScene,
+                    SceneLower = room.SceneLower,
+                    EntryGate = room.EntryGate,
+                    Title = title,
+                    Subtitle = roomLabel,
+                    Cat = "poi",
+                    Lx = lx,
+                    Ly = ly,
+                    Mx = mx,
+                    My = my,
+                    SafeX = lx,
+                    SafeY = ly,
+                    Sprite = sp,
+                    Tint = Color.white,
+                });
+            }
+        }
+
+        private void AppendPlayerCustomMarkers(GameMap gameMap, PlayerData pd, bool isChineseUi, bool showTechnicalSceneIds)
+        {
+            if (pd == null || pd.placedMarkers == null || pd.placedMarkers.Length == 0) return;
+            EnsureGameMapSpatialCache(gameMap);
+            var templates = GameMapMarkerTemplatesField?.GetValue(gameMap) as GameObject[];
+
+            for (int c = 0; c < pd.placedMarkers.Length; c++)
+            {
+                var wrapped = pd.placedMarkers[c];
+                var list = wrapped?.List;
+                if (list == null || list.Count == 0) continue;
+
+                Sprite sp = _fallbackSprites["marker"];
+                if (templates != null && c < templates.Length && templates[c] != null)
+                {
+                    var sr = templates[c].GetComponent<SpriteRenderer>() ?? templates[c].GetComponentInChildren<SpriteRenderer>(true);
+                    if (sr != null && sr.sprite != null) sp = sr.sprite;
+                }
+
+                for (int k = 0; k < list.Count; k++)
+                {
+                    Vector2 mpPos = list[k];
+                    if (!TryProjectGameMapLocalPos(gameMap, new Vector3(mpPos.x, mpPos.y, 0f), null, MapZone.NONE, out float mx, out float my, out var room) || room == null)
+                        continue;
+
+                    string roomLabel = MapLocale.RoomDisplayName(isChineseUi, room, showTechnicalSceneIds);
+                    float lx = Mathf.Clamp((mx + _assets.Index.Ox) - room.Rx, 2f, room.Tw - 2f);
+                    float ly = Mathf.Clamp(((_assets.Index.ImgH - my) + _assets.Index.Oy) - room.Ry, 2f, room.Th - 2f);
+
+                    VisiblePins.Add(new MapPinTarget
+                    {
+                        IsBench = false,
+                        IsPlayerMarker = true,
+                        IsCollected = false,
+                        Key = $"marker_{c}_{k}_{room.SceneLower}",
+                        RawScene = room.RawScene,
+                        SceneLower = room.SceneLower,
+                        EntryGate = room.EntryGate,
+                        Title = MapLocale.T(isChineseUi, "Custom Map Marker", "原版自插图钉"),
+                        Subtitle = roomLabel,
+                        Cat = "marker",
+                        Lx = lx,
+                        Ly = ly,
+                        Mx = mx,
+                        My = my,
+                        SafeX = lx,
+                        SafeY = ly,
+                        Sprite = sp,
+                        Tint = Color.white,
+                    });
+                }
+            }
+        }
+
+        public bool TryGetCocoonTarget(bool isChineseUi, bool showTechnicalSceneIds, out MapPinTarget target)
+        {
+            target = default;
+            if (!TryGetCocoonMapPos(out float cmx, out float cmy, out var room)) return false;
+
+            var pd = PlayerData.instance;
+            int rosaries = pd != null ? pd.HeroCorpseMoneyPool : 0;
+            string roomLabel = room != null
+                ? MapLocale.RoomDisplayName(isChineseUi, room, showTechnicalSceneIds)
+                : (pd?.HeroCorpseScene ?? "");
+            string sub = rosaries > 0
+                ? MapLocale.T(isChineseUi, $"{roomLabel} · {rosaries} Rosaries", $"{roomLabel} · 内含 {rosaries} 念珠")
+                : roomLabel;
+
+            float lx = room != null ? Mathf.Clamp((cmx + _assets.Index.Ox) - room.Rx, 2f, room.Tw - 2f) : 0f;
+            float ly = room != null ? Mathf.Clamp(((_assets.Index.ImgH - cmy) + _assets.Index.Oy) - room.Ry, 2f, room.Th - 2f) : 0f;
+
+            target = new MapPinTarget
+            {
+                IsBench = false,
+                IsCocoon = true,
+                IsCollected = false,
+                Key = $"cocoon_{(room != null ? room.SceneLower : "unknown")}",
+                RawScene = room != null ? room.RawScene : (pd?.HeroCorpseScene ?? ""),
+                SceneLower = room != null ? room.SceneLower : "",
+                EntryGate = room != null ? room.EntryGate : "left1",
+                Title = MapLocale.T(isChineseUi, "Silk Cocoon", "死亡丝茧"),
+                Subtitle = sub,
+                Cat = "cocoon",
+                Lx = lx,
+                Ly = ly,
+                Mx = cmx,
+                My = cmy,
+                SafeX = lx,
+                SafeY = ly,
+                Sprite = CocoonSprite,
+                Tint = Color.white,
+            };
+            return true;
+        }
+
+        public bool TryGetCocoonMapPos(out float mx, out float my) => TryGetCocoonMapPos(out mx, out my, out _);
+
+        public bool TryGetCocoonMapPos(out float mx, out float my, out RoomRecord mappedRoom)
+        {
+            mx = 0f; my = 0f; mappedRoom = null;
             if (!_assets.IsLoaded || _assets.Index == null) return false;
             var pd = PlayerData.instance;
             if (pd == null || string.IsNullOrEmpty(pd.HeroCorpseScene)) return false;
 
             if (_assets.RoomByScene.TryGetValue(pd.HeroCorpseScene, out var room) && room != null)
             {
+                mappedRoom = room;
                 Vector2 p = pd.HeroDeathScenePos;
                 float lx = p.x;
                 float ly = p.y;
-                // If scene coordinates fall outside tilemap bounds, normalize via HeroDeathSceneSize
                 if ((lx < 0f || lx > room.Tw + 4f || ly < 0f || ly > room.Th + 4f) &&
                     pd.HeroDeathSceneSize.x > 1f && pd.HeroDeathSceneSize.y > 1f)
                 {
@@ -1235,7 +1472,7 @@ namespace SilksongCollectibleMap
                 if (shadeT != null)
                 {
                     Vector3 localPos = gm.transform.InverseTransformPoint(shadeT.position);
-                    return TryProjectGameMapLocalPos(gm, localPos, null, MapZone.NONE, out mx, out my, out _);
+                    return TryProjectGameMapLocalPos(gm, localPos, null, MapZone.NONE, out mx, out my, out mappedRoom);
                 }
             }
 

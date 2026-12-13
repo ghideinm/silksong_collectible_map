@@ -286,6 +286,8 @@ namespace SilksongCollectibleMap
 
                 bool isHighValue = !pin.IsCollected && (pin.Cat == "core" || pin.Cat == "flea");
                 float sz = pin.IsQuest ? iconBase * 1.32f
+                         : pin.IsPoi ? iconBase * 1.15f
+                         : pin.IsPlayerMarker ? iconBase * 1.05f
                          : pin.IsBench ? iconBase * 1.12f
                          : isHighValue ? iconBase * 1.08f
                          : (pin.Cat == "rosary" || pin.Cat == "shards") ? iconBase * 0.85f
@@ -328,8 +330,8 @@ namespace SilksongCollectibleMap
                     SetColorIfChanged(slot.Halo, new Color(0.02f, 0.02f, 0.03f, pin.IsCollected ? 0.28f : 0.55f));
                 }
 
-                // Category Color Ring
-                bool showRing = p.ShowPinColorRings && !pin.IsCollected;
+                // Category Color Ring (collectibles & benches only; native quests/POIs/markers stay clean)
+                bool showRing = p.ShowPinColorRings && !pin.IsCollected && !pin.IsQuest && !pin.IsPoi && !pin.IsPlayerMarker;
                 if (slot.Ring.gameObject.activeSelf != showRing) slot.Ring.gameObject.SetActive(showRing);
                 if (showRing)
                 {

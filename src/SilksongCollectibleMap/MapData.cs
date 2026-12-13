@@ -167,6 +167,9 @@ namespace SilksongCollectibleMap
     {
         public bool IsBench;
         public bool IsQuest;
+        public bool IsPoi;
+        public bool IsPlayerMarker;
+        public bool IsCocoon;
         public bool IsCollected;
         public string Key; // Unique stable key for preview snapshot caching (e.g. "bench_0" or item Go/Id)
         public string RawScene;

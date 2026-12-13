@@ -229,6 +229,9 @@ namespace SilksongCollectibleMap
             "shards" => T(zh, "Shards", "碎片"),
             "bench" => T(zh, "Bench", "长椅"),
             "quest" => T(zh, "Quest", "任务"),
+            "poi" => T(zh, "Landmark", "设施"),
+            "marker" => T(zh, "Marker", "自插图钉"),
+            "cocoon" => T(zh, "Cocoon", "丝茧"),
             _ => T(zh, "Item", "收集物"),
         };
 
