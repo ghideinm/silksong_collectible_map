@@ -166,6 +166,7 @@ namespace SilksongCollectibleMap
     public struct MapPinTarget
     {
         public bool IsBench;
+        public bool IsQuest;
         public bool IsCollected;
         public string Key; // Unique stable key for preview snapshot caching (e.g. "bench_0" or item Go/Id)
         public string RawScene;

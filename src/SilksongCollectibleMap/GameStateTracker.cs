@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using BepInEx.Logging;
+using GlobalEnums;
 using UnityEngine;
 
 namespace SilksongCollectibleMap
@@ -56,7 +57,43 @@ namespace SilksongCollectibleMap
         private Sprite _fallbackHornetSprite;
         private bool _nativeHornetLoaded;
         private bool _nativeBenchLoaded;
+        private bool _nativeCocoonLoaded;
         private bool _nativeSpritesLoaded;
+
+        // Cached GameMap spatial projection & QuestMapMarker handles (zero hardcoding)
+        private struct VanillaSceneBounds
+        {
+            public RoomRecord Room;
+            public MapZone Zone;
+            public float MinX;
+            public float MaxX;
+            public float MinY;
+            public float MaxY;
+            public float Cx;
+            public float Cy;
+        }
+
+        private GameMap _cachedSpatialGameMap;
+        private readonly List<VanillaSceneBounds> _vanillaSceneBounds = new List<VanillaSceneBounds>(256);
+        private readonly List<QuestMapMarker> _cachedQuestMarkers = new List<QuestMapMarker>(64);
+        private static readonly MethodInfo QuestMarkerIsActiveMethod = typeof(QuestMapMarker).GetMethod(
+            "IsActive",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            null,
+            new[] { typeof(bool), typeof(MapZone) },
+            null);
+        private static readonly FieldInfo QuestMarkerQuestField = typeof(QuestMapMarker).GetField("quest", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo QuestMarkerTargetSceneField = typeof(QuestMapMarker).GetField("targetSceneName", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo QuestMarkerQuickZoneField = typeof(QuestMapMarker).GetField("quickMapZone", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo MapMarkerInitialPosField = typeof(MapMarkerArrow).GetField("initialPos", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo DeactPdTestField = typeof(DeactivatePlayerDataTest).GetField("test", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo GameMapSceneExcludeBoundsField = typeof(GameMapScene).GetField("excludeBounds", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly MethodInfo GameMapSceneTryBoundsMethod = typeof(GameMapScene).GetMethod(
+            "TryGetSpriteBounds",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            null,
+            new[] { typeof(Bounds).MakeByRefType() },
+            null);
 
         // HUD stats
         public int CurrentActNumber { get; private set; } = 1;
@@ -123,6 +160,7 @@ namespace SilksongCollectibleMap
             _fallbackSprites["flea"] = CreateRingCircleSprite(new Color(0.29f, 0.91f, 0.60f, 1f), new Color(0.92f, 1.00f, 0.96f, 1f), new Color(0.04f, 0.24f, 0.14f, 1f));
             _fallbackSprites["rosary"] = CreateRingCircleSprite(new Color(1.00f, 0.58f, 0.26f, 1f), new Color(1.00f, 0.86f, 0.72f, 1f), new Color(0.28f, 0.10f, 0.02f, 1f));
             _fallbackSprites["shards"] = CreateDiamondSprite(new Color(0.37f, 0.77f, 1.00f, 1f), new Color(0.06f, 0.18f, 0.28f, 1f));
+            _fallbackSprites["quest"] = CreateDiamondSprite(new Color(1.00f, 0.88f, 0.44f, 1f), new Color(0.28f, 0.16f, 0.04f, 1f));
 
             BenchSprite = CreateRingCircleSprite(new Color(1.00f, 0.82f, 0.28f, 1f), new Color(1.00f, 0.96f, 0.82f, 1f), new Color(0.22f, 0.14f, 0.03f, 1f));
             _fallbackHornetSprite = CreateHornetMaskSprite();
@@ -132,7 +170,7 @@ namespace SilksongCollectibleMap
 
         public void TryLoadNativeSprites(GameMap gameMap)
         {
-            if (gameMap != null && (!_nativeHornetLoaded || !_nativeBenchLoaded))
+            if (gameMap != null && (!_nativeHornetLoaded || !_nativeBenchLoaded || !_nativeCocoonLoaded))
             {
                 // Native Hornet compass icon (tk2dSprite / MeshRenderer OR SpriteRenderer fallback!)
                 if (!_nativeHornetLoaded)
@@ -184,6 +222,41 @@ namespace SilksongCollectibleMap
                     catch (Exception ex)
                     {
                         LogProbeDebug("读取原版长椅图钉", ex);
+                    }
+                }
+
+                // Native Death Cocoon (Shade_Pin) sprite from GameMap/Shade Pos/Map_shade_head
+                if (!_nativeCocoonLoaded)
+                {
+                    try
+                    {
+                        Transform shadeHead = gameMap.transform.Find("Shade Pos/Map_shade_head");
+                        SpriteRenderer sr = shadeHead != null ? shadeHead.GetComponent<SpriteRenderer>() : null;
+                        if (sr == null || sr.sprite == null)
+                        {
+                            Transform shadeRoot = gameMap.transform.Find("Shade Pos");
+                            if (shadeRoot != null)
+                            {
+                                foreach (var cand in shadeRoot.GetComponentsInChildren<SpriteRenderer>(true))
+                                {
+                                    if (cand != null && cand.sprite != null &&
+                                        cand.sprite.name.Contains("Shade", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        sr = cand;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (sr != null && sr.sprite != null)
+                        {
+                            CocoonSprite = sr.sprite;
+                            _nativeCocoonLoaded = true;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        LogProbeDebug("读取原版丝茧图标", ex);
                     }
                 }
             }
@@ -495,6 +568,7 @@ namespace SilksongCollectibleMap
             bool showFlea,
             bool showRosary,
             bool showShards,
+            bool showQuestPins,
             float unvisitedDimFactor)
         {
             if (!_assets.IsLoaded || _assets.Index == null) return;
@@ -699,6 +773,12 @@ namespace SilksongCollectibleMap
                 });
             }
 
+            // Dynamic native Quest Pins directly from Silksong's GameMap (always visible above fog, zero hardcoding!)
+            if (showQuestPins && gameMap != null)
+            {
+                AppendNativeQuestPins(gameMap, isChineseUi, showTechnicalSceneIds);
+            }
+
             // Build Unexplored Exits (strictly frontier doors of ACTUALLY VISITED rooms!) & Room Connectors
             UnexploredExits.Clear();
             RoomConnectors.Clear();
@@ -829,18 +909,337 @@ namespace SilksongCollectibleMap
             return true;
         }
 
+        private bool IsRoomInInsetPanel(RoomRecord room)
+        {
+            var panels = _assets?.Index?.Panels;
+            if (room == null || panels == null || panels.Count == 0) return false;
+            float cx = room.X + room.W * 0.5f;
+            float cy = room.Y + room.H * 0.5f;
+            for (int i = 0; i < panels.Count; i++)
+            {
+                var p = panels[i];
+                if (cx >= p.X && cx <= p.X + p.W && cy >= p.Y && cy <= p.Y + p.H)
+                    return true;
+            }
+            return false;
+        }
+
+        private void EnsureGameMapSpatialCache(GameMap gameMap)
+        {
+            if (gameMap == null || ReferenceEquals(_cachedSpatialGameMap, gameMap)) return;
+            _cachedSpatialGameMap = gameMap;
+            _vanillaSceneBounds.Clear();
+            _cachedQuestMarkers.Clear();
+
+            Transform gmTf = gameMap.transform;
+            foreach (var gms in gameMap.GetComponentsInChildren<GameMapScene>(true))
+            {
+                if (gms == null) continue;
+                if (GameMapSceneExcludeBoundsField?.GetValue(gms) is bool ex && ex) continue;
+
+                string sName = !string.IsNullOrEmpty(gms.Name) ? gms.Name : gms.gameObject.name;
+                if (string.IsNullOrEmpty(sName) || !_assets.RoomByScene.TryGetValue(sName, out var room) || room == null)
+                    continue;
+
+                // Never snap overworld quest/cocoon projections onto detached interior inset-panel rooms!
+                if (IsRoomInInsetPanel(room)) continue;
+
+                float minX = 0f, maxX = 0f, minY = 0f, maxY = 0f;
+                bool gotBounds = false;
+                if (GameMapSceneTryBoundsMethod != null)
+                {
+                    try
+                    {
+                        object[] args = { default(Bounds) };
+                        if (GameMapSceneTryBoundsMethod.Invoke(gms, args) is bool ok && ok && args[0] is Bounds lb && lb.size.sqrMagnitude > 1e-4f)
+                        {
+                            Vector3 wMin = gms.transform.TransformPoint(lb.min);
+                            Vector3 wMax = gms.transform.TransformPoint(lb.max);
+                            Vector3 lMin = gmTf.InverseTransformPoint(wMin);
+                            Vector3 lMax = gmTf.InverseTransformPoint(wMax);
+                            minX = Mathf.Min(lMin.x, lMax.x);
+                            maxX = Mathf.Max(lMin.x, lMax.x);
+                            minY = Mathf.Min(lMin.y, lMax.y);
+                            maxY = Mathf.Max(lMin.y, lMax.y);
+                            gotBounds = true;
+                        }
+                    }
+                    catch
+                    {
+                        // Fall through to SpriteRenderer bounds
+                    }
+                }
+
+                if (!gotBounds)
+                {
+                    var sr = gms.GetComponent<SpriteRenderer>();
+                    if (sr != null && sr.sprite != null)
+                    {
+                        Bounds sb = sr.sprite.bounds;
+                        Vector3 wMin = gms.transform.TransformPoint(sb.min);
+                        Vector3 wMax = gms.transform.TransformPoint(sb.max);
+                        Vector3 lMin = gmTf.InverseTransformPoint(wMin);
+                        Vector3 lMax = gmTf.InverseTransformPoint(wMax);
+                        minX = Mathf.Min(lMin.x, lMax.x);
+                        maxX = Mathf.Max(lMin.x, lMax.x);
+                        minY = Mathf.Min(lMin.y, lMax.y);
+                        maxY = Mathf.Max(lMin.y, lMax.y);
+                        gotBounds = true;
+                    }
+                }
+
+                // Skip invisible/marker-only sub-scenes that have no actual map sprite bounds
+                if (!gotBounds) continue;
+
+                MapZone sceneZone = MapZone.NONE;
+                try { sceneZone = gameMap.GetMapZoneForScene(gms.transform); }
+                catch { }
+
+                _vanillaSceneBounds.Add(new VanillaSceneBounds
+                {
+                    Room = room,
+                    Zone = sceneZone,
+                    MinX = minX,
+                    MaxX = maxX,
+                    MinY = minY,
+                    MaxY = maxY,
+                    Cx = (minX + maxX) * 0.5f,
+                    Cy = (minY + maxY) * 0.5f,
+                });
+            }
+
+            foreach (var qm in gameMap.GetComponentsInChildren<QuestMapMarker>(true))
+            {
+                if (qm != null) _cachedQuestMarkers.Add(qm);
+            }
+        }
+
+        private bool TryProjectGameMapLocalPos(
+            GameMap gameMap,
+            Vector3 gmLocalPos,
+            string targetSceneHint,
+            MapZone preferredZone,
+            out float mx,
+            out float my,
+            out RoomRecord mappedRoom)
+        {
+            mx = 0f; my = 0f; mappedRoom = null;
+            if (_assets == null || !_assets.IsLoaded || _assets.Index == null) return false;
+
+            if (!string.IsNullOrEmpty(targetSceneHint) &&
+                _assets.RoomByScene.TryGetValue(targetSceneHint, out var directRoom) &&
+                directRoom != null)
+            {
+                mappedRoom = directRoom;
+                mx = (directRoom.Rx + directRoom.Tw * 0.5f) - _assets.Index.Ox;
+                my = _assets.Index.ImgH - ((directRoom.Ry + directRoom.Th * 0.5f) - _assets.Index.Oy);
+                return true;
+            }
+
+            EnsureGameMapSpatialCache(gameMap);
+            if (_vanillaSceneBounds.Count == 0) return false;
+
+            int FindBest(bool requireZone)
+            {
+                int bestIdx = -1;
+                float bestBoxDistSq = float.MaxValue;
+                float bestCenterDistSq = float.MaxValue;
+                float px = gmLocalPos.x;
+                float py = gmLocalPos.y;
+
+                for (int i = 0; i < _vanillaSceneBounds.Count; i++)
+                {
+                    var sb = _vanillaSceneBounds[i];
+                    if (requireZone && sb.Zone != preferredZone) continue;
+
+                    float cx = Mathf.Clamp(px, sb.MinX, sb.MaxX);
+                    float cy = Mathf.Clamp(py, sb.MinY, sb.MaxY);
+                    float dx = px - cx;
+                    float dy = py - cy;
+                    float boxSq = dx * dx + dy * dy;
+                    float cdx = px - sb.Cx;
+                    float cdy = py - sb.Cy;
+                    float cenSq = cdx * cdx + cdy * cdy;
+
+                    if (boxSq < bestBoxDistSq - 1e-4f || (Mathf.Abs(boxSq - bestBoxDistSq) <= 1e-4f && cenSq < bestCenterDistSq))
+                    {
+                        bestBoxDistSq = boxSq;
+                        bestCenterDistSq = cenSq;
+                        bestIdx = i;
+                    }
+                }
+                return bestIdx;
+            }
+
+            int idx = preferredZone != MapZone.NONE ? FindBest(requireZone: true) : -1;
+            if (idx < 0) idx = FindBest(requireZone: false);
+            if (idx < 0) return false;
+
+            var best = _vanillaSceneBounds[idx];
+            mappedRoom = best.Room;
+
+            float bw = best.MaxX - best.MinX;
+            float bh = best.MaxY - best.MinY;
+            float u = bw > 0.05f ? Mathf.Clamp((gmLocalPos.x - best.MinX) / bw, 0.15f, 0.85f) : 0.5f;
+            float v = bh > 0.05f ? Mathf.Clamp((gmLocalPos.y - best.MinY) / bh, 0.15f, 0.85f) : 0.5f;
+
+            mx = (mappedRoom.Rx + u * mappedRoom.Tw) - _assets.Index.Ox;
+            my = _assets.Index.ImgH - ((mappedRoom.Ry + v * mappedRoom.Th) - _assets.Index.Oy);
+            return true;
+        }
+
+        private void AppendNativeQuestPins(GameMap gameMap, bool isChineseUi, bool showTechnicalSceneIds)
+        {
+            EnsureGameMapSpatialCache(gameMap);
+            if (_cachedQuestMarkers.Count == 0) return;
+
+            Transform gmTf = gameMap.transform;
+            for (int i = 0; i < _cachedQuestMarkers.Count; i++)
+            {
+                var qm = _cachedQuestMarkers[i];
+                if (qm == null) continue;
+
+                bool active = false;
+                if (QuestMarkerIsActiveMethod != null)
+                {
+                    try
+                    {
+                        if (QuestMarkerIsActiveMethod.Invoke(qm, new object[] { false, MapZone.NONE }) is bool ok)
+                            active = ok;
+                    }
+                    catch
+                    {
+                        active = qm.gameObject.activeSelf;
+                    }
+                }
+                else
+                {
+                    active = qm.gameObject.activeSelf;
+                }
+                if (!active) continue;
+
+                // Respect DeactivatePlayerDataTest (e.g. already completed shrine/bellbeast sub-targets!)
+                var deact = qm.GetComponent<DeactivatePlayerDataTest>();
+                if (deact != null && DeactPdTestField != null)
+                {
+                    try
+                    {
+                        if (DeactPdTestField.GetValue(deact) is PlayerDataTest pdt && pdt.IsFulfilled)
+                            continue;
+                    }
+                    catch
+                    {
+                        // Ignore malformed test
+                    }
+                }
+
+                string targetScene = QuestMarkerTargetSceneField?.GetValue(qm) as string;
+                MapZone qZone = QuestMarkerQuickZoneField?.GetValue(qm) is MapZone mz ? mz : MapZone.NONE;
+
+                // Use MapMarkerArrow.initialPos (unclamped true map location!) instead of viewport-clamped transform.position
+                Vector3 pinWorld = qm.transform.position;
+                if (MapMarkerInitialPosField?.GetValue(qm) is Vector2 initPos && initPos.sqrMagnitude > 1e-4f)
+                {
+                    pinWorld = qm.transform.parent != null
+                        ? qm.transform.parent.TransformPoint(new Vector3(initPos.x, initPos.y, 0f))
+                        : new Vector3(initPos.x, initPos.y, 0f);
+                }
+                Vector3 pinLocal = gmTf.InverseTransformPoint(pinWorld);
+                if (!TryProjectGameMapLocalPos(gameMap, pinLocal, targetScene, qZone, out float mx, out float my, out var room) || room == null)
+                    continue;
+
+                // Resolve native Sprite & official localized quest display name
+                Sprite sp = null;
+                var sr = qm.GetComponent<SpriteRenderer>() ?? qm.GetComponentInChildren<SpriteRenderer>(true);
+                if (sr != null && sr.sprite != null) sp = sr.sprite;
+
+                string title = MapLocale.T(isChineseUi, "Quest", "任务目标");
+                var quest = QuestMarkerQuestField?.GetValue(qm) as BasicQuestBase;
+                if (quest != null)
+                {
+                    try
+                    {
+                        string disp = quest.DisplayName;
+                        if (!string.IsNullOrEmpty(disp)) title = disp.Trim();
+                        else if (!string.IsNullOrEmpty(quest.name)) title = quest.name;
+                    }
+                    catch
+                    {
+                        if (!string.IsNullOrEmpty(quest.name)) title = quest.name;
+                    }
+                    if (sp == null)
+                    {
+                        try { sp = quest.GetPopupIcon(); }
+                        catch { }
+                    }
+                }
+                if (sp == null) sp = _fallbackSprites["quest"];
+
+                string roomLabel = MapLocale.RoomDisplayName(isChineseUi, room, showTechnicalSceneIds);
+                float lx = Mathf.Clamp((mx + _assets.Index.Ox) - room.Rx, 2f, room.Tw - 2f);
+                float ly = Mathf.Clamp(((_assets.Index.ImgH - my) + _assets.Index.Oy) - room.Ry, 2f, room.Th - 2f);
+
+                VisiblePins.Add(new MapPinTarget
+                {
+                    IsBench = false,
+                    IsQuest = true,
+                    IsCollected = false,
+                    Key = $"quest_{qm.gameObject.name}_{room.SceneLower}",
+                    RawScene = room.RawScene,
+                    SceneLower = room.SceneLower,
+                    EntryGate = room.EntryGate,
+                    Title = title,
+                    Subtitle = $"{MapLocale.CategoryName(isChineseUi, "quest")} · {roomLabel}",
+                    Cat = "quest",
+                    Lx = lx,
+                    Ly = ly,
+                    Mx = mx,
+                    My = my,
+                    SafeX = lx,
+                    SafeY = ly,
+                    Sprite = sp,
+                    Tint = Color.white,
+                });
+            }
+        }
+
         public bool TryGetCocoonMapPos(out float mx, out float my)
         {
             mx = 0f; my = 0f;
             if (!_assets.IsLoaded || _assets.Index == null) return false;
             var pd = PlayerData.instance;
             if (pd == null || string.IsNullOrEmpty(pd.HeroCorpseScene)) return false;
-            if (!_assets.RoomByScene.TryGetValue(pd.HeroCorpseScene, out var room)) return false;
 
-            Vector2 p = pd.HeroDeathScenePos;
-            mx = (room.Rx + Mathf.Clamp(p.x, 0f, room.Tw)) - _assets.Index.Ox;
-            my = _assets.Index.ImgH - ((room.Ry + Mathf.Clamp(p.y, 0f, room.Th)) - _assets.Index.Oy);
-            return true;
+            if (_assets.RoomByScene.TryGetValue(pd.HeroCorpseScene, out var room) && room != null)
+            {
+                Vector2 p = pd.HeroDeathScenePos;
+                float lx = p.x;
+                float ly = p.y;
+                // If scene coordinates fall outside tilemap bounds, normalize via HeroDeathSceneSize
+                if ((lx < 0f || lx > room.Tw + 4f || ly < 0f || ly > room.Th + 4f) &&
+                    pd.HeroDeathSceneSize.x > 1f && pd.HeroDeathSceneSize.y > 1f)
+                {
+                    lx = Mathf.Clamp01(p.x / pd.HeroDeathSceneSize.x) * room.Tw;
+                    ly = Mathf.Clamp01(p.y / pd.HeroDeathSceneSize.y) * room.Th;
+                }
+                mx = (room.Rx + Mathf.Clamp(lx, 0f, room.Tw)) - _assets.Index.Ox;
+                my = _assets.Index.ImgH - ((room.Ry + Mathf.Clamp(ly, 0f, room.Th)) - _assets.Index.Oy);
+                return true;
+            }
+
+            // Fallback for sub-scenes not directly in RoomByScene: project via GameMap's Shade Pos!
+            var gm = _cachedSpatialGameMap ?? GameManager.instance?.gameMap?.GetComponent<GameMap>();
+            if (gm != null)
+            {
+                Transform shadeT = gm.transform.Find("Shade Pos");
+                if (shadeT != null)
+                {
+                    Vector3 localPos = gm.transform.InverseTransformPoint(shadeT.position);
+                    return TryProjectGameMapLocalPos(gm, localPos, null, MapZone.NONE, out mx, out my, out _);
+                }
+            }
+
+            return false;
         }
 
         private void RefreshSceneSets(PlayerData pd)

@@ -42,14 +42,24 @@ namespace SilksongCollectibleMap
                 if (paneDisable != null)
                     _harmony.Patch(paneDisable, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_InvMapDisable)));
 
-                // Hook vanilla ZoomIn / AutoZoomIn / ZoomOut for 3A (WideMap overview <-> Real-Terrain zoomed detail)
+                // Hook vanilla ZoomIn / AutoZoomIn / ZoomOut for 3A (Prefix pre-arms suppression to prevent 1-frame vanilla flash!)
                 var zoomIn = typeof(InventoryMapManager).GetMethod("ZoomIn", BF, null, new[] { typeof(MapZone), typeof(bool) }, null);
                 if (zoomIn != null)
-                    _harmony.Patch(zoomIn, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomIn)));
+                {
+                    _harmony.Patch(
+                        zoomIn,
+                        prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_PrepareZoomIn)),
+                        postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomIn)));
+                }
 
                 var autoZoomIn = typeof(InventoryMapManager).GetMethod("AutoZoomIn", BF);
                 if (autoZoomIn != null)
-                    _harmony.Patch(autoZoomIn, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_AutoZoomIn)));
+                {
+                    _harmony.Patch(
+                        autoZoomIn,
+                        prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_PrepareZoomIn)),
+                        postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_AutoZoomIn)));
+                }
 
                 var zoomOut = typeof(InventoryMapManager).GetMethod("ZoomOut", BF);
                 if (zoomOut != null)
@@ -131,6 +141,11 @@ namespace SilksongCollectibleMap
             Instance?.OnFullMapClosed(__instance);
         }
 
+        private static void Prefix_PrepareZoomIn(InventoryMapManager __instance)
+        {
+            Instance?.OnBeforeVanillaMapZoomIn(__instance);
+        }
+
         private static void Postfix_ZoomIn(InventoryMapManager __instance, MapZone mapZone)
         {
             Instance?.OnVanillaMapZoomedIn(__instance, mapZone);
@@ -159,6 +174,7 @@ namespace SilksongCollectibleMap
             _quickMapOpen = false;
             _viewVanillaTemp = false;
             _mapOpenedTime = Time.unscaledTime;
+            _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
             _dragging = false;
             _mouseInit = false;
             _nextRefreshTime = 0f;
@@ -174,11 +190,33 @@ namespace SilksongCollectibleMap
             SyncVanillaSuppression();
         }
 
+        private void OnBeforeVanillaMapZoomIn(InventoryMapManager mgr)
+        {
+            if (!_enableRealTerrain.Value || _viewVanillaTemp || _assets == null || !_assets.IsLoaded) return;
+            _activeInvMgr = mgr;
+            _fullMapOpen = true;
+            _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
+            _vanillaRootsCollected = false;
+            _cachedVanillaMapRoots.Clear();
+
+            // Immediately silence mapCamera & Game Map Quads BEFORE ZoomIn / ZoomInRoutine renders frame 0!
+            var cam = InvMapCameraField?.GetValue(mgr) as Camera;
+            if (cam != null && cam.enabled)
+            {
+                _hiddenMapCamera = cam;
+                cam.enabled = false;
+            }
+            var hudCam = GameCameras.instance != null ? GameCameras.instance.hudCamera : null;
+            var quads = hudCam != null ? hudCam.transform.Find("In-game/Game Map Quads") : null;
+            if (quads != null) HideActiveSubtree(quads);
+        }
+
         private void OnVanillaMapZoomedIn(InventoryMapManager mgr, MapZone selectedZone)
         {
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _mapOpenedTime = Time.unscaledTime;
+            _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
             _dragging = false;
             _mouseInit = false;
             _vanillaRootsCollected = false;
@@ -367,7 +405,8 @@ namespace SilksongCollectibleMap
                 foreach (var b in _hiddenFullMapBehaviours)
                     if (b != null && b.enabled) b.enabled = false;
 
-                if (!_vanillaRootsCollected || _hiddenFullMapRenderers.Count == 0 || Time.frameCount % 20 == 0)
+                bool inZoomTransition = Time.unscaledTime < _zoomInSuppressUntil;
+                if (!_vanillaRootsCollected || _hiddenFullMapRenderers.Count == 0 || inZoomTransition || Time.frameCount % 20 == 0)
                 {
                     CollectVanillaMapRootsOnce();
                     for (int i = 0; i < _cachedVanillaMapRoots.Count; i++)

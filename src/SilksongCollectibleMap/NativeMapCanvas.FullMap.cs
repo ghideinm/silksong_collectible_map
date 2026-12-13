@@ -285,7 +285,8 @@ namespace SilksongCollectibleMap
                 if (Mathf.Abs(vx) > cullXPin || Mathf.Abs(vy) > cullYPin) continue;
 
                 bool isHighValue = !pin.IsCollected && (pin.Cat == "core" || pin.Cat == "flea");
-                float sz = pin.IsBench ? iconBase * 1.12f
+                float sz = pin.IsQuest ? iconBase * 1.32f
+                         : pin.IsBench ? iconBase * 1.12f
                          : isHighValue ? iconBase * 1.08f
                          : (pin.Cat == "rosary" || pin.Cat == "shards") ? iconBase * 0.85f
                          : iconBase;
@@ -306,10 +307,16 @@ namespace SilksongCollectibleMap
                 var slot = AcquirePinSlot(_fullViewport, pinUsed++);
                 SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(sz, sz));
 
-                // Soft glow halo (colored pulsing glow on high-value items when pulse is enabled!)
+                // Soft glow halo (radiant aura on quest pins & pulsing glow on high-value items)
                 if (!slot.Halo.gameObject.activeSelf) slot.Halo.gameObject.SetActive(true);
                 Color ringCol = GetCategoryRingColor(pin.Cat, pin.IsBench);
-                if (isHighValue && p.HighValuePinPulse)
+                if (pin.IsQuest)
+                {
+                    float glowSz = sz * 1.48f;
+                    SetRectIfChanged(slot.Halo.rectTransform, Vector2.zero, new Vector2(glowSz, glowSz));
+                    SetColorIfChanged(slot.Halo, new Color(1.00f, 0.90f, 0.52f, 0.34f));
+                }
+                else if (isHighValue && p.HighValuePinPulse)
                 {
                     float glowSz = sz * (1.55f + pulseWave * 0.35f);
                     SetRectIfChanged(slot.Halo.rectTransform, Vector2.zero, new Vector2(glowSz, glowSz));

@@ -228,6 +228,7 @@ namespace SilksongCollectibleMap
             "rosary" => T(zh, "Rosary", "念珠"),
             "shards" => T(zh, "Shards", "碎片"),
             "bench" => T(zh, "Bench", "长椅"),
+            "quest" => T(zh, "Quest", "任务"),
             _ => T(zh, "Item", "收集物"),
         };
 

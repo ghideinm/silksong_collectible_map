@@ -53,6 +53,7 @@ namespace SilksongCollectibleMap
         private ConfigEntry<bool> _showFlea;
         private ConfigEntry<bool> _showRosary;
         private ConfigEntry<bool> _showShards;
+        private ConfigEntry<bool> _showQuestPins;
         private ConfigEntry<bool> _useNativeIcons;
         private ConfigEntry<bool> _showPinColorRings;
         private ConfigEntry<bool> _highValuePinPulse;
@@ -110,6 +111,7 @@ namespace SilksongCollectibleMap
         private bool _quickMapOpen;
         private bool _viewVanillaTemp;
         private float _mapOpenedTime;
+        private float _zoomInSuppressUntil;
         private bool _hasSavedCamera;
         private InventoryMapManager _activeInvMgr;
         private Camera _hiddenMapCamera;
@@ -369,6 +371,10 @@ namespace SilksongCollectibleMap
                 "Show Shell Shards", "显示一次性甲壳碎片",
                 "Shell shard fossils, ore deposits, and one-time shard bundles.",
                 "甲壳碎片化石、矿石及地面碎片包。");
+            _showQuestPins = BindOpt(S4, S4Z, "ShowQuestPins", true, 95,
+                "Show Native Quest Pins", "显示原版任务图标",
+                "Dynamically display Silksong's active main & side quest markers on the real-terrain map using native icons.",
+                "动态读取并显示游戏当前激活的主线与支线原版任务图标（自动兼容后续更新）。");
             _useNativeIcons = BindOpt(S4, S4Z, "UseNativeGameIcons", true, 90,
                 "Use Native Game Icons", "使用游戏原生图标",
                 "Extract official in-game item, rosary, shard, flea, Hornet, and bench sprites directly from memory.",
@@ -671,6 +677,7 @@ namespace SilksongCollectibleMap
                 _showFlea.Value,
                 _showRosary.Value,
                 _showShards.Value,
+                _showQuestPins.Value,
                 _unvisitedOutlineBrightness.Value);
         }
 
@@ -889,6 +896,8 @@ namespace SilksongCollectibleMap
 
             if (IsShowingFullRealMap())
             {
+                // Suppress AFTER ZoomInRoutine coroutines run (Update -> Coroutines -> LateUpdate -> Render) for 0-frame vanilla flash!
+                SyncVanillaSuppression();
                 Rect borderRect = GetNativeInventoryBorderRect();
                 HandleFullMapMousePanAndZoom(borderRect, out Vector2 cursorLocalGui, out bool clickedOnMap, out bool rightClickedOnMap);
 
@@ -980,6 +989,7 @@ namespace SilksongCollectibleMap
             }
             else if (IsShowingQuickRealMap())
             {
+                SyncVanillaSuppression();
                 _nativeCanvas.RenderQuickMap(
                     hudCam,
                     _hudPpu,

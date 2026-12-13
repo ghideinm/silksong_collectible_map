@@ -529,6 +529,7 @@ namespace SilksongCollectibleMap
                 "flea" => new Color(0.24f, 0.94f, 0.58f, 0.96f),
                 "rosary" => new Color(1.00f, 0.62f, 0.22f, 0.90f),
                 "shards" => new Color(0.32f, 0.80f, 1.00f, 0.90f),
+                "quest" => new Color(1.00f, 0.90f, 0.44f, 0.96f),
                 _ => new Color(0.90f, 0.88f, 0.82f, 0.85f),
             };
         }
@@ -1081,7 +1082,7 @@ namespace SilksongCollectibleMap
                 if (w.CocoonImage.gameObject.activeSelf != vis) w.CocoonImage.gameObject.SetActive(vis);
                 if (vis)
                 {
-                    float cs = heroSize * 0.9f;
+                    float cs = heroSize * 1.35f;
                     if (w.CocoonImage.sprite != tracker.CocoonSprite) w.CocoonImage.sprite = tracker.CocoonSprite;
                     SetColorIfChanged(w.CocoonImage, new Color(1f, 1f, 1f, alpha));
                     SetRectIfChanged(w.CocoonImage.rectTransform, new Vector2(vx, vy), new Vector2(cs, cs));

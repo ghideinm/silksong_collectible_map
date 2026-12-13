@@ -131,10 +131,11 @@ namespace SilksongCollectibleMap
                     float vy = (cy - p.My) * qZoom;
                     if (Mathf.Abs(vx) > cullX || Mathf.Abs(vy) > cullY) continue;
                     var slot = AcquirePinSlot(_quickViewport, used++);
-                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(sz, sz));
+                    float itemSz = p.IsQuest ? sz * 1.28f : sz;
+                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(itemSz, itemSz));
                     if (slot.Halo.gameObject.activeSelf) slot.Halo.gameObject.SetActive(false);
 
-                    bool showRing = showPinColorRings && !p.IsCollected;
+                    bool showRing = showPinColorRings && !p.IsCollected && !p.IsQuest;
                     if (slot.Ring.gameObject.activeSelf != showRing) slot.Ring.gameObject.SetActive(showRing);
                     if (showRing)
                     {
@@ -251,10 +252,11 @@ namespace SilksongCollectibleMap
                     float vy = (p.MiniCamY - pin.My) * mZoom;
                     if (Mathf.Abs(vx) > cullX || Mathf.Abs(vy) > cullY) continue;
                     var slot = AcquirePinSlot(_miniViewport, used++);
-                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(pinSz, pinSz));
+                    float itemSz = pin.IsQuest ? pinSz * 1.28f : pinSz;
+                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(itemSz, itemSz));
                     if (slot.Halo.gameObject.activeSelf) slot.Halo.gameObject.SetActive(false);
 
-                    bool showRing = p.ShowPinColorRings && !pin.IsCollected;
+                    bool showRing = p.ShowPinColorRings && !pin.IsCollected && !pin.IsQuest;
                     if (slot.Ring.gameObject.activeSelf != showRing) slot.Ring.gameObject.SetActive(showRing);
                     if (showRing)
                     {
