@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using UnityEngine;
 
 namespace SilksongCollectibleMap
 {
@@ -41,46 +42,192 @@ namespace SilksongCollectibleMap
             _geoRockSnap.Clear();
 
             var sd = SceneData.instance;
-            if (sd == null) return;
-
-            if (!_sdFieldsResolved)
+            if (sd != null)
             {
-                var t = typeof(SceneData);
-                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                _sdBoolsField = t.GetField("persistentBools", BF);
-                _sdIntsField = t.GetField("persistentInts", BF);
-                _sdGeoRocksField = t.GetField("geoRocks", BF);
-                _sdFieldsResolved = true;
-            }
-
-            FillPersistentSnapshot(sd.PersistentBools ?? _sdBoolsField?.GetValue(sd), (sc, id, val) =>
-            {
-                if (val is bool b) _pBoolSnap[(sc, id)] = b;
-            });
-
-            FillPersistentSnapshot(sd.PersistentInts ?? _sdIntsField?.GetValue(sd), (sc, id, val) =>
-            {
-                if (val is int iv) _pIntSnap[(sc, id)] = iv;
-            });
-
-            if (_sdGeoRocksField?.GetValue(sd) is IEnumerable geoList)
-            {
-                foreach (var entry in geoList)
+                if (!_sdFieldsResolved)
                 {
-                    if (entry == null) continue;
-                    var et = entry.GetType();
-                    if (!_geoRockEntryFields.TryGetValue(et, out var gf))
+                    var t = typeof(SceneData);
+                    const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                    _sdBoolsField = t.GetField("persistentBools", BF);
+                    _sdIntsField = t.GetField("persistentInts", BF);
+                    _sdGeoRocksField = t.GetField("geoRocks", BF);
+                    _sdFieldsResolved = true;
+                }
+
+                FillPersistentSnapshot(sd.PersistentBools ?? _sdBoolsField?.GetValue(sd), (sc, id, val) =>
+                {
+                    if (val is bool b) _pBoolSnap[(sc, id.ToLowerInvariant())] = b;
+                });
+
+                FillPersistentSnapshot(sd.PersistentInts ?? _sdIntsField?.GetValue(sd), (sc, id, val) =>
+                {
+                    if (val is int iv) _pIntSnap[(sc, id.ToLowerInvariant())] = iv;
+                });
+
+                // Silksong stores SceneData.geoRocks as a PersistentIntCollection (not a legacy HK1 List<GeoRockData>)
+                object geoRocksObj = _sdGeoRocksField?.GetValue(sd);
+                FillPersistentSnapshot(geoRocksObj, (sc, id, val) =>
+                {
+                    if (val is int h) _geoRockSnap[(sc, id.ToLowerInvariant())] = h;
+                });
+
+                if (_geoRockSnap.Count == 0 && geoRocksObj is IEnumerable geoList)
+                {
+                    foreach (var entry in geoList)
                     {
-                        gf = (et.GetField("sceneName"), et.GetField("id"), et.GetField("hitsLeft"));
-                        _geoRockEntryFields[et] = gf;
+                        if (entry == null) continue;
+                        var et = entry.GetType();
+                        if (!_geoRockEntryFields.TryGetValue(et, out var gf))
+                        {
+                            gf = (et.GetField("sceneName"), et.GetField("id"), et.GetField("hitsLeft"));
+                            _geoRockEntryFields[et] = gf;
+                        }
+                        string sc = (gf.SceneName?.GetValue(entry) as string ?? "").ToLowerInvariant();
+                        string id = (gf.Id?.GetValue(entry) as string ?? "").ToLowerInvariant();
+                        object hl = gf.HitsLeft?.GetValue(entry);
+                        if (!string.IsNullOrEmpty(sc) && !string.IsNullOrEmpty(id) && hl is int h)
+                            _geoRockSnap[(sc, id)] = h;
                     }
-                    string sc = (gf.SceneName?.GetValue(entry) as string ?? "").ToLowerInvariant();
-                    string id = gf.Id?.GetValue(entry) as string ?? "";
-                    object hl = gf.HitsLeft?.GetValue(entry);
-                    if (!string.IsNullOrEmpty(sc) && !string.IsNullOrEmpty(id) && hl is int h)
-                        _geoRockSnap[(sc, id)] = h;
                 }
             }
+
+            // Overlay live in-room state so smashing rocks/caches or picking up items updates immediately before leaving the room
+            OverlayLiveActiveSceneState();
+        }
+
+        private void OverlayLiveActiveSceneState()
+        {
+            var gm = GameManager.instance;
+            if (gm == null || string.IsNullOrEmpty(gm.sceneName)) return;
+            string activeScene = gm.sceneName.ToLowerInvariant();
+
+            static void ResolvePersistentKey<T>(PersistentItem<T> pi, string fallbackScene, string fallbackId, out string sc, out string id)
+                where T : IEquatable<T>
+            {
+                var data = pi != null ? pi.ItemData : null;
+                string rawSc = data != null && !string.IsNullOrEmpty(data.SceneName) ? data.SceneName : fallbackScene;
+                string rawId = data != null && !string.IsNullOrEmpty(data.ID) ? data.ID : (pi != null ? pi.name : fallbackId);
+                sc = (rawSc ?? fallbackScene).ToLowerInvariant();
+                id = (rawId ?? "").ToLowerInvariant();
+            }
+
+            // 1. Live GeoRock (Shell Shard deposits)
+            // Note: geoRockData.hitsLeft defaults to 0 until GeoRock.SaveState() copies hitsInt.Value on scene exit,
+            // so the authoritative live counter in-room is hitsInt.Value!
+            try
+            {
+                var rocks = UnityEngine.Object.FindObjectsByType<GeoRock>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < rocks.Length; i++)
+                {
+                    var gr = rocks[i];
+                    if (gr == null) continue;
+                    string sc = (gr.geoRockData != null && !string.IsNullOrEmpty(gr.geoRockData.sceneName) ? gr.geoRockData.sceneName : activeScene).ToLowerInvariant();
+                    string id = (gr.geoRockData != null && !string.IsNullOrEmpty(gr.geoRockData.id) ? gr.geoRockData.id : gr.name).ToLowerInvariant();
+                    if (string.IsNullOrEmpty(id)) continue;
+
+                    if (GameReflection.GeoRockHitsInt?.GetValue(gr) is HutongGames.PlayMaker.FsmInt fsmHits)
+                    {
+                        if (fsmHits.Value <= 0 && (gr.gameObject.activeInHierarchy || (gr.geoRockData != null && gr.geoRockData.hitsLeft <= 0)))
+                            _geoRockSnap[(sc, id)] = 0;
+                    }
+                    else if (!gr.gameObject.activeInHierarchy && gr.geoRockData != null && gr.geoRockData.hitsLeft <= 0)
+                    {
+                        _geoRockSnap[(sc, id)] = 0;
+                    }
+                }
+            }
+            catch (Exception ex) { LogProbeDebug("实时同步当前房间 GeoRock", ex); }
+
+            // 2. Live RosaryCache (incl. RosaryCacheString / Hanging / Shrine)
+            try
+            {
+                var caches = UnityEngine.Object.FindObjectsByType<RosaryCache>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < caches.Length; i++)
+                {
+                    var rc = caches[i];
+                    if (rc == null) continue;
+                    var pi = (GameReflection.RosaryCachePersistent?.GetValue(rc) as PersistentIntItem) ?? rc.GetComponent<PersistentIntItem>();
+                    if (pi == null) continue;
+                    ResolvePersistentKey(pi, activeScene, rc.name, out string sc, out string id);
+                    if (string.IsNullOrEmpty(id)) continue;
+
+                    bool completed = GameReflection.RosaryCacheIsCompleted?.GetValue(rc) is bool c && c;
+                    if (completed)
+                    {
+                        _pIntSnap[(sc, id)] = int.MaxValue;
+                    }
+                    else if (GameReflection.RosaryCacheState?.GetValue(rc) is int st)
+                    {
+                        if (!_pIntSnap.TryGetValue((sc, id), out int prev) || st > prev)
+                            _pIntSnap[(sc, id)] = st;
+                    }
+                }
+            }
+            catch (Exception ex) { LogProbeDebug("实时同步当前房间 RosaryCache", ex); }
+
+            // 3. Live BreakableHolder (Shell Shard / Rosary breakable containers)
+            try
+            {
+                var holders = UnityEngine.Object.FindObjectsByType<BreakableHolder>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < holders.Length; i++)
+                {
+                    var bh = holders[i];
+                    if (bh == null) continue;
+                    var pi = (GameReflection.BreakableHolderPersistent?.GetValue(bh) as PersistentIntItem) ?? bh.GetComponent<PersistentIntItem>();
+                    if (pi == null) continue;
+                    ResolvePersistentKey(pi, activeScene, bh.name, out string sc, out string id);
+                    if (string.IsNullOrEmpty(id)) continue;
+
+                    bool broken = GameReflection.BreakableHolderIsBroken?.GetValue(bh) is bool b && b;
+                    int hitsLeft = GameReflection.BreakableHolderHitsLeft?.GetValue(bh) is int hl ? hl : 1;
+                    // OnEnable() initializes hitsLeft from totalHits; inactive holders have hitsLeft == 0 before activation.
+                    if (broken || (bh.gameObject.activeInHierarchy && hitsLeft <= 0))
+                        _pIntSnap[(sc, id)] = 0;
+                }
+            }
+            catch (Exception ex) { LogProbeDebug("实时同步当前房间 BreakableHolder", ex); }
+
+            // 4. Live CollectableItemPickup (ground pickups)
+            try
+            {
+                var pickups = UnityEngine.Object.FindObjectsByType<CollectableItemPickup>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < pickups.Length; i++)
+                {
+                    var cip = pickups[i];
+                    if (cip == null) continue;
+                    bool actSave = GameReflection.CollectablePickupActivatedSave?.GetValue(cip) is bool s && s;
+                    bool actRead = GameReflection.CollectablePickupActivatedRead?.GetValue(cip) is bool r && r;
+                    if (!actSave && !actRead) continue;
+
+                    var pi = (GameReflection.CollectablePickupPersistent?.GetValue(cip) as PersistentBoolItem) ?? cip.GetComponent<PersistentBoolItem>();
+                    ResolvePersistentKey(pi, activeScene, cip.name, out string sc, out string id);
+                    if (!string.IsNullOrEmpty(id))
+                        _pBoolSnap[(sc, id)] = true;
+                }
+            }
+            catch (Exception ex) { LogProbeDebug("实时同步当前房间 CollectableItemPickup", ex); }
+
+            // 5. Live CurrencyObjectBase (permanent loose GeoControl rosaries)
+            try
+            {
+                var beads = UnityEngine.Object.FindObjectsByType<CurrencyObjectBase>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < beads.Length; i++)
+                {
+                    var co = beads[i];
+                    if (co == null) continue;
+                    var pi = (GameReflection.CurrencyObjPersistent?.GetValue(co) as PersistentBoolItem) ?? co.GetComponent<PersistentBoolItem>();
+                    if (pi == null) continue;
+
+                    bool act = GameReflection.CurrencyObjActivated?.GetValue(co) is bool a && a;
+                    bool brk = GameReflection.CurrencyObjIsBroken?.GetValue(co) is bool b && b;
+                    if (!act && !brk) continue;
+
+                    ResolvePersistentKey(pi, activeScene, co.name, out string sc, out string id);
+                    if (!string.IsNullOrEmpty(id))
+                        _pBoolSnap[(sc, id)] = true;
+                }
+            }
+            catch (Exception ex) { LogProbeDebug("实时同步当前房间 CurrencyObjectBase", ex); }
         }
 
         private void FillPersistentSnapshot(object collection, Action<string, string, object> onItem)
@@ -154,43 +301,81 @@ namespace SilksongCollectibleMap
             if (tr == null) return false;
 
             string scLower = (tr.Scene ?? item.SceneLower ?? "").ToLowerInvariant();
-            string id = tr.Id ?? item.Go ?? "";
+            string idLower = (tr.Id ?? item.Go ?? "").ToLowerInvariant();
 
             switch (tr.Kind)
             {
                 case "pBoolAll":
                     if (tr.Ids == null || tr.Ids.Count == 0) return false;
                     for (int k = 0; k < tr.Ids.Count; k++)
-                        if (!_pBoolSnap.TryGetValue((scLower, tr.Ids[k]), out bool each) || !each) return false;
+                        if (!_pBoolSnap.TryGetValue((scLower, (tr.Ids[k] ?? "").ToLowerInvariant()), out bool each) || !each) return false;
                     return true;
                 case "pBool":
-                    return _pBoolSnap.TryGetValue((scLower, id), out bool bv) && bv;
+                    if (_pBoolSnap.TryGetValue((scLower, idLower), out bool bv) && bv)
+                        return true;
+                    // CollectableItemPickup.Awake destroys its PersistentBoolItem when item.IsUnique is true
+                    // (all Relics, unique Tools, Crests, unique key items), storing state only in SavedItem managers!
+                    return CheckUniqueSavedItemCollected(tr.ItemName ?? item.Name);
                 case "pInt":
-                    if (!_pIntSnap.TryGetValue((scLower, id), out int iv)) return false;
+                    if (!_pIntSnap.TryGetValue((scLower, idLower), out int iv)) return false;
                     return tr.Mode == "ge" ? iv >= tr.DoneVal : iv <= tr.DoneVal;
                 case "geoRock":
-                    return _geoRockSnap.TryGetValue((scLower, id), out int hl) && hl <= 0;
+                    return _geoRockSnap.TryGetValue((scLower, idLower), out int hl) && hl <= 0;
                 case "pdBool":
                     return !string.IsNullOrEmpty(tr.Field) && GetPdBool(pd, tr.Field);
                 case "savedItem":
                     if (!string.IsNullOrEmpty(tr.Scene) && !string.IsNullOrEmpty(tr.Id) &&
-                        _pBoolSnap.TryGetValue((scLower, id), out bool sbv) && sbv)
+                        _pBoolSnap.TryGetValue((scLower, idLower), out bool sbv) && sbv)
                         return true;
-                    return CheckSavedItemCollected(tr.ItemName ?? item.Name);
+                    if (CheckSavedItemCollected(tr.ItemName ?? item.Name))
+                        return true;
+                    // Zone map pickups (e.g. Abyss Map, Slab Map, Cog Map) are tracked via GameMap.HasMapForScene (RoomHasZoneMap).
+                    string savedName = tr.ItemName ?? item.Name ?? "";
+                    if (savedName.EndsWith("Map", StringComparison.OrdinalIgnoreCase) &&
+                        item.Rid >= 0 && item.Rid < RoomHasZoneMap.Length && RoomHasZoneMap[item.Rid])
+                        return true;
+                    return false;
                 default:
                     return false;
             }
         }
 
+        private bool CheckUniqueSavedItemCollected(string itemName)
+        {
+            if (string.IsNullOrEmpty(itemName)) return false;
+            try
+            {
+                var relic = CollectableRelicManager.GetRelic(itemName);
+                if (relic != null && relic.SavedData.IsCollected) return true;
+            }
+            catch (Exception ex) { LogProbeDebug($"检查唯一遗物({itemName})", ex); }
+            try
+            {
+                var tool = ToolItemManager.GetToolByName(itemName);
+                if (tool != null && tool.IsUnlocked) return true;
+            }
+            catch (Exception ex) { LogProbeDebug($"检查唯一工具({itemName})", ex); }
+            try
+            {
+                var crest = ToolItemManager.GetCrestByName(itemName);
+                if (crest != null && crest.IsUnlocked) return true;
+            }
+            catch (Exception ex) { LogProbeDebug($"检查唯一纹章({itemName})", ex); }
+            try
+            {
+                var item = CollectableItemManager.GetItemByName(itemName);
+                if (item != null && item.IsUnique && (!item.CanGetMore() || item.GetSavedAmount() > 0)) return true;
+            }
+            catch (Exception ex) { LogProbeDebug($"检查唯一收集物({itemName})", ex); }
+            return false;
+        }
+
         private bool CheckSavedItemCollected(string itemName)
         {
             if (string.IsNullOrEmpty(itemName)) return false;
+            if (CheckUniqueSavedItemCollected(itemName)) return true;
             try { var item = CollectableItemManager.GetItemByName(itemName); if (item != null && item.GetSavedAmount() > 0) return true; }
             catch (Exception ex) { LogProbeDebug($"检查背包收集物({itemName})", ex); }
-            try { var tool = ToolItemManager.GetToolByName(itemName); if (tool != null && tool.IsUnlocked) return true; }
-            catch (Exception ex) { LogProbeDebug($"检查背包工具({itemName})", ex); }
-            try { var relic = CollectableRelicManager.GetRelic(itemName); if (relic != null && relic.SavedData.IsCollected) return true; }
-            catch (Exception ex) { LogProbeDebug($"检查背包遗物({itemName})", ex); }
             return false;
         }
 

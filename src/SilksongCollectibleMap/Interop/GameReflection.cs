@@ -86,6 +86,21 @@ namespace SilksongCollectibleMap
             new[] { typeof(float) },
             null);
 
+        // --- Live in-room collectible / breakable state (for instant pickup/break sync before room exit) ---
+        internal static readonly FieldInfo? GeoRockHitsInt = typeof(GeoRock).GetField("hitsInt", AnyInstance);
+        internal static readonly PropertyInfo? RosaryCacheIsCompleted = typeof(RosaryCache).GetProperty("IsCompleted", AnyInstance);
+        internal static readonly PropertyInfo? RosaryCacheState = typeof(RosaryCache).GetProperty("State", AnyInstance);
+        internal static readonly FieldInfo? RosaryCachePersistent = typeof(RosaryCache).GetField("persistent", AnyInstance);
+        internal static readonly FieldInfo? BreakableHolderHitsLeft = typeof(BreakableHolder).GetField("hitsLeft", AnyInstance);
+        internal static readonly FieldInfo? BreakableHolderIsBroken = typeof(BreakableHolder).GetField("isBroken", AnyInstance);
+        internal static readonly FieldInfo? BreakableHolderPersistent = typeof(BreakableHolder).GetField("persistent", AnyInstance);
+        internal static readonly FieldInfo? CollectablePickupActivatedSave = typeof(CollectableItemPickup).GetField("activatedSave", AnyInstance);
+        internal static readonly FieldInfo? CollectablePickupActivatedRead = typeof(CollectableItemPickup).GetField("activatedRead", AnyInstance);
+        internal static readonly FieldInfo? CollectablePickupPersistent = typeof(CollectableItemPickup).GetField("persistent", AnyInstance);
+        internal static readonly FieldInfo? CurrencyObjActivated = typeof(CurrencyObjectBase).GetField("activated", AnyInstance);
+        internal static readonly FieldInfo? CurrencyObjIsBroken = typeof(CurrencyObjectBase).GetField("isBroken", AnyInstance);
+        internal static readonly FieldInfo? CurrencyObjPersistent = typeof(CurrencyObjectBase).GetField("persistent", AnyInstance);
+
         internal static void ValidateAndLog(ManualLogSource? log)
         {
             if (log == null)
@@ -132,6 +147,19 @@ namespace SilksongCollectibleMap
                 ("DeactivatePlayerDataTest.test", DeactPdTest, false),
                 ("MapPin.parentScene", MapPinParentScene, false),
                 ("HeroController.StartInvulnerable(float)", HeroStartInvulnerable, false),
+                ("GeoRock.hitsInt", GeoRockHitsInt, false),
+                ("RosaryCache.IsCompleted", RosaryCacheIsCompleted, false),
+                ("RosaryCache.State", RosaryCacheState, false),
+                ("RosaryCache.persistent", RosaryCachePersistent, false),
+                ("BreakableHolder.hitsLeft", BreakableHolderHitsLeft, false),
+                ("BreakableHolder.isBroken", BreakableHolderIsBroken, false),
+                ("BreakableHolder.persistent", BreakableHolderPersistent, false),
+                ("CollectableItemPickup.activatedSave", CollectablePickupActivatedSave, false),
+                ("CollectableItemPickup.activatedRead", CollectablePickupActivatedRead, false),
+                ("CollectableItemPickup.persistent", CollectablePickupPersistent, false),
+                ("CurrencyObjectBase.activated", CurrencyObjActivated, false),
+                ("CurrencyObjectBase.isBroken", CurrencyObjIsBroken, false),
+                ("CurrencyObjectBase.persistent", CurrencyObjPersistent, false),
             };
 
             var missingRequired = new List<string>();
