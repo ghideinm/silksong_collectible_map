@@ -789,7 +789,7 @@ namespace SilksongCollectibleMap
                         Act = DetectActHint(conds),
                     });
                 }
-                // F. GeoRock (Shell Shard rocks)
+                // F. GeoRock (Rosary deposits — in Silksong, GeoRock FSM drops Geo/Rosaries, not Shell Shards)
                 else if (cls == "GeoRock")
                 {
                     var gd = bf["geoRockData"];
@@ -804,7 +804,7 @@ namespace SilksongCollectibleMap
                     room.Collectibles.Add(new RawCollectibleItem
                     {
                         Scene = sceneName,
-                        Cat = "shards",
+                        Cat = "rosary",
                         Name = goName,
                         Go = goName,
                         X = Round2(wx),
@@ -814,12 +814,19 @@ namespace SilksongCollectibleMap
                         Act = DetectActHint(conds),
                     });
                 }
-                // G. RosaryCache*
+                // G. RosaryCache* (including RosaryCacheString which expands hitStates by maxHits-1 in Awake)
                 else if (cls.StartsWith("RosaryCache", StringComparison.Ordinal))
                 {
                     if (!TryGetPersistentInfo(bf["persistent"], gp, out var pinfo)) continue;
                     var hsArr = bf["hitStates"]["Array"];
-                    int doneVal = hsArr.IsDummy ? 0 : Math.Max(0, hsArr.Children.Count - 1);
+                    int stateCount = hsArr.IsDummy ? 0 : hsArr.Children.Count;
+                    if (cls == "RosaryCacheString" && !bf["maxHits"].IsDummy)
+                    {
+                        int maxHits = bf["maxHits"].AsInt;
+                        if (maxHits > 1)
+                            stateCount += maxHits - 1;
+                    }
+                    int doneVal = Math.Max(0, stateCount - 1);
                     string dedup = $"rc|{pinfo.Id}";
                     if (!seenKeys.Add(dedup)) continue;
 

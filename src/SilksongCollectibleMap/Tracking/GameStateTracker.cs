@@ -474,6 +474,7 @@ namespace SilksongCollectibleMap
                 string n = (it.Name ?? "").ToLowerInvariant();
                 if (n.Contains("string") || n.Contains("hang")) return MapLocale.T(isChineseUi, "Rosary String", "悬挂念珠串");
                 if (n.Contains("chest") || n.Contains("cache") || n.Contains("shrine")) return MapLocale.T(isChineseUi, "Rosary Cache / Shrine", "念珠堆 / 祭坛");
+                if (n.Contains("rock") || n.Contains("deposit")) return MapLocale.T(isChineseUi, "Rosary Deposit", "念珠矿堆");
                 return MapLocale.T(isChineseUi, "Rosary Beads", "一次性念珠");
             }
             if (it.Cat == "shards")
