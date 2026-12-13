@@ -355,27 +355,11 @@ namespace SilksongCollectibleMap
                 // Decode 1x room_owner.rle (bottom-to-top Unity texture order)
                 int total = _texW * _texH;
                 using (var fs = File.OpenRead(rlePath))
-                using (var br = new BinaryReader(fs))
                 {
-                    int rw = (int)br.ReadUInt32();
-                    int rh = (int)br.ReadUInt32();
-                    if (rw != _texW || rh != _texH)
+                    _roomOwner = FogMaskCodec.DecodeRoomOwnerRle(fs, _texW, _texH, out int rw, out int rh);
+                    if (_roomOwner == null)
                     {
                         log.LogWarning($"[真实地形地图] RLE 尺寸 ({rw}x{rh}) 与索引 ({_texW}x{_texH}) 不一致，跳过迷雾掩码。");
-                        _roomOwner = null;
-                    }
-                    else
-                    {
-                        _roomOwner = new ushort[total];
-                        int pos = 0;
-                        while (pos < total && fs.Position < fs.Length)
-                        {
-                            int cnt = br.ReadUInt16();
-                            ushort val = br.ReadUInt16();
-                            int end = Math.Min(total, pos + cnt);
-                            for (int i = pos; i < end; i++) _roomOwner[i] = val;
-                            pos = end;
-                        }
                     }
                 }
 
@@ -385,7 +369,7 @@ namespace SilksongCollectibleMap
                 {
                     foreach (var pb in Index.Panels)
                     {
-                        MarkPanelOutline(_panelMask, _texW, _texH, pb.X, pb.Y, pb.X + pb.W, pb.Y + pb.H, 2);
+                        FogMaskCodec.MarkPanelOutline(_panelMask, _texW, _texH, pb.X, pb.Y, pb.X + pb.W, pb.Y + pb.H, 2);
                     }
                 }
 
@@ -408,81 +392,23 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private static void MarkPanelOutline(byte[] mask, int tw, int th, int x0, int y0, int x1, int y1, int width)
-        {
-            // Convert top-down map Y to bottom-up Unity texture Y
-            void Fill(int ax0, int ay0, int ax1, int ay1)
-            {
-                int cx0 = Math.Max(0, Math.Min(ax0, ax1));
-                int cx1 = Math.Min(tw - 1, Math.Max(ax0, ax1));
-                int cy0 = Math.Max(0, Math.Min(ay0, ay1));
-                int cy1 = Math.Min(th - 1, Math.Max(ay0, ay1));
-                for (int y = cy0; y <= cy1; y++)
-                {
-                    int uy = th - 1 - y;
-                    int rowOff = uy * tw;
-                    for (int x = cx0; x <= cx1; x++)
-                        mask[rowOff + x] = 1;
-                }
-            }
-            Fill(x0, y0, x1, y0 + width - 1);
-            Fill(x0, y1 - width + 1, x1, y1);
-            Fill(x0, y0, x0 + width - 1, y1);
-            Fill(x1 - width + 1, y0, x1, y1);
-        }
-
         /// <summary>
         /// Updates the 1x Alpha8 FogMaskTexture in &lt; 3 ms for GPU SoftMask compositing across 1x/2x/3x tiles.
-        /// Void = alpha 0 (true transparency), visited/bright rooms = 238, unvisited outlines = dimFactor * 235.
+        /// Void = alpha 0 (true transparency), visited/bright rooms = 238, unvisited outlines = dimFactor^2 * 235.
         /// </summary>
         public void UpdateFogTexture(bool[] roomBright, float dimFactor, bool force = false)
         {
             if (!IsLoaded || _fogAlpha == null || FogMaskTexture == null || roomBright == null) return;
 
-            ulong sig = 14695981039346656037UL;
-            for (int i = 0; i < roomBright.Length; i++)
-            {
-                sig ^= roomBright[i] ? 1UL : 0UL;
-                sig *= 1099511628211UL;
-            }
-
+            ulong sig = FogMaskCodec.ComputeRoomBrightSignature(roomBright);
             if (!force && sig == _lastFogSignature && Mathf.Abs(dimFactor - _lastDimFactor) < 0.005f)
                 return;
 
             _lastFogSignature = sig;
             _lastDimFactor = dimFactor;
 
-            // Apply gamma-perceptual curve (dimFactor^2) so the 0..1 slider (default 0.28) produces
-            // a true ~28% soft silhouette under Linear/SoftMask compositing instead of looking ~72% bright.
-            float clampedDim = Mathf.Clamp01(dimFactor);
-            byte dimAlpha = (byte)Mathf.Clamp(Mathf.RoundToInt(clampedDim * clampedDim * 235f), 0, 235);
-            const byte brightAlpha = 238;
-            int n = _fogAlpha.Length;
-            int rCount = roomBright.Length;
-            var owner = _roomOwner;
-            var pMask = _panelMask;
-            var dst = _fogAlpha;
-
-            if (owner == null)
-            {
-                for (int i = 0; i < n; i++) dst[i] = brightAlpha;
-            }
-            else
-            {
-                for (int i = 0; i < n; i++)
-                {
-                    int oid = owner[i];
-                    if (oid == 0)
-                    {
-                        dst[i] = (pMask != null && pMask[i] != 0) ? (byte)115 : (byte)0;
-                        continue;
-                    }
-                    int rid = oid - 1;
-                    dst[i] = (rid < rCount && roomBright[rid]) ? brightAlpha : dimAlpha;
-                }
-            }
-
-            FogMaskTexture.LoadRawTextureData(dst);
+            FogMaskCodec.FillFogAlpha(_fogAlpha, _roomOwner, _panelMask, roomBright, dimFactor);
+            FogMaskTexture.LoadRawTextureData(_fogAlpha);
             FogMaskTexture.Apply(false, false);
         }
 

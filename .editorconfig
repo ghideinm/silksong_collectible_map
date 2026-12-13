@@ -1,5 +1,8 @@
 root = true
 
+[**/obj/**]
+generated_code = true
+
 [*]
 charset = utf-8
 end_of_line = lf
@@ -103,9 +106,9 @@ dotnet_naming_style.pascal_case.capitalization = pascal_case
 dotnet_naming_style.underscore_camel_case.required_prefix = _
 dotnet_naming_style.underscore_camel_case.capitalization = camel_case
 
-# Suppress noisy IDE rules incompatible with Unity/netstandard2.1 or Harmony patches
-dotnet_diagnostic.IDE0051.severity = none
-dotnet_diagnostic.IDE0052.severity = none
+# Enforce dead-code detection (IDE0051/IDE0052); suppress only noisy Unity/netstandard2.1 syntax rules
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
 dotnet_diagnostic.IDE0060.severity = none
 dotnet_diagnostic.IDE0079.severity = none
 dotnet_diagnostic.IDE0090.severity = none

@@ -3,15 +3,27 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>SilksongCollectibleMap</AssemblyName>
     <RootNamespace>SilksongCollectibleMap</RootNamespace>
-    <Version>2.2.0</Version>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <RestoreAdditionalProjectSources>https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Runtime dependency shipped alongside SilksongCollectibleMap.dll -->
     <PackageReference Include="AssetsTools.NET" Version="3.0.6" />
+    <!-- Generates MyPluginInfo.PLUGIN_GUID / PLUGIN_NAME / PLUGIN_VERSION from Directory.Build.props -->
+    <PackageReference Include="BepInEx.PluginInfoProps" Version="2.1.0" PrivateAssets="all" />
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- Default: build anywhere (incl. GitHub Actions CI) using public stripped/compile-only NuGet packages -->
+  <ItemGroup Condition="'$(UseLocalGameLibs)' != 'true'">
+    <PackageReference Include="BepInEx.Core" Version="5.4.21" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="Silksong.GameLibs" Version="1.2.0-silksong1.0.30000" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="UnityEngine.Modules" Version="6000.0.61" IncludeAssets="compile" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- Optional override: build directly against a local Steam installation (-p:UseLocalGameLibs=true) -->
+  <ItemGroup Condition="'$(UseLocalGameLibs)' == 'true'">
     <Reference Include="BepInEx">
       <HintPath>$(BepInExCoreDir)/BepInEx.dll</HintPath>
       <Private>false</Private>
@@ -93,4 +105,25 @@
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SilksongCollectibleMap.Tests" />
+  </ItemGroup>
+
+  <!-- Create a ready-to-extract BepInEx release zip: dotnet build -c Release -t:PackageRelease -->
+  <Target Name="PackageRelease" DependsOnTargets="Build">
+    <PropertyGroup>
+      <DistDir>$(MSBuildThisFileDirectory)../../dist</DistDir>
+      <StageDir>$(IntermediateOutputPath)release_stage</StageDir>
+      <PluginStageDir>$(StageDir)/BepInEx/plugins/SilksongCollectibleMap</PluginStageDir>
+      <ZipPath>$(DistDir)/SilksongCollectibleMap-v$(Version).zip</ZipPath>
+    </PropertyGroup>
+    <RemoveDir Directories="$(StageDir)" />
+    <MakeDir Directories="$(DistDir);$(PluginStageDir)" />
+    <Copy SourceFiles="$(TargetPath);$(TargetDir)AssetsTools.NET.dll" DestinationFolder="$(PluginStageDir)" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)../../README.md;$(MSBuildThisFileDirectory)../../LICENSE" DestinationFolder="$(StageDir)" />
+    <Delete Files="$(ZipPath)" Condition="Exists('$(ZipPath)')" />
+    <ZipDirectory SourceDirectory="$(StageDir)" DestinationFile="$(ZipPath)" Overwrite="true" />
+    <Message Importance="high" Text="Packaged release archive: $(ZipPath)" />
+  </Target>
 </Project>

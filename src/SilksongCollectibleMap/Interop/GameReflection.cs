@@ -1,0 +1,176 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx.Logging;
+using GlobalEnums;
+using UnityEngine;
+
+namespace SilksongCollectibleMap
+{
+    /// <summary>
+    /// Centralized registry of all reflected Silksong game fields and methods, with startup health diagnostics.
+    /// When a future game update renames or removes a private member, ValidateAndLog surfaces it immediately.
+    /// </summary>
+    internal static class GameReflection
+    {
+        internal const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+        // --- InventoryMapManager fields ---
+        internal static readonly FieldInfo? InvMapCamera = typeof(InventoryMapManager).GetField("mapCamera", AnyInstance);
+        internal static readonly FieldInfo? InvGameMap = typeof(InventoryMapManager).GetField("gameMap", AnyInstance);
+        internal static readonly FieldInfo? InvWideMap = typeof(InventoryMapManager).GetField("wideMap", AnyInstance);
+        internal static readonly FieldInfo? InvSceneMap = typeof(InventoryMapManager).GetField("sceneMap", AnyInstance);
+        internal static readonly FieldInfo? InvGameMapParent = typeof(InventoryMapManager).GetField("gameMapParent", AnyInstance);
+        internal static readonly FieldInfo? InvWideMapParent = typeof(InventoryMapManager).GetField("wideMapParent", AnyInstance);
+        internal static readonly FieldInfo? InvIsZoomed = typeof(InventoryMapManager).GetField("isZoomed", AnyInstance);
+        internal static readonly FieldInfo? InvKeyParent = typeof(InventoryMapManager).GetField("keyParent", AnyInstance);
+        internal static readonly FieldInfo? InvKeyPrompt = typeof(InventoryMapManager).GetField("keyPrompt", AnyInstance);
+        internal static readonly FieldInfo? InvPanArrowUp = typeof(InventoryMapManager).GetField("panArrowUp", AnyInstance);
+        internal static readonly FieldInfo? InvPanArrowDown = typeof(InventoryMapManager).GetField("panArrowDown", AnyInstance);
+        internal static readonly FieldInfo? InvPanArrowLeft = typeof(InventoryMapManager).GetField("panArrowLeft", AnyInstance);
+        internal static readonly FieldInfo? InvPanArrowRight = typeof(InventoryMapManager).GetField("panArrowRight", AnyInstance);
+
+        // --- InventoryMapManager / InventoryPaneList / InventoryPaneInput methods ---
+        internal static readonly MethodInfo? InvOnPaneStart = typeof(InventoryMapManager).GetMethod("OnPaneStart", AnyInstance);
+        internal static readonly MethodInfo? InvOnDisable = typeof(InventoryMapManager).GetMethod("OnDisable", AnyInstance);
+        internal static readonly MethodInfo? InvZoomIn = typeof(InventoryMapManager).GetMethod(
+            "ZoomIn",
+            AnyInstance,
+            null,
+            new[] { typeof(MapZone), typeof(bool) },
+            null);
+        internal static readonly MethodInfo? InvAutoZoomIn = typeof(InventoryMapManager).GetMethod("AutoZoomIn", AnyInstance);
+        internal static readonly MethodInfo? InvZoomOut = typeof(InventoryMapManager).GetMethod("ZoomOut", AnyInstance);
+        internal static readonly MethodInfo? InvMoveSelection = typeof(InventoryMapManager).GetMethod("MoveSelection", AnyInstance);
+        internal static readonly MethodInfo? InvMoveSelectionPage = typeof(InventoryMapManager).GetMethod("MoveSelectionPage", AnyInstance);
+        internal static readonly MethodInfo? InvSuperButtonSelected = typeof(InventoryMapManager).GetMethod("SuperButtonSelected", AnyInstance);
+        internal static readonly MethodInfo? PaneListOnOpening = typeof(InventoryPaneList).GetMethod("OnOpeningInventory", AnyInstance);
+        internal static readonly MethodInfo? PaneListOnClosing = typeof(InventoryPaneList).GetMethod("OnClosingInventory", AnyInstance);
+        internal static readonly MethodInfo? PaneInputPressCancel = typeof(InventoryPaneInput).GetMethod("PressCancel", AnyInstance);
+
+        // --- GameMap / GameMapScene ---
+        internal static readonly MethodInfo? GameMapTryOpenQuick = typeof(GameMap).GetMethod("TryOpenQuickMap", AnyInstance);
+        internal static readonly MethodInfo? GameMapCloseQuick = typeof(GameMap).GetMethod("CloseQuickMap", AnyInstance);
+        internal static readonly FieldInfo? GameMapCompassIcon = typeof(GameMap).GetField("compassIcon", AnyInstance);
+        internal static readonly FieldInfo? GameMapFleaPinParents = typeof(GameMap).GetField("fleaPinParents", AnyInstance);
+        internal static readonly FieldInfo? GameMapMarkerTemplates = typeof(GameMap).GetField("mapMarkerTemplates", AnyInstance);
+        internal static readonly FieldInfo? GameMapSceneExcludeBounds = typeof(GameMapScene).GetField("excludeBounds", AnyInstance);
+        internal static readonly MethodInfo? GameMapSceneTryBounds = typeof(GameMapScene).GetMethod(
+            "TryGetSpriteBounds",
+            AnyInstance,
+            null,
+            new[] { typeof(Bounds).MakeByRefType() },
+            null);
+
+        // --- Native map markers / pins ---
+        internal static readonly MethodInfo? QuestMarkerIsActive = typeof(QuestMapMarker).GetMethod(
+            "IsActive",
+            AnyInstance,
+            null,
+            new[] { typeof(bool), typeof(MapZone) },
+            null);
+        internal static readonly FieldInfo? QuestMarkerQuest = typeof(QuestMapMarker).GetField("quest", AnyInstance);
+        internal static readonly FieldInfo? QuestMarkerTargetScene = typeof(QuestMapMarker).GetField("targetSceneName", AnyInstance);
+        internal static readonly FieldInfo? QuestMarkerQuickZone = typeof(QuestMapMarker).GetField("quickMapZone", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerInitialPos = typeof(MapMarkerArrow).GetField("initialPos", AnyInstance);
+        internal static readonly FieldInfo? DeactPdTest = typeof(DeactivatePlayerDataTest).GetField("test", AnyInstance);
+        internal static readonly FieldInfo? MapPinParentScene = typeof(MapPin).GetField("parentScene", AnyInstance);
+
+        // --- HeroController ---
+        internal static readonly MethodInfo? HeroStartInvulnerable = typeof(HeroController).GetMethod(
+            "StartInvulnerable",
+            AnyInstance,
+            null,
+            new[] { typeof(float) },
+            null);
+
+        internal static void ValidateAndLog(ManualLogSource? log)
+        {
+            if (log == null)
+                return;
+
+            var bindings = new (string Name, MemberInfo? Member, bool Required)[]
+            {
+                ("InventoryMapManager.mapCamera", InvMapCamera, true),
+                ("InventoryMapManager.gameMap", InvGameMap, true),
+                ("InventoryMapManager.wideMap", InvWideMap, true),
+                ("InventoryMapManager.sceneMap", InvSceneMap, false),
+                ("InventoryMapManager.gameMapParent", InvGameMapParent, false),
+                ("InventoryMapManager.wideMapParent", InvWideMapParent, false),
+                ("InventoryMapManager.isZoomed", InvIsZoomed, true),
+                ("InventoryMapManager.keyParent", InvKeyParent, false),
+                ("InventoryMapManager.keyPrompt", InvKeyPrompt, false),
+                ("InventoryMapManager.panArrowUp", InvPanArrowUp, false),
+                ("InventoryMapManager.panArrowDown", InvPanArrowDown, false),
+                ("InventoryMapManager.panArrowLeft", InvPanArrowLeft, false),
+                ("InventoryMapManager.panArrowRight", InvPanArrowRight, false),
+                ("InventoryMapManager.OnPaneStart", InvOnPaneStart, true),
+                ("InventoryMapManager.OnDisable", InvOnDisable, true),
+                ("InventoryMapManager.ZoomIn(MapZone,bool)", InvZoomIn, true),
+                ("InventoryMapManager.AutoZoomIn", InvAutoZoomIn, true),
+                ("InventoryMapManager.ZoomOut", InvZoomOut, true),
+                ("InventoryMapManager.MoveSelection", InvMoveSelection, false),
+                ("InventoryMapManager.MoveSelectionPage", InvMoveSelectionPage, false),
+                ("InventoryMapManager.SuperButtonSelected", InvSuperButtonSelected, false),
+                ("InventoryPaneList.OnOpeningInventory", PaneListOnOpening, true),
+                ("InventoryPaneList.OnClosingInventory", PaneListOnClosing, true),
+                ("InventoryPaneInput.PressCancel", PaneInputPressCancel, false),
+                ("GameMap.TryOpenQuickMap", GameMapTryOpenQuick, true),
+                ("GameMap.CloseQuickMap", GameMapCloseQuick, true),
+                ("GameMap.compassIcon", GameMapCompassIcon, false),
+                ("GameMap.fleaPinParents", GameMapFleaPinParents, false),
+                ("GameMap.mapMarkerTemplates", GameMapMarkerTemplates, false),
+                ("GameMapScene.excludeBounds", GameMapSceneExcludeBounds, false),
+                ("GameMapScene.TryGetSpriteBounds", GameMapSceneTryBounds, true),
+                ("QuestMapMarker.IsActive(bool,MapZone)", QuestMarkerIsActive, true),
+                ("QuestMapMarker.quest", QuestMarkerQuest, false),
+                ("QuestMapMarker.targetSceneName", QuestMarkerTargetScene, false),
+                ("QuestMapMarker.quickMapZone", QuestMarkerQuickZone, false),
+                ("MapMarkerArrow.initialPos", MapMarkerInitialPos, true),
+                ("DeactivatePlayerDataTest.test", DeactPdTest, false),
+                ("MapPin.parentScene", MapPinParentScene, false),
+                ("HeroController.StartInvulnerable(float)", HeroStartInvulnerable, false),
+            };
+
+            var missingRequired = new List<string>();
+            var missingOptional = new List<string>();
+            int resolved = 0;
+
+            for (int i = 0; i < bindings.Length; i++)
+            {
+                if (bindings[i].Member != null)
+                {
+                    resolved++;
+                }
+                else if (bindings[i].Required)
+                {
+                    missingRequired.Add(bindings[i].Name);
+                }
+                else
+                {
+                    missingOptional.Add(bindings[i].Name);
+                }
+            }
+
+            if (missingRequired.Count == 0 && missingOptional.Count == 0)
+            {
+                log.LogInfo($"[SilksongCollectibleMap] Reflection health check OK ({resolved}/{bindings.Length} bindings verified).");
+                return;
+            }
+
+            if (missingRequired.Count > 0)
+            {
+                log.LogWarning(
+                    $"[SilksongCollectibleMap] Missing {missingRequired.Count} required game reflection binding(s) (possible game update mismatch): {string.Join(", ", missingRequired)}");
+            }
+
+            if (missingOptional.Count > 0)
+            {
+                log.LogDebug(
+                    $"[SilksongCollectibleMap] Missing {missingOptional.Count} optional reflection binding(s): {string.Join(", ", missingOptional)}");
+            }
+        }
+    }
+}

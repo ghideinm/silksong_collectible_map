@@ -12,79 +12,65 @@ namespace SilksongCollectibleMap
         private readonly List<Component> _cachedVanillaMapRoots = new List<Component>(12);
         private bool _vanillaRootsCollected;
 
-        private static readonly FieldInfo InvIsZoomedField = typeof(InventoryMapManager).GetField("isZoomed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvKeyParentField = typeof(InventoryMapManager).GetField("keyParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvKeyPromptField = typeof(InventoryMapManager).GetField("keyPrompt", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowUpField = typeof(InventoryMapManager).GetField("panArrowUp", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowDownField = typeof(InventoryMapManager).GetField("panArrowDown", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowLeftField = typeof(InventoryMapManager).GetField("panArrowLeft", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowRightField = typeof(InventoryMapManager).GetField("panArrowRight", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvSceneMapFadeField = typeof(InventoryMapManager).GetField("sceneMapFade", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvIsZoomedField = GameReflection.InvIsZoomed;
+        private static readonly FieldInfo InvKeyParentField = GameReflection.InvKeyParent;
+        private static readonly FieldInfo InvKeyPromptField = GameReflection.InvKeyPrompt;
+        private static readonly FieldInfo InvPanArrowUpField = GameReflection.InvPanArrowUp;
+        private static readonly FieldInfo InvPanArrowDownField = GameReflection.InvPanArrowDown;
+        private static readonly FieldInfo InvPanArrowLeftField = GameReflection.InvPanArrowLeft;
+        private static readonly FieldInfo InvPanArrowRightField = GameReflection.InvPanArrowRight;
 
         private void PatchGameMapHooks()
         {
-            const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             try
             {
-                var tryOpenQuick = typeof(GameMap).GetMethod("TryOpenQuickMap", BF);
-                if (tryOpenQuick != null)
-                    _harmony.Patch(tryOpenQuick, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_TryOpenQuickMap)));
+                if (GameReflection.GameMapTryOpenQuick != null)
+                    _harmony.Patch(GameReflection.GameMapTryOpenQuick, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_TryOpenQuickMap)));
 
-                var closeQuick = typeof(GameMap).GetMethod("CloseQuickMap", BF);
-                if (closeQuick != null)
-                    _harmony.Patch(closeQuick, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_CloseQuickMap)));
+                if (GameReflection.GameMapCloseQuick != null)
+                    _harmony.Patch(GameReflection.GameMapCloseQuick, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_CloseQuickMap)));
 
-                var paneStart = typeof(InventoryMapManager).GetMethod("OnPaneStart", BF);
-                if (paneStart != null)
-                    _harmony.Patch(paneStart, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_InvMapStart)));
+                if (GameReflection.InvOnPaneStart != null)
+                    _harmony.Patch(GameReflection.InvOnPaneStart, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_InvMapStart)));
 
-                var paneDisable = typeof(InventoryMapManager).GetMethod("OnDisable", BF);
-                if (paneDisable != null)
-                    _harmony.Patch(paneDisable, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_InvMapDisable)));
+                if (GameReflection.InvOnDisable != null)
+                    _harmony.Patch(GameReflection.InvOnDisable, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_InvMapDisable)));
 
-                // Hook vanilla ZoomIn / AutoZoomIn / ZoomOut for 3A (Prefix pre-arms suppression to prevent 1-frame vanilla flash!)
-                var zoomIn = typeof(InventoryMapManager).GetMethod("ZoomIn", BF, null, new[] { typeof(MapZone), typeof(bool) }, null);
-                if (zoomIn != null)
+                // Hook vanilla ZoomIn / AutoZoomIn / ZoomOut (Prefix pre-arms suppression to prevent 1-frame vanilla flash!)
+                if (GameReflection.InvZoomIn != null)
                 {
                     _harmony.Patch(
-                        zoomIn,
+                        GameReflection.InvZoomIn,
                         prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_PrepareZoomIn)),
                         postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomIn)));
                 }
 
-                var autoZoomIn = typeof(InventoryMapManager).GetMethod("AutoZoomIn", BF);
-                if (autoZoomIn != null)
+                if (GameReflection.InvAutoZoomIn != null)
                 {
                     _harmony.Patch(
-                        autoZoomIn,
+                        GameReflection.InvAutoZoomIn,
                         prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_PrepareZoomIn)),
                         postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_AutoZoomIn)));
                 }
 
-                var zoomOut = typeof(InventoryMapManager).GetMethod("ZoomOut", BF);
-                if (zoomOut != null)
-                    _harmony.Patch(zoomOut, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomOut)));
+                if (GameReflection.InvZoomOut != null)
+                    _harmony.Patch(GameReflection.InvZoomOut, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomOut)));
 
                 // Block directional nav ONLY when zoomed into our real-terrain map (WideMap overview keeps full vanilla navigation!)
-                var moveSel = typeof(InventoryMapManager).GetMethod("MoveSelection", BF);
-                if (moveSel != null)
-                    _harmony.Patch(moveSel, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
+                if (GameReflection.InvMoveSelection != null)
+                    _harmony.Patch(GameReflection.InvMoveSelection, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
 
-                var movePage = typeof(InventoryMapManager).GetMethod("MoveSelectionPage", BF);
-                if (movePage != null)
-                    _harmony.Patch(movePage, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
+                if (GameReflection.InvMoveSelectionPage != null)
+                    _harmony.Patch(GameReflection.InvMoveSelectionPage, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
 
-                var superBtn = typeof(InventoryMapManager).GetMethod("SuperButtonSelected", BF);
-                if (superBtn != null)
-                    _harmony.Patch(superBtn, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
+                if (GameReflection.InvSuperButtonSelected != null)
+                    _harmony.Patch(GameReflection.InvSuperButtonSelected, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
 
-                var openInv = typeof(InventoryPaneList).GetMethod("OnOpeningInventory", BF);
-                if (openInv != null)
-                    _harmony.Patch(openInv, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_OpeningInventory)));
+                if (GameReflection.PaneListOnOpening != null)
+                    _harmony.Patch(GameReflection.PaneListOnOpening, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_OpeningInventory)));
 
-                var closeInv = typeof(InventoryPaneList).GetMethod("OnClosingInventory", BF);
-                if (closeInv != null)
-                    _harmony.Patch(closeInv, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ClosingInventory)));
+                if (GameReflection.PaneListOnClosing != null)
+                    _harmony.Patch(GameReflection.PaneListOnClosing, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ClosingInventory)));
             }
             catch (Exception ex)
             {

@@ -28,15 +28,8 @@ namespace SilksongCollectibleMap
         {
             _host = host;
             _log = log;
-            _startInvulnMethod = typeof(HeroController).GetMethod(
-                "StartInvulnerable",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
-                null,
-                new[] { typeof(float) },
-                null);
-            _pressCancelMethod = typeof(InventoryPaneInput).GetMethod(
-                "PressCancel",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            _startInvulnMethod = GameReflection.HeroStartInvulnerable;
+            _pressCancelMethod = GameReflection.PaneInputPressCancel;
         }
 
         public void ShowToast(string msg, float seconds = 2.8f)

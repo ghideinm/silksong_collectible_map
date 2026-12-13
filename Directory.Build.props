@@ -1,17 +1,26 @@
 <Project>
   <PropertyGroup>
+    <!-- Single Source of Truth for plugin version & package metadata -->
+    <Version>2.2.0</Version>
+    <BepInExPluginGuid>io.github.ghideinm.silksong.collectiblemap</BepInExPluginGuid>
+    <BepInExPluginName>Silksong Real-Terrain Collectible Map</BepInExPluginName>
+    <Authors>GHideInM</Authors>
+    <RepositoryUrl>https://github.com/ghideinm/silksong_collectible_map</RepositoryUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- Suppress Unity/BepInEx-specific analyzer noise while keeping compiler warnings (incl. CS0618/CS0649) as errors -->
-    <NoWarn>$(NoWarn);CA1001;CA1031;CA1051;CA1304;CA1305;CA1307;CA1308;CA1310;CA1707;CA1711;CA1716;CA1720;CA1805;CA1812;CA1819;CA1822;CA1823;CA1825;CA1845;CA1847;CA1854;CA1860;CA1861;CA1865;CA1866;CA1867;CA2000;CA2213;CA2227;CA5394</NoWarn>
+    <!-- Suppress only Unity/Harmony-incompatible rules (public DTO fields & underscore patch names); all other CA/CS rules are errors -->
+    <NoWarn>$(NoWarn);CA1051;CA1707</NoWarn>
   </PropertyGroup>
 
-  <!-- Cross-platform Hollow Knight: Silksong game directory auto-detection (Linux & Windows) -->
+  <!-- Optional local Steam installation paths (used only when -p:UseLocalGameLibs=true) -->
   <PropertyGroup>
+    <UseLocalGameLibs Condition="'$(UseLocalGameLibs)' == ''">false</UseLocalGameLibs>
     <GameDir Condition="'$(GameDir)' == '' and '$(SILKSONG_GAME_DIR)' != ''">$(SILKSONG_GAME_DIR)</GameDir>
     <GameDir Condition="'$(GameDir)' == '' and Exists('$(HOME)/.local/share/Steam/steamapps/common/Hollow Knight Silksong')">$(HOME)/.local/share/Steam/steamapps/common/Hollow Knight Silksong</GameDir>
     <GameDir Condition="'$(GameDir)' == '' and Exists('C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight Silksong')">C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight Silksong</GameDir>

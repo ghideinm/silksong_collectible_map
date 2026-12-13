@@ -836,7 +836,7 @@ namespace SilksongCollectibleMap
             return true;
         }
 
-        private void UpdateRoomConnectors(TerrainViewportWidget w, GameStateTracker tracker, bool show, float camX, float camY, float effZoom, float s)
+        private static void UpdateRoomConnectors(TerrainViewportWidget w, GameStateTracker tracker, bool show, float camX, float camY, float effZoom, float s)
         {
             if (w.ConnectorsLayer == null) return;
             int used = 0;
@@ -932,7 +932,7 @@ namespace SilksongCollectibleMap
             HideUnusedImages(w.ExitPool, used);
         }
 
-        private void UpdateWaypointMarker(TerrainViewportWidget w, bool hasWaypoint, float wpMx, float wpMy, float camX, float camY, float effZoom, float sizePx, float alpha, bool clampEdgeArrow, bool animatePulse)
+        private static void UpdateWaypointMarker(TerrainViewportWidget w, bool hasWaypoint, float wpMx, float wpMy, float camX, float camY, float effZoom, float sizePx, float alpha, bool clampEdgeArrow, bool animatePulse)
         {
             if (!hasWaypoint)
             {

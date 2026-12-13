@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -11,9 +12,38 @@ using UnityEngine.SceneManagement;
 
 namespace SilksongCollectibleMap
 {
-    [BepInPlugin("local.silksong.collectiblemap", "Silksong Real-Terrain Collectible Map", "2.2.0")]
+    [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
+    [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Unity MonoBehaviour disposes owned resources in OnDestroy().")]
     public partial class CollectibleMapPlugin : BaseUnityPlugin
     {
+        private const string LegacyPluginGuid = "local.silksong.collectiblemap";
+
+        static CollectibleMapPlugin()
+        {
+            TryMigrateLegacyConfig();
+        }
+
+        private static void TryMigrateLegacyConfig()
+        {
+            try
+            {
+                string configDir = Paths.ConfigPath;
+                if (string.IsNullOrEmpty(configDir) || !Directory.Exists(configDir))
+                    return;
+
+                string legacyPath = Path.Combine(configDir, LegacyPluginGuid + ".cfg");
+                string currentPath = Path.Combine(configDir, MyPluginInfo.PLUGIN_GUID + ".cfg");
+                if (File.Exists(legacyPath) && !File.Exists(currentPath))
+                {
+                    File.Copy(legacyPath, currentPath, overwrite: false);
+                }
+            }
+            catch
+            {
+                // Best-effort migration only; never block plugin startup.
+            }
+        }
+
         public static CollectibleMapPlugin Instance { get; private set; }
 
         // --- 01. General & Language ---
@@ -124,12 +154,12 @@ namespace SilksongCollectibleMap
         private GameMap _activeQuickGameMap;
         private readonly HashSet<Renderer> _hiddenQuickRenderers = new HashSet<Renderer>();
 
-        private static readonly FieldInfo InvMapCameraField = typeof(InventoryMapManager).GetField("mapCamera", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvGameMapField = typeof(InventoryMapManager).GetField("gameMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvWideMapField = typeof(InventoryMapManager).GetField("wideMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvSceneMapField = typeof(InventoryMapManager).GetField("sceneMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvGameMapParentField = typeof(InventoryMapManager).GetField("gameMapParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvWideMapParentField = typeof(InventoryMapManager).GetField("wideMapParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvMapCameraField = GameReflection.InvMapCamera;
+        private static readonly FieldInfo InvGameMapField = GameReflection.InvGameMap;
+        private static readonly FieldInfo InvWideMapField = GameReflection.InvWideMap;
+        private static readonly FieldInfo InvSceneMapField = GameReflection.InvSceneMap;
+        private static readonly FieldInfo InvGameMapParentField = GameReflection.InvGameMapParent;
+        private static readonly FieldInfo InvWideMapParentField = GameReflection.InvWideMapParent;
 
         // --- Interactive full map camera ---
         private float _camX;
@@ -226,9 +256,11 @@ namespace SilksongCollectibleMap
             return entry;
         }
 
+        [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
         private void Awake()
         {
             Instance = this;
+            GameReflection.ValidateAndLog(Logger);
 
             // =========================================================================
             // 01. General & Language
@@ -622,6 +654,7 @@ namespace SilksongCollectibleMap
             _previews?.OnRoomEntered(scene.name, _assets, _showScenePreviews.Value);
         }
 
+        [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
@@ -696,6 +729,7 @@ namespace SilksongCollectibleMap
                 _unvisitedOutlineBrightness.Value);
         }
 
+        [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
         private void Update()
         {
             if (Time.unscaledTime >= _nextLangCheckTime)
@@ -899,6 +933,7 @@ namespace SilksongCollectibleMap
             return true;
         }
 
+        [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
         private void LateUpdate()
         {
             if (_nativeCanvas == null) return;
@@ -1166,6 +1201,7 @@ namespace SilksongCollectibleMap
             }
         }
 
+        [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
         private void OnGUI()
         {
             if (_rebuildRunning && !string.IsNullOrEmpty(_rebuildProgressText) &&

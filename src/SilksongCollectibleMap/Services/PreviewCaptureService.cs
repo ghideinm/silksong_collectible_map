@@ -106,7 +106,7 @@ namespace SilksongCollectibleMap
         public static string MakeKey(string rawScene, bool isBench, string nameOrGo, float lx, float ly)
         {
             string tag = isBench ? "b" : "i";
-            string raw = $"{rawScene}|{tag}|{nameOrGo}|{(int)Mathf.Round(lx * 10f)}|{(int)Mathf.Round(ly * 10f)}";
+            string raw = $"{rawScene}|{tag}|{nameOrGo}|{(int)Math.Round(lx * 10f, MidpointRounding.ToEven)}|{(int)Math.Round(ly * 10f, MidpointRounding.ToEven)}";
             ulong h = 14695981039346656037UL;
             for (int i = 0; i < raw.Length; i++)
             {

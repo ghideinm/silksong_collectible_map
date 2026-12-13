@@ -1,0 +1,511 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx.Logging;
+using GlobalEnums;
+using UnityEngine;
+
+namespace SilksongCollectibleMap
+{
+    /// <summary>
+    /// Tracks all live game state (visited/mapped scenes, zone map ownership via GameMap.HasMapForScene,
+    /// vanilla bench/cocoon pins, Act 1/2/3 stage, collectible picked-up status, native Sprite atlas,
+    /// and real-time Hornet &amp; Silk Cocoon map coordinates).
+    /// </summary>
+    public sealed partial class GameStateTracker : IDisposable
+    {
+        private readonly TerrainAssetStore _assets;
+        private readonly ManualLogSource _log;
+        private readonly List<Texture2D> _ownedTextures = new List<Texture2D>();
+        private readonly List<Sprite> _ownedSprites = new List<Sprite>();
+
+        // Per-room live flags (length = Index.Rooms.Count)
+        public bool[] RoomHasZoneMap { get; private set; }
+        public bool[] RoomVisited { get; private set; }
+        public bool[] RoomBright { get; private set; }
+        public int[] RoomRemainingCount { get; private set; }
+
+        // Live scene sets (case-insensitive)
+        private readonly HashSet<string> _visitedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _mappedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _benchEncSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // SceneData snapshots
+        private readonly Dictionary<(string, string), bool> _pBoolSnap = new Dictionary<(string, string), bool>();
+        private readonly Dictionary<(string, string), int> _pIntSnap = new Dictionary<(string, string), int>();
+        private readonly Dictionary<(string, string), int> _geoRockSnap = new Dictionary<(string, string), int>();
+
+        // Reflection caches
+        private readonly Dictionary<string, MemberInfo> _pdMemberCache = new Dictionary<string, MemberInfo>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<Type, (FieldInfo Scenes, FieldInfo List)> _persistContainerFields = new Dictionary<Type, (FieldInfo, FieldInfo)>();
+        private readonly Dictionary<Type, (FieldInfo SceneName, FieldInfo Id, FieldInfo Value)> _persistItemFields = new Dictionary<Type, (FieldInfo, FieldInfo, FieldInfo)>();
+        private readonly Dictionary<Type, (FieldInfo SceneName, FieldInfo Id, FieldInfo HitsLeft)> _geoRockEntryFields = new Dictionary<Type, (FieldInfo, FieldInfo, FieldInfo)>();
+        private FieldInfo _sdBoolsField;
+        private FieldInfo _sdIntsField;
+        private FieldInfo _sdGeoRocksField;
+        private bool _sdFieldsResolved;
+
+        // Native & procedural sprites + localized official Chinese names
+        private readonly Dictionary<string, Sprite> _fallbackSprites = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Sprite> _nativeByName = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _localizedNameByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Sprite> _nativeByCat = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
+        public Sprite BenchSprite { get; private set; }
+        public Sprite HornetSprite { get; private set; }
+        public Sprite CocoonSprite { get; private set; }
+        private Sprite _fallbackHornetSprite;
+        private bool _nativeHornetLoaded;
+        private bool _nativeBenchLoaded;
+        private bool _nativeCocoonLoaded;
+        private bool _nativeSpritesLoaded;
+
+        // Cached GameMap spatial projection & QuestMapMarker handles (zero hardcoding)
+        private struct VanillaSceneBounds
+        {
+            public RoomRecord Room;
+            public MapZone Zone;
+            public float MinX;
+            public float MaxX;
+            public float MinY;
+            public float MaxY;
+            public float Cx;
+            public float Cy;
+        }
+
+        private GameMap _cachedSpatialGameMap;
+        private readonly List<VanillaSceneBounds> _vanillaSceneBounds = new List<VanillaSceneBounds>(256);
+        private readonly List<QuestMapMarker> _cachedQuestMarkers = new List<QuestMapMarker>(64);
+        private readonly List<MapPin> _cachedPoiPins = new List<MapPin>(64);
+        private static readonly MethodInfo QuestMarkerIsActiveMethod = GameReflection.QuestMarkerIsActive;
+        private static readonly FieldInfo QuestMarkerQuestField = GameReflection.QuestMarkerQuest;
+        private static readonly FieldInfo QuestMarkerTargetSceneField = GameReflection.QuestMarkerTargetScene;
+        private static readonly FieldInfo QuestMarkerQuickZoneField = GameReflection.QuestMarkerQuickZone;
+        private static readonly FieldInfo MapMarkerInitialPosField = GameReflection.MapMarkerInitialPos;
+        private static readonly FieldInfo DeactPdTestField = GameReflection.DeactPdTest;
+        private static readonly FieldInfo GameMapSceneExcludeBoundsField = GameReflection.GameMapSceneExcludeBounds;
+        private static readonly FieldInfo MapPinParentSceneField = GameReflection.MapPinParentScene;
+        private static readonly FieldInfo GameMapMarkerTemplatesField = GameReflection.GameMapMarkerTemplates;
+        private static readonly MethodInfo GameMapSceneTryBoundsMethod = GameReflection.GameMapSceneTryBounds;
+
+        // HUD stats
+        public int CurrentActNumber { get; private set; } = 1;
+        public string CurrentActLabel { get; private set; } = "Act 1";
+        public int RemCore { get; private set; }
+        public int RemRelic { get; private set; }
+        public int RemFlea { get; private set; }
+        public int RemRosary { get; private set; }
+        public int RemShards { get; private set; }
+        public int VisibleBenchCount { get; private set; }
+
+        // Cached visible pins, unexplored exits, and room transition connectors
+        public List<MapPinTarget> VisiblePins { get; } = new List<MapPinTarget>(256);
+        public List<UnexploredExitMarker> UnexploredExits { get; } = new List<UnexploredExitMarker>(64);
+        public List<RoomConnectorEdge> RoomConnectors { get; } = new List<RoomConnectorEdge>(128);
+        public int PinsVersion { get; private set; }
+
+        public GameStateTracker(TerrainAssetStore assets, ManualLogSource log = null)
+        {
+            _assets = assets;
+            _log = log;
+            int n = assets.Index?.Rooms?.Count ?? 0;
+            RoomHasZoneMap = new bool[n];
+            RoomVisited = new bool[n];
+            RoomBright = new bool[n];
+            RoomRemainingCount = new int[n];
+            BuildFallbackSprites();
+        }
+
+        public void Dispose()
+        {
+            for (int i = 0; i < _ownedSprites.Count; i++)
+            {
+                if (_ownedSprites[i] != null) UnityEngine.Object.Destroy(_ownedSprites[i]);
+            }
+            _ownedSprites.Clear();
+
+            for (int i = 0; i < _ownedTextures.Count; i++)
+            {
+                if (_ownedTextures[i] != null) UnityEngine.Object.Destroy(_ownedTextures[i]);
+            }
+            _ownedTextures.Clear();
+
+            _fallbackSprites.Clear();
+            GC.SuppressFinalize(this);
+        }
+
+        private void LogProbeDebug(string context, Exception ex)
+        {
+            _log?.LogDebug($"[真实地形地图] {context} 跳过: {ex.GetType().Name}: {ex.Message}");
+        }
+
+
+        public void Refresh(
+            GameMap gameMap,
+            bool revealAllTerrain,
+            bool showUnvisitedCollectibles,
+            bool ignoreZoneMapForCollectibles,
+            bool ignoreVanillaBenchPin,
+            bool showAllActs,
+            bool showCollectedItems,
+            bool highlightUnexploredExits,
+            bool showRoomConnectors,
+            bool isChineseUi,
+            bool showTechnicalSceneIds,
+            bool useNativeIcons,
+            bool showCore,
+            bool showRelic,
+            bool showFlea,
+            bool showRosary,
+            bool showShards,
+            bool showQuestPins,
+            bool showPoiAndMarkers,
+            float unvisitedDimFactor)
+        {
+            if (!_assets.IsLoaded || _assets.Index == null) return;
+
+            TryLoadNativeSprites(gameMap);
+
+            var pd = PlayerData.instance;
+            UpdateActLabel(pd, isChineseUi);
+            RefreshSceneSets(pd);
+            RefreshSceneDataSnapshots();
+
+            string currentScene = GameManager.instance != null ? (GameManager.instance.sceneName ?? "") : "";
+            var rooms = _assets.Index.Rooms;
+            int rCount = rooms.Count;
+            if (RoomHasZoneMap.Length != rCount)
+            {
+                RoomHasZoneMap = new bool[rCount];
+                RoomVisited = new bool[rCount];
+                RoomBright = new bool[rCount];
+                RoomRemainingCount = new int[rCount];
+            }
+            else
+            {
+                Array.Clear(RoomRemainingCount, 0, rCount);
+            }
+
+            bool mapAll = pd != null && GetPdBool(pd, "mapAllRooms");
+
+            for (int i = 0; i < rCount; i++)
+            {
+                var r = rooms[i];
+                bool visited = _visitedSet.Contains(r.RawScene)
+                            || _visitedSet.Contains(r.SceneLower)
+                            || _mappedSet.Contains(r.RawScene)
+                            || _mappedSet.Contains(r.SceneLower)
+                            || string.Equals(currentScene, r.RawScene, StringComparison.OrdinalIgnoreCase);
+
+                bool hasMap = mapAll;
+                if (!hasMap && gameMap != null)
+                {
+                    try
+                    {
+                        hasMap = gameMap.HasMapForScene(r.RawScene, out _);
+                    }
+                    catch
+                    {
+                        hasMap = false;
+                    }
+                }
+
+                RoomVisited[i] = visited;
+                RoomHasZoneMap[i] = hasMap;
+                // Room lights up brightly when player owns zone map & visited it, or when full-map reveal cheat is ON
+                RoomBright[i] = revealAllTerrain || (hasMap && visited);
+            }
+
+            _assets.UpdateFogTexture(RoomBright, unvisitedDimFactor);
+
+            // Rebuild visible pins (Benches + Collectibles)
+            VisiblePins.Clear();
+            int benchesShown = 0;
+            bool hasBenchPin = pd != null && pd.hasPinBench;
+
+            for (int i = 0; i < rCount; i++)
+            {
+                var r = rooms[i];
+                if (r.Benches == null || r.Benches.Count == 0) continue;
+
+                bool showRoomBench;
+                if (ignoreVanillaBenchPin || revealAllTerrain)
+                {
+                    showRoomBench = true;
+                }
+                else
+                {
+                    // Vanilla rule: must have zone map + bought Bench Pin + encountered/visited room
+                    bool enc = _benchEncSet.Contains(r.RawScene) || _benchEncSet.Contains(r.SceneLower) || RoomVisited[i];
+                    showRoomBench = RoomHasZoneMap[i] && hasBenchPin && enc;
+                }
+
+                if (!showRoomBench) continue;
+
+                for (int b = 0; b < r.Benches.Count; b++)
+                {
+                    var bench = r.Benches[b];
+                    VisiblePins.Add(new MapPinTarget
+                    {
+                        IsBench = true,
+                        IsCollected = false,
+                        Key = bench.PreviewKey ?? PreviewCaptureService.MakeKey(r.RawScene, true, bench.Name, bench.Lx, bench.Ly),
+                        RawScene = r.RawScene,
+                        SceneLower = r.SceneLower,
+                        EntryGate = r.EntryGate,
+                        Title = MapLocale.T(isChineseUi, "Rest Bench", "长椅 (RestBench)"),
+                        Subtitle = MapLocale.RoomDisplayName(isChineseUi, r, showTechnicalSceneIds),
+                        Cat = "bench",
+                        Lx = bench.Lx,
+                        Ly = bench.Ly,
+                        Mx = bench.Mx,
+                        My = bench.My,
+                        SafeX = bench.SafeX,
+                        SafeY = bench.SafeY,
+                        Sprite = BenchSprite,
+                        Tint = Color.white
+                    });
+                    benchesShown++;
+                }
+            }
+            VisibleBenchCount = benchesShown;
+
+            int cCore = 0, cRelic = 0, cFlea = 0, cRosary = 0, cShards = 0;
+            var items = _assets.Index.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                bool stageOk = showAllActs || EvaluateConditions(it.Conds, pd);
+                if (!stageOk) continue;
+
+                bool collected = IsCollected(it, pd);
+                int rid = it.Rid;
+                if (!collected)
+                {
+                    if (rid >= 0 && rid < rCount) RoomRemainingCount[rid]++;
+                    switch (it.Cat)
+                    {
+                        case "core": cCore++; break;
+                        case "relic": cRelic++; break;
+                        case "flea": cFlea++; break;
+                        case "rosary": cRosary++; break;
+                        case "shards": cShards++; break;
+                    }
+                }
+                else if (!showCollectedItems)
+                {
+                    continue;
+                }
+
+                bool catOn = it.Cat switch
+                {
+                    "core" => showCore,
+                    "relic" => showRelic,
+                    "flea" => showFlea,
+                    "rosary" => showRosary,
+                    "shards" => showShards,
+                    _ => true
+                };
+                if (!catOn) continue;
+
+                bool hasZoneMap = rid >= 0 && rid < rCount && RoomHasZoneMap[rid];
+                bool isVisited = rid >= 0 && rid < rCount && RoomVisited[rid];
+
+                bool visOk;
+                if (revealAllTerrain)
+                {
+                    // Full-map reveal cheat ON
+                    visOk = true;
+                }
+                else if (ignoreZoneMapForCollectibles)
+                {
+                    // Ignore zone map ownership, while still honoring showUnvisitedCollectibles vs visited room
+                    visOk = showUnvisitedCollectibles || isVisited;
+                }
+                else if (showUnvisitedCollectibles)
+                {
+                    // Show all rooms inside owned zone maps
+                    visOk = hasZoneMap;
+                }
+                else
+                {
+                    // Strict default: must own zone map AND have entered the room
+                    visOk = hasZoneMap && isVisited;
+                }
+                if (!visOk) continue;
+
+                RoomRecord room = (rid >= 0 && rid < rCount) ? rooms[rid] : null;
+                string roomLabel = room != null
+                    ? MapLocale.RoomDisplayName(isChineseUi, room, showTechnicalSceneIds)
+                    : it.RawScene;
+                string gate = room != null ? room.EntryGate : "left1";
+                string catLabel = MapLocale.CategoryName(isChineseUi, it.Cat);
+                string displayName = ResolveLocalizedItemName(it, isChineseUi);
+
+                VisiblePins.Add(new MapPinTarget
+                {
+                    IsBench = false,
+                    IsCollected = collected,
+                    Key = it.PreviewKey ?? PreviewCaptureService.MakeKey(it.RawScene, false, string.IsNullOrEmpty(it.Go) ? it.Name : it.Go, it.Lx, it.Ly),
+                    RawScene = it.RawScene,
+                    SceneLower = it.SceneLower,
+                    EntryGate = gate,
+                    Title = displayName,
+                    Subtitle = $"{catLabel} · {roomLabel}",
+                    Cat = it.Cat,
+                    Lx = it.Lx,
+                    Ly = it.Ly,
+                    Mx = it.Mx,
+                    My = it.My,
+                    SafeX = it.SafeX,
+                    SafeY = it.SafeY,
+                    Sprite = ResolveCollectibleSprite(it, useNativeIcons),
+                    Tint = Color.white
+                });
+            }
+
+            // Dynamic native Quest Pins directly from Silksong's GameMap (always visible above fog, zero hardcoding!)
+            if (showQuestPins && gameMap != null)
+            {
+                AppendNativeQuestPins(gameMap, isChineseUi, showTechnicalSceneIds);
+            }
+
+            // Dynamic native POI pins (Bellway / Ventrica / Vendors / Spas / NPCs) + player-placed vanilla markers
+            if (showPoiAndMarkers && gameMap != null)
+            {
+                AppendNativePoiPins(gameMap, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
+                AppendPlayerCustomMarkers(gameMap, pd, isChineseUi, showTechnicalSceneIds);
+            }
+
+            // Build Unexplored Exits (strictly frontier doors of ACTUALLY VISITED rooms!) & Room Connectors
+            UnexploredExits.Clear();
+            RoomConnectors.Clear();
+            if (highlightUnexploredExits || showRoomConnectors)
+            {
+                var seenEdges = showRoomConnectors ? new HashSet<long>() : null;
+                for (int i = 0; i < rCount; i++)
+                {
+                    var r = rooms[i];
+                    if (r.Transitions == null || r.Transitions.Count == 0) continue;
+                    bool srcVisited = RoomVisited[i];
+                    bool srcVisible = revealAllTerrain || RoomBright[i] || srcVisited;
+                    if (!srcVisible) continue;
+
+                    for (int t = 0; t < r.Transitions.Count; t++)
+                    {
+                        var tr = r.Transitions[t];
+                        if (string.IsNullOrEmpty(tr.TargetLower)) continue;
+                        if (!_assets.RoomByScene.TryGetValue(tr.TargetLower, out var targetRoom) || targetRoom == null) continue;
+                        int targetRid = targetRoom.Id;
+                        if (targetRid < 0 || targetRid >= rCount || targetRid == i) continue;
+
+                        // Strictly visited rooms only — never spam 1300+ unvisited rooms when RevealAllTerrain is ON!
+                        if (highlightUnexploredExits && srcVisited && !RoomVisited[targetRid])
+                        {
+                            bool tooClose = false;
+                            for (int e = 0; e < UnexploredExits.Count; e++)
+                            {
+                                var prev = UnexploredExits[e];
+                                float dx = prev.Mx - tr.Mx;
+                                float dy = prev.My - tr.My;
+                                if (dx * dx + dy * dy < 12f * 12f) { tooClose = true; break; }
+                            }
+                            if (!tooClose)
+                            {
+                                UnexploredExits.Add(new UnexploredExitMarker
+                                {
+                                    Mx = tr.Mx,
+                                    My = tr.My,
+                                    IsDoor = tr.IsDoor,
+                                    TargetScene = targetRoom.RawScene,
+                                });
+                            }
+                        }
+
+                        if (showRoomConnectors && seenEdges != null)
+                        {
+                            long pairKey = i < targetRid
+                                ? (((long)i << 32) | (uint)targetRid)
+                                : (((long)targetRid << 32) | (uint)i);
+                            if (seenEdges.Add(pairKey))
+                            {
+                                float bx = targetRoom.X + targetRoom.W * 0.5f;
+                                float by = targetRoom.Y + targetRoom.H * 0.5f;
+                                if (targetRoom.Transitions != null)
+                                {
+                                    float bestSq = float.MaxValue;
+                                    for (int k = 0; k < targetRoom.Transitions.Count; k++)
+                                    {
+                                        var back = targetRoom.Transitions[k];
+                                        if (!string.Equals(back.TargetLower, r.SceneLower, StringComparison.OrdinalIgnoreCase)) continue;
+                                        float dx = back.Mx - tr.Mx;
+                                        float dy = back.My - tr.My;
+                                        float sq = dx * dx + dy * dy;
+                                        if (sq < bestSq) { bestSq = sq; bx = back.Mx; by = back.My; }
+                                    }
+                                }
+                                float dSq = (bx - tr.Mx) * (bx - tr.Mx) + (by - tr.My) * (by - tr.My);
+                                // Only draw connectors for actual doorways or non-touching room gaps (avoid cluttering touching borders)
+                                if ((tr.IsDoor && dSq >= 36f && dSq <= 550f * 550f) || (dSq >= 256f && dSq <= 550f * 550f))
+                                {
+                                    RoomConnectors.Add(new RoomConnectorEdge { Ax = tr.Mx, Ay = tr.My, Bx = bx, By = by });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            RemCore = cCore;
+            RemRelic = cRelic;
+            RemFlea = cFlea;
+            RemRosary = cRosary;
+            RemShards = cShards;
+            PinsVersion++;
+        }
+
+        private string ResolveLocalizedItemName(ItemRecord it, bool isChineseUi)
+        {
+            if (isChineseUi && !string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var loc) && !string.IsNullOrEmpty(loc))
+                return loc;
+            if (it.Cat == "flea") return MapLocale.T(isChineseUi, "Lost Flea", "走失的跳蚤");
+            if (it.Cat == "rosary")
+            {
+                string n = (it.Name ?? "").ToLowerInvariant();
+                if (n.Contains("string") || n.Contains("hang")) return MapLocale.T(isChineseUi, "Rosary String", "悬挂念珠串");
+                if (n.Contains("chest") || n.Contains("cache") || n.Contains("shrine")) return MapLocale.T(isChineseUi, "Rosary Cache / Shrine", "念珠堆 / 祭坛");
+                return MapLocale.T(isChineseUi, "Rosary Beads", "一次性念珠");
+            }
+            if (it.Cat == "shards")
+            {
+                string n = (it.Name ?? "").ToLowerInvariant();
+                if (n.Contains("fossil") || n.Contains("deposit") || n.Contains("rock")) return MapLocale.T(isChineseUi, "Shell Shard Deposit", "甲壳碎片矿");
+                return MapLocale.T(isChineseUi, "Shell Shard Bundle", "甲壳碎片包");
+            }
+            if (!isChineseUi && !string.IsNullOrEmpty(it.Name))
+                return it.Name.Replace('_', ' ');
+            if (!string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var anyLoc) && !string.IsNullOrEmpty(anyLoc))
+                return anyLoc;
+            return string.IsNullOrEmpty(it.Name) ? MapLocale.T(isChineseUi, "Collectible", "未知收集物") : it.Name;
+        }
+
+        public bool TryGetHeroMapPos(out float mx, out float my, out RoomRecord curRoom)
+        {
+            mx = 0f; my = 0f; curRoom = null;
+            if (!_assets.IsLoaded || _assets.Index == null) return false;
+            var gm = GameManager.instance;
+            var hc = HeroController.instance;
+            if (gm == null || hc == null) return false;
+            string sc = gm.sceneName;
+            if (string.IsNullOrEmpty(sc) || !_assets.RoomByScene.TryGetValue(sc, out curRoom)) return false;
+
+            Vector3 p = hc.transform.position;
+            float clampedX = Mathf.Clamp(p.x, 0f, curRoom.Tw);
+            float clampedY = Mathf.Clamp(p.y, 0f, curRoom.Th);
+            mx = (curRoom.Rx + clampedX) - _assets.Index.Ox;
+            my = _assets.Index.ImgH - ((curRoom.Ry + clampedY) - _assets.Index.Oy);
+            return true;
+        }
+
+    }
+}

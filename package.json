@@ -1,13 +1,16 @@
 {
   "name": "silksong-collectible-map",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "private": true,
+  "packageManager": "pnpm@11.25.0",
   "description": "Hollow Knight: Silksong real-terrain collectible map BepInEx plugin",
   "scripts": {
     "prepare": "husky",
     "format": "dotnet format SilksongCollectibleMap.sln",
     "format:check": "dotnet format SilksongCollectibleMap.sln --verify-no-changes",
     "build": "dotnet build SilksongCollectibleMap.sln -c Release --nologo",
+    "test": "dotnet test SilksongCollectibleMap.sln -c Release --nologo",
+    "package": "dotnet build src/SilksongCollectibleMap/SilksongCollectibleMap.csproj -c Release -t:PackageRelease --nologo",
     "lint:commit": "commitlint --edit"
   },
   "devDependencies": {
