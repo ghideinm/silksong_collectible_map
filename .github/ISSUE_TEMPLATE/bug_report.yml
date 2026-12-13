@@ -1,0 +1,31 @@
+name: Bug Report
+description: Report a bug or visual/compatibility issue in SilksongCollectibleMap
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: mod_version
+    attributes:
+      label: Mod Version
+      placeholder: e.g. 2.2.0
+    validations:
+      required: true
+  - type: input
+    id: game_version
+    attributes:
+      label: Game Version & Platform
+      placeholder: e.g. Silksong 1.0.30000 / Windows 11 or Linux Proton
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: BepInEx LogOutput.log (relevant excerpt)
+      render: text
