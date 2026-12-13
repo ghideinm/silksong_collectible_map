@@ -283,7 +283,7 @@ namespace SilksongCollectibleMap
         private int _bottomBtnCachedFontSize = -1;
         private float _bottomBtnCachedScale = -1f;
 
-        // Vanilla toggle return button, Toast banner & soft radial Teleport arrival flash
+        // Vanilla toggle return button, Toast banner (with optional progress bar) & soft radial Teleport arrival flash
         private GameObject _backBtnGo;
         private RectTransform _backBtnRect;
         private Text _backBtnText;
@@ -292,6 +292,7 @@ namespace SilksongCollectibleMap
         private RectTransform _toastRect;
         private OutlineBox _toastBorder;
         private Text _toastText;
+        private Image _toastProgressFill;
 
         private Image _arrivalFlashImg;
 

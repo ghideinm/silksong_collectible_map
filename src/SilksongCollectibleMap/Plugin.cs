@@ -18,6 +18,7 @@ namespace SilksongCollectibleMap
 
         // --- 01. General & Language ---
         private ConfigEntry<UiLanguageMode> _uiLanguage;
+        private ConfigEntry<UiLanguageMode> _f1ConfigLanguage;
         private ConfigEntry<bool> _enableRealTerrain;
         private ConfigEntry<bool> _replaceQuickMap;
         private ConfigEntry<bool> _showMinimap;
@@ -186,6 +187,7 @@ namespace SilksongCollectibleMap
         private bool _invBordersScanned;
 
         private bool IsChineseUi => MapLocale.IsChinese(_uiLanguage != null ? _uiLanguage.Value : UiLanguageMode.Auto);
+        private bool IsChineseF1 => MapLocale.IsChinese(_f1ConfigLanguage != null ? _f1ConfigLanguage.Value : UiLanguageMode.Auto);
 
         private ConfigEntry<T> BindOpt<T>(
             string section,
@@ -234,9 +236,13 @@ namespace SilksongCollectibleMap
             const string S1 = "01. General & Language";
             const string S1Z = "01. 常规与语言";
             _uiLanguage = BindOpt(S1, S1Z, "UiLanguage", UiLanguageMode.Auto, 100,
-                "UI Language", "界面语言",
-                "Language for map HUD, tooltips, and this F1 config menu (Auto follows game/system language).",
-                "大地图、悬停卡片与本 F1 配置面板的显示语言（Auto 自动跟随游戏/系统语言，切换即刻生效）。");
+                "Map UI Language", "地图界面语言",
+                "Language for in-game map labels, hover cards, buttons, and toasts (Auto follows game/system language).",
+                "游戏内地图区域名、悬停卡片、按钮与提示条语言（Auto 自动跟随游戏/系统语言；使用游戏内置中文字体）。");
+            _f1ConfigLanguage = BindOpt(S1, S1Z, "F1ConfigLanguage", UiLanguageMode.Auto, 95,
+                "F1 Menu Language", "F1 配置面板语言",
+                "Independent language for this F1 config window (set English when using English ConfigurationManager in Linux Steam containers).",
+                "独立控制本 F1 配置面板的显示语言（Linux/Steam 容器下若使用原版英文 F1 面板，可单独设为 English 避免方块，不影响地图中文）。");
             _enableRealTerrain = BindOpt(S1, S1Z, "EnableRealTerrainMap", true, 90,
                 "Enable Real-Terrain Full Map", "启用真实地形大地图",
                 "Use stitched real terrain when zoomed into the Full Map (keeps vanilla Wide Map overview when zoomed out).",
@@ -514,16 +520,16 @@ namespace SilksongCollectibleMap
                 "勾选后一键清空本地 previews 实景缩略图缓存，触发后自动复位。");
 
             // Apply initial single-language F1 metadata immediately
-            _lastAppliedF1Zh = IsChineseUi;
+            _lastAppliedF1Zh = IsChineseF1;
             MapLocale.ApplyF1Language(_configMetas, _lastAppliedF1Zh, refreshOpenWindow: false);
 
             Config.SettingChanged += (_, __) => { _nextRefreshTime = 0f; };
-            _uiLanguage.SettingChanged += (_, __) =>
+            _f1ConfigLanguage.SettingChanged += (_, __) =>
             {
-                _lastAppliedF1Zh = IsChineseUi;
+                _lastAppliedF1Zh = IsChineseF1;
                 MapLocale.ApplyF1Language(_configMetas, _lastAppliedF1Zh, refreshOpenWindow: true);
-                _nextRefreshTime = 0f;
             };
+            _uiLanguage.SettingChanged += (_, __) => { _nextRefreshTime = 0f; };
             _manualRebuildNow.SettingChanged += (_, __) =>
             {
                 if (_manualRebuildNow.Value)
@@ -695,12 +701,11 @@ namespace SilksongCollectibleMap
             if (Time.unscaledTime >= _nextLangCheckTime)
             {
                 _nextLangCheckTime = Time.unscaledTime + 0.5f;
-                bool curZh = IsChineseUi;
-                if (curZh != _lastAppliedF1Zh)
+                bool curF1Zh = IsChineseF1;
+                if (curF1Zh != _lastAppliedF1Zh)
                 {
-                    _lastAppliedF1Zh = curZh;
-                    MapLocale.ApplyF1Language(_configMetas, curZh, refreshOpenWindow: true);
-                    _nextRefreshTime = 0f;
+                    _lastAppliedF1Zh = curF1Zh;
+                    MapLocale.ApplyF1Language(_configMetas, curF1Zh, refreshOpenWindow: true);
                 }
             }
 
@@ -852,6 +857,33 @@ namespace SilksongCollectibleMap
             _fullMapOpen && !IsVanillaMapZoomedIn() && _enableRealTerrain.Value && !_viewVanillaTemp
             && _assets != null && _assets.IsLoaded && Time.unscaledTime < _zoomOutFadeEndTime;
 
+        private static float ParseRebuildProgress01(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0.05f;
+            int pctIdx = text.IndexOf('%');
+            if (pctIdx > 0)
+            {
+                int start = pctIdx - 1;
+                while (start >= 0 && (char.IsDigit(text[start]) || text[start] == '.')) start--;
+                if (float.TryParse(text.AsSpan(start + 1, pctIdx - start - 1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float pct))
+                    return Mathf.Clamp01(pct / 100f);
+            }
+            int slashIdx = text.IndexOf('/');
+            if (slashIdx > 0)
+            {
+                int a0 = slashIdx - 1;
+                while (a0 >= 0 && char.IsDigit(text[a0])) a0--;
+                int b1 = slashIdx + 1;
+                while (b1 < text.Length && char.IsDigit(text[b1])) b1++;
+                if (int.TryParse(text.AsSpan(a0 + 1, slashIdx - a0 - 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int cur) &&
+                    int.TryParse(text.AsSpan(slashIdx + 1, b1 - slashIdx - 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int tot) && tot > 0)
+                {
+                    return Mathf.Clamp01((float)cur / tot);
+                }
+            }
+            return 0.08f;
+        }
+
         private bool IsShowingQuickRealMap() =>
             _quickMapOpen && !_fullMapOpen && _enableRealTerrain.Value && _replaceQuickMap.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
 
@@ -896,6 +928,7 @@ namespace SilksongCollectibleMap
                     : (!string.IsNullOrEmpty(_teleport?.LastToastMessage) && Time.unscaledTime < _teleport.ToastExpireTime
                         ? _teleport.LastToastMessage
                         : null));
+            float rebuildProg01 = _rebuildRunning ? ParseRebuildProgress01(_rebuildProgressText) : -1f;
             float arrivalFlashAlpha = (_teleport != null && Time.unscaledTime < _teleport.ArrivalFlashUntil)
                 ? Mathf.Clamp01((_teleport.ArrivalFlashUntil - Time.unscaledTime) / 0.55f)
                 : 0f;
@@ -904,7 +937,7 @@ namespace SilksongCollectibleMap
             {
                 _nativeCanvas.HideAll();
                 if (hudCam != null && (!string.IsNullOrEmpty(toastMsg) || arrivalFlashAlpha > 0.01f))
-                    _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
+                    _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
                 return;
             }
 
@@ -1003,7 +1036,7 @@ namespace SilksongCollectibleMap
                     TryTriggerHoveredTeleport();
                 }
 
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
+                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else if (IsFadingOutFullRealMap())
             {
@@ -1043,7 +1076,7 @@ namespace SilksongCollectibleMap
                     Interactive = false,
                 };
                 _nativeCanvas.RenderFullMap(in fadeParams, out _);
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
+                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else if (IsShowingQuickRealMap())
             {
@@ -1066,7 +1099,7 @@ namespace SilksongCollectibleMap
                     _hasWaypoint,
                     _waypointMx,
                     _waypointMy);
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
+                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else if (((_fullMapOpen && IsVanillaMapZoomedIn()) || _quickMapOpen) && _enableRealTerrain.Value && _viewVanillaTemp)
             {
@@ -1083,7 +1116,8 @@ namespace SilksongCollectibleMap
                         SyncVanillaSuppression();
                     },
                     toastMsg: toastMsg,
-                    arrivalFlashAlpha: arrivalFlashAlpha);
+                    arrivalFlashAlpha: arrivalFlashAlpha,
+                    rebuildProgress01: rebuildProg01);
             }
             else if (_showMinimap.Value && IsGameplayForMinimap() && _miniCamInit)
             {
@@ -1118,7 +1152,7 @@ namespace SilksongCollectibleMap
                     WaypointMy = _waypointMy,
                 };
                 _nativeCanvas.RenderMinimap(in miniParams);
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
+                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else
             {
@@ -1128,7 +1162,7 @@ namespace SilksongCollectibleMap
                     RestoreVanillaInvCamera();
                 }
                 _nativeCanvas.HideAll();
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
+                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
         }
 

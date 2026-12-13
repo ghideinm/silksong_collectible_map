@@ -328,7 +328,8 @@ namespace SilksongCollectibleMap
             bool showReturnBtn,
             Action onReturnReal,
             string toastMsg,
-            float arrivalFlashAlpha = 0f)
+            float arrivalFlashAlpha = 0f,
+            float rebuildProgress01 = -1f)
         {
             bool showFlash = arrivalFlashAlpha > 0.01f;
             bool needOverlay = showReturnBtn || !string.IsNullOrEmpty(toastMsg) || showFlash;
@@ -373,12 +374,24 @@ namespace SilksongCollectibleMap
             if (!string.IsNullOrEmpty(toastMsg))
             {
                 if (!_toastGo.activeSelf) _toastGo.SetActive(true);
-                float tw = Mathf.Min(580f * s, pr.width - 40f * s);
-                float th = Mathf.Round(34f * s);
+                bool hasProgress = rebuildProgress01 >= 0f;
+                float tw = Mathf.Min((hasProgress ? 620f : 580f) * s, pr.width - 40f * s);
+                float th = Mathf.Round((hasProgress ? 40f : 34f) * s);
                 SetRectIfChanged(_toastRect, new Vector2(0f, pr.height * 0.5f - th * 0.5f - 16f * s), new Vector2(tw, th));
                 _toastBorder.SetStyle(1.2f * s, new Color(1f, 0.82f, 0.30f, 0.82f));
                 SetFontSizeIfChanged(_toastText, Mathf.Max(11, Mathf.RoundToInt(14f * s)));
                 SetTextIfChanged(_toastText, toastMsg);
+
+                if (_toastProgressFill != null)
+                {
+                    if (_toastProgressFill.gameObject.activeSelf != hasProgress) _toastProgressFill.gameObject.SetActive(hasProgress);
+                    if (hasProgress)
+                    {
+                        float frac = Mathf.Clamp01(rebuildProgress01);
+                        float barH = Mathf.Max(3f, Mathf.Round(4f * s));
+                        _toastProgressFill.rectTransform.sizeDelta = new Vector2(tw * frac, barH);
+                    }
+                }
             }
             else if (_toastGo.activeSelf)
             {

@@ -59,12 +59,22 @@ namespace SilksongCollectibleMap
             _backBtnText.text = "Real Terrain [M/Y]";
             _backBtnGo.SetActive(false);
 
-            // Toast notification banner
+            // Toast notification banner (with bottom golden progress fill bar for cold-start cache rebuild)
             _toastGo = CreateUiChild(_overlayCanvas.transform, "Toast");
             _toastRect = _toastGo.GetComponent<RectTransform>();
             var toastBg = _toastGo.AddComponent<Image>();
             toastBg.color = new Color(0.05f, 0.07f, 0.12f, 0.94f);
             toastBg.raycastTarget = false;
+            var progGo = CreateUiChild(_toastGo.transform, "ProgressFill");
+            var progRt = progGo.GetComponent<RectTransform>();
+            progRt.anchorMin = new Vector2(0f, 0f);
+            progRt.anchorMax = new Vector2(0f, 0f);
+            progRt.pivot = new Vector2(0f, 0f);
+            progRt.anchoredPosition = Vector2.zero;
+            _toastProgressFill = progGo.AddComponent<Image>();
+            _toastProgressFill.color = new Color(1.00f, 0.84f, 0.34f, 0.88f);
+            _toastProgressFill.raycastTarget = false;
+            progGo.SetActive(false);
             _toastBorder = CreateOutlineBox(_toastRect, "Border");
             var toastTxtGo = CreateUiChild(_toastGo.transform, "Text");
             StretchFull(toastTxtGo.GetComponent<RectTransform>());
