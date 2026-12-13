@@ -827,7 +827,8 @@ namespace SilksongCollectibleMap
             bool inGameplay = IsGameplayForMinimap();
             if (inGameplay && HeroController.instance != null)
             {
-                var hp = HeroController.instance.transform.position;
+                // Cast to Component so Silksong.GameLibs' publicized private HeroController.transform field is never bound.
+                var hp = ((Component)HeroController.instance).transform.position;
                 _previews?.PollNearbyCaptures(SceneManager.GetActiveScene().name, new Vector2(hp.x, hp.y), _assets, _showScenePreviews.Value);
 
                 if (_tracker.TryGetHeroMapPos(out float hx, out float hy, out _))

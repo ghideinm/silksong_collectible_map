@@ -499,7 +499,8 @@ namespace SilksongCollectibleMap
             string sc = gm.sceneName;
             if (string.IsNullOrEmpty(sc) || !_assets.RoomByScene.TryGetValue(sc, out curRoom)) return false;
 
-            Vector3 p = hc.transform.position;
+            // Cast to Component so Silksong.GameLibs' publicized private HeroController.transform field is never bound.
+            Vector3 p = ((Component)hc).transform.position;
             float clampedX = Mathf.Clamp(p.x, 0f, curRoom.Tw);
             float clampedY = Mathf.Clamp(p.y, 0f, curRoom.Th);
             mx = (curRoom.Rx + clampedX) - _assets.Index.Ox;

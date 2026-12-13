@@ -232,8 +232,10 @@ namespace SilksongCollectibleMap
 
         private void PlaceHeroSafely(HeroController hc, float x, float y, float invulnSeconds)
         {
-            Vector3 dest = new Vector3(x, y, hc.transform.position.z);
-            hc.transform.position = dest;
+            // Cast to Component so Silksong.GameLibs' publicized private HeroController.transform field is never bound.
+            Transform heroTransform = ((Component)hc).transform;
+            Vector3 dest = new Vector3(x, y, heroTransform.position.z);
+            heroTransform.position = dest;
 
             var rb = hc.GetComponent<Rigidbody2D>();
             if (rb != null)
