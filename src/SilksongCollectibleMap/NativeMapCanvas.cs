@@ -125,6 +125,15 @@ namespace SilksongCollectibleMap
             public Image Img;
         }
 
+        private sealed class EdgeIndicatorSlot
+        {
+            public GameObject Root;
+            public RectTransform Rect;
+            public Image Bg;
+            public Image Icon;
+            public Image Arrow;
+        }
+
         private sealed class OutlineBox
         {
             public GameObject Root;
@@ -209,6 +218,7 @@ namespace SilksongCollectibleMap
             public Image WaypointImage;
             public Image WaypointRing;
             public Image WaypointArrow;
+            public readonly List<EdgeIndicatorSlot> EdgeIndicatorPool = new List<EdgeIndicatorSlot>();
             public OutlineBox HoverRing;
             public Image CocoonImage;
             public Image HornetImage;
@@ -260,13 +270,9 @@ namespace SilksongCollectibleMap
         private Text _hoverSubText;
         private Text _hoverHintText;
 
-        // Bottom HUD strip (compact Act tag + 5 native category icon counters + 4 concise buttons)
+        // Bottom HUD strip (clean right-aligned concise buttons only)
         private GameObject _bottomHudGo;
         private RectTransform _bottomHudRect;
-        private Text _bottomActText;
-        private readonly RectTransform[] _bottomStatItemRects = new RectTransform[5];
-        private readonly Image[] _bottomStatIcons = new Image[5];
-        private readonly Text[] _bottomStatCounts = new Text[5];
         private readonly RectTransform[] _bottomBtnRects = new RectTransform[4];
         private readonly Image[] _bottomBtnBgs = new Image[4];
         private readonly Text[] _bottomBtnTexts = new Text[4];
@@ -1069,6 +1075,90 @@ namespace SilksongCollectibleMap
             {
                 if (pool[i].Root.activeSelf) pool[i].Root.SetActive(false);
             }
+        }
+
+        private EdgeIndicatorSlot AcquireEdgeIndicator(TerrainViewportWidget w, int index)
+        {
+            while (w.EdgeIndicatorPool.Count <= index)
+            {
+                var root = CreateUiChild(w.PinsLayer, $"EdgeInd_{w.EdgeIndicatorPool.Count}");
+                var rt = root.GetComponent<RectTransform>();
+
+                var bgGo = CreateUiChild(root.transform, "Bg");
+                var bg = bgGo.AddComponent<Image>();
+                bg.sprite = _glowDiscSprite;
+                bg.color = new Color(0.02f, 0.03f, 0.05f, 0.82f);
+                bg.raycastTarget = false;
+
+                var icon = CreateSpriteImage(root.transform, "Icon");
+                var arrow = CreateSpriteImage(root.transform, "Arrow");
+                arrow.sprite = _arrowSprite;
+
+                w.EdgeIndicatorPool.Add(new EdgeIndicatorSlot { Root = root, Rect = rt, Bg = bg, Icon = icon, Arrow = arrow });
+            }
+            var slot = w.EdgeIndicatorPool[index];
+            if (!slot.Root.activeSelf) slot.Root.SetActive(true);
+            return slot;
+        }
+
+        private static void HideUnusedEdgeIndicators(TerrainViewportWidget w, int usedCount)
+        {
+            for (int i = usedCount; i < w.EdgeIndicatorPool.Count; i++)
+            {
+                if (w.EdgeIndicatorPool[i].Root.activeSelf) w.EdgeIndicatorPool[i].Root.SetActive(false);
+            }
+        }
+
+        private void TryAddOffscreenEdgeIndicator(
+            TerrainViewportWidget w,
+            ref int used,
+            float targetMx,
+            float targetMy,
+            Sprite iconSprite,
+            Color arrowTint,
+            float camX,
+            float camY,
+            float effZoom,
+            float s)
+        {
+            if (iconSprite == null) return;
+            Vector2 vp = w.ViewportRect.sizeDelta;
+            float halfW = vp.x * 0.5f;
+            float halfH = vp.y * 0.5f;
+            float vx = (targetMx - camX) * effZoom;
+            float vy = (camY - targetMy) * effZoom;
+
+            // Only show when target is outside the current viewport
+            if (Mathf.Abs(vx) <= halfW - 10f * s && Mathf.Abs(vy) <= halfH - 10f * s) return;
+
+            float pad = 26f * s;
+            float limX = Mathf.Max(20f, halfW - pad);
+            float limY = Mathf.Max(20f, halfH - pad);
+            float sx = Mathf.Abs(vx) > 0.001f ? limX / Mathf.Abs(vx) : float.MaxValue;
+            float sy = Mathf.Abs(vy) > 0.001f ? limY / Mathf.Abs(vy) : float.MaxValue;
+            float k = Mathf.Min(sx, sy);
+            float ex = vx * k;
+            float ey = vy * k;
+
+            float dirLen = Mathf.Sqrt(vx * vx + vy * vy);
+            float nx = dirLen > 1e-4f ? vx / dirLen : 0f;
+            float ny = dirLen > 1e-4f ? vy / dirLen : 1f;
+            float angleDeg = Mathf.Atan2(ny, nx) * Mathf.Rad2Deg - 90f;
+
+            float iconSz = 22f * s;
+            float arrSz = 12f * s;
+            float arrOff = iconSz * 0.66f;
+
+            var slot = AcquireEdgeIndicator(w, used++);
+            SetRectIfChanged(slot.Rect, new Vector2(ex, ey), new Vector2(iconSz * 1.6f, iconSz * 1.6f));
+            SetRectIfChanged(slot.Bg.rectTransform, Vector2.zero, new Vector2(iconSz * 1.45f, iconSz * 1.45f));
+            if (slot.Icon.sprite != iconSprite) slot.Icon.sprite = iconSprite;
+            SetColorIfChanged(slot.Icon, new Color(1f, 1f, 1f, 0.96f));
+            SetRectIfChanged(slot.Icon.rectTransform, Vector2.zero, new Vector2(iconSz, iconSz));
+
+            SetRectIfChanged(slot.Arrow.rectTransform, new Vector2(nx * arrOff, ny * arrOff), new Vector2(arrSz, arrSz));
+            slot.Arrow.rectTransform.localRotation = Quaternion.Euler(0f, 0f, angleDeg);
+            SetColorIfChanged(slot.Arrow, arrowTint);
         }
 
         private static void UpdateHeroAndCocoon(TerrainViewportWidget w, GameStateTracker tracker, float camX, float camY, float effZoom, float heroSize, float alpha, bool pulseHornet)

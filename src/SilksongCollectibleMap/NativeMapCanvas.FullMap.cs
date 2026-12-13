@@ -15,7 +15,7 @@ namespace SilksongCollectibleMap
                 "FullViewport",
                 withLabelsAndCrosshair: true,
                 withConnectors: true,
-                withWaypointArrow: false,
+                withWaypointArrow: true,
                 SoftMask.DownSamplingRate.None);
 
             _overlayCanvas = CreateWorldCanvas("OverlayCanvas", "Inventory", 150, out _overlayGroup);
@@ -27,23 +27,9 @@ namespace SilksongCollectibleMap
 
             BuildHoverCard(_overlayCanvas.transform);
 
-            // Bottom inline HUD strip (Act tag + 5 native category icon counters + 4 concise buttons)
+            // Bottom inline HUD strip (clean right-aligned quick toggle buttons only)
             _bottomHudGo = CreateUiChild(_overlayCanvas.transform, "BottomHud");
             _bottomHudRect = _bottomHudGo.GetComponent<RectTransform>();
-
-            var actGo = CreateUiChild(_bottomHudGo.transform, "ActTag");
-            _bottomActText = CreateText(actGo, 12, FontStyle.Bold, TextAnchor.MiddleLeft, new Color(0.84f, 0.80f, 0.70f, 0.92f), richText: false);
-            AddShadow(actGo);
-
-            for (int i = 0; i < 5; i++)
-            {
-                var itemGo = CreateUiChild(_bottomHudGo.transform, $"Stat_{i}");
-                _bottomStatItemRects[i] = itemGo.GetComponent<RectTransform>();
-                _bottomStatIcons[i] = CreateSpriteImage(itemGo.transform, "Icon");
-                var cntGo = CreateUiChild(itemGo.transform, "Count");
-                _bottomStatCounts[i] = CreateText(cntGo, 13, FontStyle.Normal, TextAnchor.MiddleLeft, new Color(0.88f, 0.86f, 0.80f, 0.95f), richText: false);
-                AddShadow(cntGo);
-            }
 
             for (int i = 0; i < 4; i++)
             {
@@ -354,6 +340,59 @@ namespace SilksongCollectibleMap
             }
             HideUnusedPins(_fullViewport, pinUsed);
 
+            // Check hover hit-testing against Death Cocoon (so player can inspect rosaries inside cocoon & warp if enabled!)
+            bool hasCocoon = p.Tracker.TryGetCocoonTarget(p.IsChineseUi, p.ShowTechnicalSceneIds, out var cocoonPin);
+            if (hasCocoon)
+            {
+                float cvx = (cocoonPin.Mx - p.CamX) * effZoom;
+                float cvy = (p.CamY - cocoonPin.My) * effZoom;
+                if (Mathf.Abs(cvx) <= cullXPin && Mathf.Abs(cvy) <= cullYPin)
+                {
+                    float cdist = Vector2.Distance(cursorVp, new Vector2(cvx, cvy));
+                    if (cdist < bestDist)
+                    {
+                        bestDist = cdist;
+                        cocoonPin.ScreenX = cvx;
+                        cocoonPin.ScreenY = cvy;
+                        result.HoveredPin = cocoonPin;
+                        result.HasHoveredPin = true;
+                    }
+                }
+            }
+
+            // Off-screen Edge Directional Arrows for Death Cocoon & Active Quest Pins (vanilla MapMarkerArrow parity!)
+            int edgeUsed = 0;
+            if (hasCocoon && p.Tracker.CocoonSprite != null)
+            {
+                TryAddOffscreenEdgeIndicator(
+                    _fullViewport,
+                    ref edgeUsed,
+                    cocoonPin.Mx,
+                    cocoonPin.My,
+                    p.Tracker.CocoonSprite,
+                    new Color(0.95f, 0.97f, 1.00f, 0.95f),
+                    p.CamX,
+                    p.CamY,
+                    effZoom,
+                    s);
+            }
+            for (int i = 0; i < pins.Count; i++)
+            {
+                if (!pins[i].IsQuest) continue;
+                TryAddOffscreenEdgeIndicator(
+                    _fullViewport,
+                    ref edgeUsed,
+                    pins[i].Mx,
+                    pins[i].My,
+                    pins[i].Sprite,
+                    new Color(1.00f, 0.88f, 0.42f, 0.95f),
+                    p.CamX,
+                    p.CamY,
+                    effZoom,
+                    s);
+            }
+            HideUnusedEdgeIndicators(_fullViewport, edgeUsed);
+
             // Hover ring
             if (result.HasHoveredPin)
             {
@@ -370,7 +409,7 @@ namespace SilksongCollectibleMap
             }
 
             // 4. Waypoint Beacon + Native Hornet (compact, no pulse) & Cocoon + Controller Crosshair
-            UpdateWaypointMarker(_fullViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.CamX, p.CamY, effZoom, 18f * s, 1f, clampEdgeArrow: false, animatePulse: true);
+            UpdateWaypointMarker(_fullViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.CamX, p.CamY, effZoom, 18f * s, 1f, clampEdgeArrow: true, animatePulse: true);
             UpdateHeroAndCocoon(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, 18f * s, 1f, pulseHornet: false);
 
             bool showCross = !p.UsingMouseCursor;
@@ -639,65 +678,6 @@ namespace SilksongCollectibleMap
                 }
 
                 rx -= gap;
-            }
-
-            // Left side: compact Act tag + 5 native category icons with pure numbers
-            float lx = -barW * 0.5f;
-            float availW = rx - lx - 10f * s;
-            bool showStats = availW > 220f * s;
-            if (_bottomActText.gameObject.activeSelf != showStats) _bottomActText.gameObject.SetActive(showStats);
-            if (showStats)
-            {
-                int actFont = Mathf.Max(10, Mathf.RoundToInt(12f * s));
-                SetFontSizeIfChanged(_bottomActText, actFont);
-                SetTextIfChanged(_bottomActText, p.Tracker.CurrentActLabel);
-                float actW = Mathf.Max(46f * s, _bottomActText.preferredWidth + 10f * s);
-                SetRectIfChanged(_bottomActText.rectTransform, new Vector2(lx + actW * 0.5f, 0f), new Vector2(actW, bh));
-                lx += actW + 6f * s;
-
-                float iconSz = Mathf.Round(16f * s);
-                float itemGap = Mathf.Round(10f * s);
-                string[] cats = { "core", "relic", "flea", "rosary", "shards" };
-                int[] counts =
-                {
-                    p.Tracker.RemCore,
-                    p.Tracker.RemRelic,
-                    p.Tracker.RemFlea,
-                    p.Tracker.RemRosary,
-                    p.Tracker.RemShards
-                };
-
-                for (int i = 0; i < 5; i++)
-                {
-                    var itemRt = _bottomStatItemRects[i];
-                    var ic = _bottomStatIcons[i];
-                    var ct = _bottomStatCounts[i];
-
-                    float itemW = iconSz + 36f * s;
-                    bool fits = (lx + itemW) <= (rx - 6f * s);
-                    if (itemRt.gameObject.activeSelf != fits) itemRt.gameObject.SetActive(fits);
-                    if (!fits) continue;
-
-                    Sprite sp = p.Tracker.GetCategoryIconSprite(cats[i]);
-                    if (sp != null && ic.sprite != sp) ic.sprite = sp;
-                    SetColorIfChanged(ic, Color.white);
-                    SetFontSizeIfChanged(ct, btnFont);
-                    SetTextIfChanged(ct, counts[i].ToString());
-                    float cntW = Mathf.Max(22f * s, ct.preferredWidth + 4f * s);
-                    float totalW = iconSz + 4f * s + cntW;
-
-                    SetRectIfChanged(itemRt, new Vector2(lx + totalW * 0.5f, 0f), new Vector2(totalW, bh));
-                    SetRectIfChanged(ic.rectTransform, new Vector2(-totalW * 0.5f + iconSz * 0.5f, 0f), new Vector2(iconSz, iconSz));
-                    SetRectIfChanged(ct.rectTransform, new Vector2(-totalW * 0.5f + iconSz + 4f * s + cntW * 0.5f, 0f), new Vector2(cntW, bh));
-                    lx += totalW + itemGap;
-                }
-            }
-            else
-            {
-                for (int i = 0; i < 5; i++)
-                {
-                    if (_bottomStatItemRects[i].gameObject.activeSelf) _bottomStatItemRects[i].gameObject.SetActive(false);
-                }
             }
 
             return consumedClick;
