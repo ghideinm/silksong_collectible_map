@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using GlobalEnums;
 using HarmonyLib;
 using UnityEngine;
 
@@ -8,8 +9,17 @@ namespace SilksongCollectibleMap
 {
     public partial class CollectibleMapPlugin
     {
-        private readonly List<Component> _cachedVanillaMapRoots = new List<Component>(8);
+        private readonly List<Component> _cachedVanillaMapRoots = new List<Component>(12);
         private bool _vanillaRootsCollected;
+
+        private static readonly FieldInfo InvIsZoomedField = typeof(InventoryMapManager).GetField("isZoomed", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvKeyParentField = typeof(InventoryMapManager).GetField("keyParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvKeyPromptField = typeof(InventoryMapManager).GetField("keyPrompt", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowUpField = typeof(InventoryMapManager).GetField("panArrowUp", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowDownField = typeof(InventoryMapManager).GetField("panArrowDown", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowLeftField = typeof(InventoryMapManager).GetField("panArrowLeft", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvPanArrowRightField = typeof(InventoryMapManager).GetField("panArrowRight", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        private static readonly FieldInfo InvSceneMapFadeField = typeof(InventoryMapManager).GetField("sceneMapFade", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         private void PatchGameMapHooks()
         {
@@ -32,7 +42,20 @@ namespace SilksongCollectibleMap
                 if (paneDisable != null)
                     _harmony.Patch(paneDisable, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_InvMapDisable)));
 
-                // Prevent Left/Right stick panning on Full Map from accidentally switching to adjacent Inventory tabs!
+                // Hook vanilla ZoomIn / AutoZoomIn / ZoomOut for 3A (WideMap overview <-> Real-Terrain zoomed detail)
+                var zoomIn = typeof(InventoryMapManager).GetMethod("ZoomIn", BF, null, new[] { typeof(MapZone), typeof(bool) }, null);
+                if (zoomIn != null)
+                    _harmony.Patch(zoomIn, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomIn)));
+
+                var autoZoomIn = typeof(InventoryMapManager).GetMethod("AutoZoomIn", BF);
+                if (autoZoomIn != null)
+                    _harmony.Patch(autoZoomIn, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_AutoZoomIn)));
+
+                var zoomOut = typeof(InventoryMapManager).GetMethod("ZoomOut", BF);
+                if (zoomOut != null)
+                    _harmony.Patch(zoomOut, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomOut)));
+
+                // Block directional nav ONLY when zoomed into our real-terrain map (WideMap overview keeps full vanilla navigation!)
                 var moveSel = typeof(InventoryMapManager).GetMethod("MoveSelection", BF);
                 if (moveSel != null)
                     _harmony.Patch(moveSel, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
@@ -45,7 +68,6 @@ namespace SilksongCollectibleMap
                 if (superBtn != null)
                     _harmony.Patch(superBtn, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
 
-                // Track overall Inventory open/close so Top-Right Minimap hides cleanly on ALL tabs (Tools/Quests/Journal/Map)
                 var openInv = typeof(InventoryPaneList).GetMethod("OnOpeningInventory", BF);
                 if (openInv != null)
                     _harmony.Patch(openInv, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_OpeningInventory)));
@@ -58,6 +80,14 @@ namespace SilksongCollectibleMap
             {
                 Logger.LogError($"[真实地形地图] Harmony Hook 挂载异常: {ex}");
             }
+        }
+
+        private bool IsVanillaMapZoomedIn()
+        {
+            if (_activeInvMgr == null) return false;
+            if (InvIsZoomedField != null && InvIsZoomedField.GetValue(_activeInvMgr) is bool z)
+                return z;
+            return true;
         }
 
         private static bool Prefix_BlockInvMapNav(ref bool __result)
@@ -101,6 +131,27 @@ namespace SilksongCollectibleMap
             Instance?.OnFullMapClosed(__instance);
         }
 
+        private static void Postfix_ZoomIn(InventoryMapManager __instance, MapZone mapZone)
+        {
+            Instance?.OnVanillaMapZoomedIn(__instance, mapZone);
+        }
+
+        private static void Postfix_AutoZoomIn(InventoryMapManager __instance)
+        {
+            if (Instance != null)
+            {
+                MapZone z = MapZone.NONE;
+                try { z = __instance.GetCurrentMapZone(); }
+                catch { }
+                Instance.OnVanillaMapZoomedIn(__instance, z);
+            }
+        }
+
+        private static void Postfix_ZoomOut(InventoryMapManager __instance)
+        {
+            Instance?.OnVanillaMapZoomedOut(__instance);
+        }
+
         private void OnFullMapOpened(InventoryMapManager mgr)
         {
             _activeInvMgr = mgr;
@@ -121,6 +172,68 @@ namespace SilksongCollectibleMap
                 CenterCameraOnHero(keepZoom: false, defaultZoom: 1.5f);
             RefreshGameStateNow();
             SyncVanillaSuppression();
+        }
+
+        private void OnVanillaMapZoomedIn(InventoryMapManager mgr, MapZone selectedZone)
+        {
+            _activeInvMgr = mgr;
+            _fullMapOpen = true;
+            _mapOpenedTime = Time.unscaledTime;
+            _dragging = false;
+            _mouseInit = false;
+            _vanillaRootsCollected = false;
+            _cachedVanillaMapRoots.Clear();
+            _nativeCanvas?.ResetFadeGroupCache();
+
+            // Focus camera on the selected zone from WideMap (or Hornet if zooming into Hornet's current zone!)
+            MapZone heroZone = MapZone.NONE;
+            try { heroZone = mgr.GetCurrentMapZone(); }
+            catch { }
+
+            if (selectedZone == MapZone.NONE || selectedZone == heroZone)
+            {
+                if (!_rememberMapCamera.Value || !_hasSavedCamera)
+                    CenterCameraOnHero(keepZoom: false, defaultZoom: 1.55f);
+            }
+            else if (!FocusCameraOnMapZone(selectedZone))
+            {
+                CenterCameraOnHero(keepZoom: false, defaultZoom: 1.55f);
+            }
+
+            RefreshGameStateNow();
+            SyncVanillaSuppression();
+        }
+
+        private void OnVanillaMapZoomedOut(InventoryMapManager mgr)
+        {
+            if (_activeInvMgr == mgr || mgr == null)
+            {
+                _dragging = false;
+                // Restore vanilla WideMap immediately so the player sees Silksong's schematic region blocks!
+                RestoreVanillaInvCamera();
+                _nativeCanvas?.HideAll();
+            }
+        }
+
+        private bool FocusCameraOnMapZone(MapZone zone)
+        {
+            if (_assets == null || !_assets.IsLoaded || _assets.Index?.Zones == null) return false;
+            string zStr = zone.ToString().Replace("_", " ");
+            var zones = _assets.Index.Zones;
+            for (int i = 0; i < zones.Count; i++)
+            {
+                string en = (zones[i].En ?? "").Replace("'", "").Replace("The ", "").Trim();
+                if (!string.IsNullOrEmpty(en) &&
+                    (zStr.Contains(en, StringComparison.OrdinalIgnoreCase) || en.Contains(zStr, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _camX = zones[i].Mx;
+                    _camY = zones[i].My;
+                    _zoom = 1.15f;
+                    _hasSavedCamera = true;
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void OnFullMapClosed(InventoryMapManager mgr)
@@ -167,11 +280,10 @@ namespace SilksongCollectibleMap
                 if (c != null && seen.Add(c.transform))
                     _cachedVanillaMapRoots.Add(c);
             }
-
-            void TryAddGo(object obj)
+            void TryAddGo(GameObject go)
             {
-                if (obj is GameObject go && go != null) TryAdd(go.transform);
-                else if (obj is Component comp) TryAdd(comp);
+                if (go != null && seen.Add(go.transform))
+                    _cachedVanillaMapRoots.Add(go.transform);
             }
 
             if (_activeInvMgr != null)
@@ -179,49 +291,47 @@ namespace SilksongCollectibleMap
                 TryAdd(InvGameMapField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvWideMapField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvSceneMapField?.GetValue(_activeInvMgr) as Component);
-                TryAdd(InvSceneMapFadeField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvGameMapParentField?.GetValue(_activeInvMgr) as Component);
                 TryAdd(InvWideMapParentField?.GetValue(_activeInvMgr) as Component);
-                TryAddGo(InvKeyParentField?.GetValue(_activeInvMgr));
-                TryAddGo(InvKeyPromptField?.GetValue(_activeInvMgr));
-                TryAddGo(InvPanArrowUpField?.GetValue(_activeInvMgr));
-                TryAddGo(InvPanArrowDownField?.GetValue(_activeInvMgr));
-                TryAddGo(InvPanArrowLeftField?.GetValue(_activeInvMgr));
-                TryAddGo(InvPanArrowRightField?.GetValue(_activeInvMgr));
+
+                // Also hide leaking vanilla legend ("长椅"), Key Action ("隐藏图例 None"), and Pan Arrows!
+                // Note: keep Confirm Action ("缩小 Esc") visible so the player sees the Zoom Out to WideMap prompt!
+                TryAddGo(InvKeyParentField?.GetValue(_activeInvMgr) as GameObject);
+                TryAddGo(InvKeyPromptField?.GetValue(_activeInvMgr) as GameObject);
+                TryAddGo(InvPanArrowUpField?.GetValue(_activeInvMgr) as GameObject);
+                TryAddGo(InvPanArrowDownField?.GetValue(_activeInvMgr) as GameObject);
+                TryAddGo(InvPanArrowLeftField?.GetValue(_activeInvMgr) as GameObject);
+                TryAddGo(InvPanArrowRightField?.GetValue(_activeInvMgr) as GameObject);
             }
+
             var gmanMap = GameManager.instance != null && GameManager.instance.gameMap != null
                 ? GameManager.instance.gameMap.GetComponent<GameMap>()
                 : null;
             TryAdd(gmanMap);
-            foreach (var gm in UnityEngine.Object.FindObjectsByType<GameMap>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
-                TryAdd(gm);
+
+            // Hide Silksong's Game Map Quads (renders the mapCamera RenderTexture onto HudCamera!)
+            var hudCam = GameCameras.instance != null ? GameCameras.instance.hudCamera : null;
+            if (hudCam != null)
+            {
+                var quads = hudCam.transform.Find("In-game/Game Map Quads");
+                if (quads != null) TryAdd(quads);
+            }
+
             foreach (var wm in UnityEngine.Object.FindObjectsByType<InventoryWideMap>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
                 TryAdd(wm);
         }
 
-        private static void ClearCameraRenderTexture(Camera cam)
-        {
-            if (cam == null || cam.targetTexture == null) return;
-            var prev = RenderTexture.active;
-            RenderTexture.active = cam.targetTexture;
-            GL.Clear(true, true, Color.clear);
-            RenderTexture.active = prev;
-        }
-
         private void HideActiveSubtree(Component root)
         {
-            if (root == null) return;
-            // Use forceRenderingOff on all child Renderers (including inactive/NestedFadeGroup-managed ones)
-            // so NestedFadeGroup / GameMapScene updates in LateUpdate can never bleed vanilla map lines through!
-            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+            if (root == null || !root.gameObject.activeInHierarchy) return;
+            foreach (var r in root.GetComponentsInChildren<Renderer>(false))
             {
-                if (r != null && !r.forceRenderingOff)
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy)
                 {
-                    r.forceRenderingOff = true;
+                    r.enabled = false;
                     _hiddenFullMapRenderers.Add(r);
                 }
             }
-            if (!root.gameObject.activeInHierarchy) return;
             foreach (var g in root.GetComponentsInChildren<UnityEngine.UI.Graphic>(false))
             {
                 if (g != null && g.enabled && g.gameObject.activeInHierarchy)
@@ -242,49 +352,22 @@ namespace SilksongCollectibleMap
 
         private void SyncVanillaSuppression()
         {
-            bool wantFullReal = _fullMapOpen && _enableRealTerrain.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
+            bool wantFullReal = IsShowingFullRealMap();
             if (wantFullReal && _activeInvMgr != null)
             {
                 var cam = InvMapCameraField?.GetValue(_activeInvMgr) as Camera;
-                if (cam != null)
+                if (cam != null && cam.enabled)
                 {
-                    if (cam.enabled)
-                    {
-                        _hiddenMapCamera = cam;
-                        cam.enabled = false;
-                        ClearCameraRenderTexture(cam);
-                    }
-                    // Also hide any display quad/RawImage referencing mapCamera.targetTexture
-                    if (cam.targetTexture != null && (!_vanillaRootsCollected || _hiddenFullMapRenderers.Count == 0))
-                    {
-                        var rt = cam.targetTexture;
-                        foreach (var r in _activeInvMgr.GetComponentsInChildren<Renderer>(true))
-                        {
-                            if (r != null && !r.forceRenderingOff && r.sharedMaterial != null && r.sharedMaterial.mainTexture == rt)
-                            {
-                                r.forceRenderingOff = true;
-                                _hiddenFullMapRenderers.Add(r);
-                            }
-                        }
-                        foreach (var ri in _activeInvMgr.GetComponentsInChildren<UnityEngine.UI.RawImage>(true))
-                        {
-                            if (ri != null && ri.enabled && ri.texture == rt)
-                            {
-                                ri.enabled = false;
-                                _hiddenFullMapBehaviours.Add(ri);
-                            }
-                        }
-                    }
+                    _hiddenMapCamera = cam;
+                    cam.enabled = false;
                 }
 
-                // Re-assert suppression on already-tracked components in O(N)
                 foreach (var r in _hiddenFullMapRenderers)
-                    if (r != null && !r.forceRenderingOff) r.forceRenderingOff = true;
+                    if (r != null && r.enabled) r.enabled = false;
                 foreach (var b in _hiddenFullMapBehaviours)
                     if (b != null && b.enabled) b.enabled = false;
 
-                // Scan only cached vanilla map roots once on open and every 30 frames to catch newly shown GameMapScenes
-                if (!_vanillaRootsCollected || _hiddenFullMapRenderers.Count == 0 || Time.frameCount % 30 == 0)
+                if (!_vanillaRootsCollected || _hiddenFullMapRenderers.Count == 0 || Time.frameCount % 20 == 0)
                 {
                     CollectVanillaMapRootsOnce();
                     for (int i = 0; i < _cachedVanillaMapRoots.Count; i++)
@@ -296,31 +379,33 @@ namespace SilksongCollectibleMap
                 RestoreVanillaInvCamera();
             }
 
-            bool wantQuickReal = _quickMapOpen && _enableRealTerrain.Value && _replaceQuickMap.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
+            bool wantQuickReal = IsShowingQuickRealMap();
             if (wantQuickReal && _activeQuickGameMap != null)
             {
-                if (_hiddenQuickRenderers.Count == 0)
+                // Hide ALL Renderers (including MeshRenderer for tk2dSprite Compass Icon & TMP Area Names!)
+                foreach (var r in _hiddenQuickRenderers)
+                    if (r != null && r.enabled) r.enabled = false;
+
+                if (_hiddenQuickRenderers.Count == 0 || Time.frameCount % 20 == 0)
                 {
-                    foreach (var sr in _activeQuickGameMap.GetComponentsInChildren<SpriteRenderer>(false))
+                    foreach (var r in _activeQuickGameMap.GetComponentsInChildren<Renderer>(false))
                     {
-                        if (sr == null || !sr.enabled || !sr.gameObject.activeInHierarchy) continue;
-                        if (sr.GetComponentInParent<GameMapScene>() != null ||
-                            sr.gameObject.name.Contains("Map", StringComparison.OrdinalIgnoreCase) ||
-                            sr.gameObject.name.Contains("Compass", StringComparison.OrdinalIgnoreCase) ||
-                            sr.gameObject.name.Contains("Pin", StringComparison.OrdinalIgnoreCase))
+                        if (r != null && r.enabled && r.gameObject.activeInHierarchy)
                         {
-                            sr.enabled = false;
-                            _hiddenQuickRenderers.Add(sr);
+                            r.enabled = false;
+                            _hiddenQuickRenderers.Add(r);
                         }
                     }
-                    if (_hiddenQuickRenderers.Count == 0)
+                    var hudCam = GameCameras.instance != null ? GameCameras.instance.hudCamera : null;
+                    var quads = hudCam != null ? hudCam.transform.Find("In-game/Game Map Quads") : null;
+                    if (quads != null)
                     {
-                        foreach (var sr in _activeQuickGameMap.GetComponentsInChildren<SpriteRenderer>(false))
+                        foreach (var r in quads.GetComponentsInChildren<Renderer>(false))
                         {
-                            if (sr != null && sr.enabled && sr.gameObject.activeInHierarchy)
+                            if (r != null && r.enabled && r.gameObject.activeInHierarchy)
                             {
-                                sr.enabled = false;
-                                _hiddenQuickRenderers.Add(sr);
+                                r.enabled = false;
+                                _hiddenQuickRenderers.Add(r);
                             }
                         }
                     }
@@ -341,7 +426,7 @@ namespace SilksongCollectibleMap
             }
             foreach (var r in _hiddenFullMapRenderers)
             {
-                if (r != null) r.forceRenderingOff = false;
+                if (r != null) r.enabled = true;
             }
             _hiddenFullMapRenderers.Clear();
             foreach (var b in _hiddenFullMapBehaviours)
@@ -353,9 +438,9 @@ namespace SilksongCollectibleMap
 
         private void RestoreVanillaQuickRenderers()
         {
-            foreach (var sr in _hiddenQuickRenderers)
+            foreach (var r in _hiddenQuickRenderers)
             {
-                if (sr != null) sr.enabled = true;
+                if (r != null) r.enabled = true;
             }
             _hiddenQuickRenderers.Clear();
         }

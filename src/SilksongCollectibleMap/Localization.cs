@@ -1,14 +1,17 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
+using BepInEx.Configuration;
 using UnityEngine;
 
 namespace SilksongCollectibleMap
 {
     public enum UiLanguageMode
     {
-        English = 0,
-        Chinese = 1,
-        Auto = 2
+        Auto = 0,
+        English = 1,
+        Chinese = 2
     }
 
     public enum HoverPreviewMode
@@ -42,19 +45,40 @@ namespace SilksongCollectibleMap
 
     /// <summary>
     /// Standard BepInEx ConfigurationManager tag metadata read via reflection
-    /// to control F1 display ordering and bilingual display names.
+    /// to control F1 section headers, display names, descriptions, and display ordering.
     /// </summary>
     internal sealed class ConfigurationManagerAttributes
     {
         public int? Order;
+        public string Category;
         public string DispName;
+        public string Description;
         public bool? IsAdvanced;
+    }
+
+    internal sealed class LocalizedConfigMeta
+    {
+        public ConfigEntryBase Entry;
+        public ConfigurationManagerAttributes Attrs;
+        public string CatEn;
+        public string CatZh;
+        public string NameEn;
+        public string NameZh;
+        public string DescEn;
+        public string DescZh;
     }
 
     internal static class MapLocale
     {
         private static MethodInfo _currentLangMethod;
         private static bool _langMethodResolved;
+
+        // Cached optional reflection handles for BepInEx ConfigurationManager live language refresh
+        private static bool _cfgMgrSearched;
+        private static MonoBehaviour _cfgMgrInstance;
+        private static PropertyInfo _cfgMgrDispProp;
+        private static FieldInfo _cfgMgrAllSettingsField;
+        private static MethodInfo _cfgMgrRebuildFilteredMethod;
 
         public static bool IsChinese(UiLanguageMode mode)
         {
@@ -97,22 +121,119 @@ namespace SilksongCollectibleMap
                 || Application.systemLanguage == SystemLanguage.Chinese;
         }
 
+        private static void EnsureConfigManagerResolved()
+        {
+            if (_cfgMgrSearched && _cfgMgrInstance != null) return;
+            _cfgMgrSearched = true;
+            try
+            {
+                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                foreach (var mb in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                {
+                    if (mb != null && mb.GetType().FullName == "ConfigurationManager.ConfigurationManager")
+                    {
+                        _cfgMgrInstance = mb;
+                        var t = mb.GetType();
+                        _cfgMgrDispProp = t.GetProperty("DisplayingWindow", BF);
+                        _cfgMgrAllSettingsField = t.GetField("_allSettings", BF);
+                        _cfgMgrRebuildFilteredMethod = t.GetMethod("BuildFilteredSettingList", BF);
+                        break;
+                    }
+                }
+            }
+            catch
+            {
+                // Optional integration: ignore if ConfigurationManager is not installed
+            }
+        }
+
+        public static bool IsConfigManagerOpen()
+        {
+            if (_cfgMgrInstance == null)
+            {
+                if (!_cfgMgrSearched) EnsureConfigManagerResolved();
+                if (_cfgMgrInstance == null) return false;
+            }
+            try
+            {
+                return _cfgMgrDispProp != null && _cfgMgrDispProp.GetValue(_cfgMgrInstance) is bool b && b;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Applies pure single-language (English OR Chinese) headers, display names, and descriptions
+        /// to both ConfigurationManagerAttributes and live ConfigurationManager SettingEntryBase rows.
+        /// </summary>
+        public static void ApplyF1Language(List<LocalizedConfigMeta> metas, bool zh, bool refreshOpenWindow)
+        {
+            if (metas == null || metas.Count == 0) return;
+
+            var byEntry = new Dictionary<ConfigEntryBase, LocalizedConfigMeta>(metas.Count);
+            for (int i = 0; i < metas.Count; i++)
+            {
+                var m = metas[i];
+                m.Attrs.Category = zh ? m.CatZh : m.CatEn;
+                m.Attrs.DispName = zh ? m.NameZh : m.NameEn;
+                m.Attrs.Description = zh ? m.DescZh : m.DescEn;
+                if (m.Entry != null) byEntry[m.Entry] = m;
+            }
+
+            if (!refreshOpenWindow) return;
+
+            EnsureConfigManagerResolved();
+            if (_cfgMgrInstance == null || _cfgMgrAllSettingsField == null) return;
+
+            try
+            {
+                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                if (_cfgMgrAllSettingsField.GetValue(_cfgMgrInstance) is IEnumerable allSettings)
+                {
+                    bool anyChanged = false;
+                    foreach (object setting in allSettings)
+                    {
+                        if (setting == null) continue;
+                        var st = setting.GetType();
+                        var entryProp = st.GetProperty("Entry", BF);
+                        if (entryProp?.GetValue(setting) is ConfigEntryBase ceb && byEntry.TryGetValue(ceb, out var meta))
+                        {
+                            st.GetProperty("Category", BF)?.SetValue(setting, meta.Attrs.Category);
+                            st.GetProperty("DispName", BF)?.SetValue(setting, meta.Attrs.DispName);
+                            st.GetProperty("Description", BF)?.SetValue(setting, meta.Attrs.Description);
+                            anyChanged = true;
+                        }
+                    }
+                    if (anyChanged)
+                    {
+                        _cfgMgrRebuildFilteredMethod?.Invoke(_cfgMgrInstance, null);
+                    }
+                }
+            }
+            catch
+            {
+                // Keep plugin completely resilient against any third-party ConfigurationManager version
+            }
+        }
+
         public static string T(bool zh, string en, string cn) => zh ? cn : en;
 
         public static string CategoryName(bool zh, string cat) => cat switch
         {
-            "core" => T(zh, "Core Upgrade", "核心成长"),
-            "relic" => T(zh, "Relic / Key", "遗物/钥匙"),
-            "flea" => T(zh, "Lost Flea", "走失跳蚤"),
-            "rosary" => T(zh, "Rosary Cache", "一次性念珠"),
-            "shards" => T(zh, "Shell Shards", "甲壳碎片"),
-            "bench" => T(zh, "Rest Bench", "长椅"),
-            _ => T(zh, "Collectible", "收集物"),
+            "core" => T(zh, "Core", "核心"),
+            "relic" => T(zh, "Relic", "遗物"),
+            "flea" => T(zh, "Flea", "跳蚤"),
+            "rosary" => T(zh, "Rosary", "念珠"),
+            "shards" => T(zh, "Shards", "碎片"),
+            "bench" => T(zh, "Bench", "长椅"),
+            _ => T(zh, "Item", "收集物"),
         };
 
         public static string ActLabel(bool zh, int act) => act switch
         {
-            3 => T(zh, "Act 3 (Black Thread)", "第三幕（黑丝世界）"),
+            3 => T(zh, "Act 3", "第三幕"),
             2 => T(zh, "Act 2", "第二幕"),
             _ => T(zh, "Act 1", "第一幕"),
         };
@@ -127,17 +248,6 @@ namespace SilksongCollectibleMap
             return showTechId && !string.IsNullOrEmpty(r.RawScene)
                 ? $"{primary} · {r.RawScene}"
                 : primary;
-        }
-
-        public static string RoomFullHeader(bool zh, RoomRecord r, bool showTechId, bool allowFreeTp)
-        {
-            if (r == null) return "";
-            string primary = zh ? $"{r.Zh} ({r.En})" : $"{r.En} ({r.Zh})";
-            if (showTechId && !string.IsNullOrEmpty(r.RawScene))
-                primary += $" · {r.RawScene}";
-            if (allowFreeTp)
-                primary += T(zh, "  ·  Click to Drop", "  ·  点击空降");
-            return primary;
         }
     }
 }

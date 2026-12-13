@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Coffee.UISoftMask;
 using TeamCherry.NestedFadeGroup;
 using UnityEngine;
@@ -230,13 +231,13 @@ namespace SilksongCollectibleMap
         private Sprite _checkBadgeSprite;
         private Sprite _diamondSprite;
         private Sprite _arrowSprite;
+        private Sprite _vignetteFlashSprite;
 
         // 4 native WorldSpace Canvases anchored to HudCamera
         private Canvas _fullCanvas;
         private CanvasGroup _fullGroup;
         private TerrainViewportWidget _fullViewport;
-        private readonly List<LabelSlot> _zoneZhPool = new List<LabelSlot>();
-        private readonly List<LabelSlot> _zoneEnPool = new List<LabelSlot>();
+        private readonly List<LabelSlot> _zoneLabelPool = new List<LabelSlot>();
         private readonly List<LabelSlot> _panelLabelPool = new List<LabelSlot>();
 
         private Canvas _overlayCanvas;
@@ -252,8 +253,6 @@ namespace SilksongCollectibleMap
         private RectTransform _hoverMediaBox;
         private RawImage _hoverSnapshotImg;
         private Image _hoverArtworkImg;
-        private Image _hoverMediaBadgeBg;
-        private Text _hoverMediaBadgeText;
         private OutlineBox _hoverMediaBorder;
         private Image _hoverSmallIcon;
         private Text _hoverTitleText;
@@ -261,10 +260,13 @@ namespace SilksongCollectibleMap
         private Text _hoverSubText;
         private Text _hoverHintText;
 
-        // Bottom HUD strip
+        // Bottom HUD strip (compact Act tag + 5 native category icon counters + 4 concise buttons)
         private GameObject _bottomHudGo;
         private RectTransform _bottomHudRect;
-        private Text _bottomStatsText;
+        private Text _bottomActText;
+        private readonly RectTransform[] _bottomStatItemRects = new RectTransform[5];
+        private readonly Image[] _bottomStatIcons = new Image[5];
+        private readonly Text[] _bottomStatCounts = new Text[5];
         private readonly RectTransform[] _bottomBtnRects = new RectTransform[4];
         private readonly Image[] _bottomBtnBgs = new Image[4];
         private readonly Text[] _bottomBtnTexts = new Text[4];
@@ -273,7 +275,7 @@ namespace SilksongCollectibleMap
         private int _bottomBtnCachedFontSize = -1;
         private float _bottomBtnCachedScale = -1f;
 
-        // Vanilla toggle return button, Toast banner & Teleport arrival flash border
+        // Vanilla toggle return button, Toast banner & soft radial Teleport arrival flash
         private GameObject _backBtnGo;
         private RectTransform _backBtnRect;
         private Text _backBtnText;
@@ -283,7 +285,7 @@ namespace SilksongCollectibleMap
         private OutlineBox _toastBorder;
         private Text _toastText;
 
-        private OutlineBox _arrivalFlashBox;
+        private Image _arrivalFlashImg;
 
         // Quick Map & Corner Minimap
         private Canvas _quickCanvas;
@@ -308,7 +310,11 @@ namespace SilksongCollectibleMap
         private int _assetTileVersion;
         private NestedFadeGroupBase _cachedMapFade;
         private NestedFadeGroupBase _cachedBorderFade;
+        private NestedFadeGroupBase _cachedSceneMapFade;
         private bool _fadeGroupsScanned;
+        private static readonly FieldInfo InvSceneMapFadeFieldInfo = typeof(InventoryMapManager).GetField(
+            "sceneMapFade",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         public RectTransform FullViewportRect => _fullViewport?.ViewportRect;
 
@@ -364,6 +370,7 @@ namespace SilksongCollectibleMap
             _fadeGroupsScanned = false;
             _cachedMapFade = null;
             _cachedBorderFade = null;
+            _cachedSceneMapFade = null;
         }
 
         public void HideAll()
@@ -371,7 +378,7 @@ namespace SilksongCollectibleMap
             HideFullOverlayElements();
             if (_backBtnGo != null && _backBtnGo.activeSelf) _backBtnGo.SetActive(false);
             if (_toastGo != null && _toastGo.activeSelf) _toastGo.SetActive(false);
-            if (_arrivalFlashBox != null && _arrivalFlashBox.Root.activeSelf) _arrivalFlashBox.Root.SetActive(false);
+            if (_arrivalFlashImg != null && _arrivalFlashImg.gameObject.activeSelf) _arrivalFlashImg.gameObject.SetActive(false);
             if (_fullCanvas != null && _fullCanvas.gameObject.activeSelf) _fullCanvas.gameObject.SetActive(false);
             if (_overlayCanvas != null && _overlayCanvas.gameObject.activeSelf) _overlayCanvas.gameObject.SetActive(false);
             if (_quickCanvas != null && _quickCanvas.gameObject.activeSelf) _quickCanvas.gameObject.SetActive(false);
@@ -478,6 +485,27 @@ namespace SilksongCollectibleMap
             }
             arrTex.Apply();
             _arrowSprite = RegisterSprite(arrTex);
+
+            // 6. Soft 64x64 radial screen-edge vignette for gentle silk teleport arrival flash
+            const int V = 64;
+            var vigTex = new Texture2D(V, V, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            float vh = (V - 1) * 0.5f;
+            for (int y = 0; y < V; y++)
+            {
+                for (int x = 0; x < V; x++)
+                {
+                    float nx = (x - vh) / vh;
+                    float ny = (y - vh) / vh;
+                    float edge = Mathf.Max(Mathf.Abs(nx), Mathf.Abs(ny));
+                    float rad = Mathf.Sqrt(nx * nx + ny * ny) * 0.72f;
+                    float d = Mathf.Clamp01(Mathf.Lerp(rad, edge, 0.45f));
+                    float a = Mathf.Clamp01((d - 0.52f) / 0.48f);
+                    a = a * a * 0.65f;
+                    vigTex.SetPixel(x, y, new Color(1f, 0.96f, 0.80f, a));
+                }
+            }
+            vigTex.Apply();
+            _vignetteFlashSprite = RegisterSprite(vigTex);
         }
 
         private static float DistToSegment(float px, float py, float ax, float ay, float bx, float by)
@@ -638,7 +666,7 @@ namespace SilksongCollectibleMap
         // PER-FRAME SYNC HELPERS & SHARED OVERLAY LAYER RENDERERS
         // =========================================================================
 
-        private static void SyncCanvasToHudCamera(Canvas canvas, Camera hudCam, float zPos, float hudPpu)
+        private static void SyncCanvasToHudCamera(Canvas canvas, Camera hudCam, float zPos, float hudPpu, Vector2 worldOffset = default)
         {
             if (canvas == null || hudCam == null || hudPpu <= 1f) return;
             if (canvas.worldCamera != hudCam) canvas.worldCamera = hudCam;
@@ -646,7 +674,7 @@ namespace SilksongCollectibleMap
             float invPpu = 1f / hudPpu;
             var rt = (RectTransform)canvas.transform;
             Vector3 cp = hudCam.transform.position;
-            Vector3 targetPos = new Vector3(cp.x, cp.y, zPos);
+            Vector3 targetPos = new Vector3(cp.x + worldOffset.x, cp.y + worldOffset.y, zPos);
             if ((rt.position - targetPos).sqrMagnitude > 1e-6f)
                 rt.position = targetPos;
             if (rt.rotation != Quaternion.identity)
@@ -1110,11 +1138,16 @@ namespace SilksongCollectibleMap
                         else if (nfg.gameObject.name == "Border" && _cachedBorderFade == null) _cachedBorderFade = nfg;
                     }
                 }
+                if (activeInvMgr != null && _cachedSceneMapFade == null)
+                {
+                    _cachedSceneMapFade = InvSceneMapFadeFieldInfo?.GetValue(activeInvMgr) as NestedFadeGroupBase;
+                }
             }
 
             float a = 1f;
             if (_cachedMapFade != null) a *= Mathf.Clamp01(_cachedMapFade.AlphaSelf);
             if (_cachedBorderFade != null) a *= Mathf.Clamp01(_cachedBorderFade.AlphaSelf);
+            if (_cachedSceneMapFade != null) a *= Mathf.Clamp01(_cachedSceneMapFade.AlphaSelf);
             return a;
         }
 

@@ -116,21 +116,14 @@ namespace SilksongCollectibleMap
         private readonly HashSet<Behaviour> _hiddenFullMapBehaviours = new HashSet<Behaviour>();
         private readonly HashSet<Renderer> _hiddenFullMapRenderers = new HashSet<Renderer>();
         private GameMap _activeQuickGameMap;
-        private readonly HashSet<SpriteRenderer> _hiddenQuickRenderers = new HashSet<SpriteRenderer>();
+        private readonly HashSet<Renderer> _hiddenQuickRenderers = new HashSet<Renderer>();
 
         private static readonly FieldInfo InvMapCameraField = typeof(InventoryMapManager).GetField("mapCamera", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvSceneMapFadeField = typeof(InventoryMapManager).GetField("sceneMapFade", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvGameMapField = typeof(InventoryMapManager).GetField("gameMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvWideMapField = typeof(InventoryMapManager).GetField("wideMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvSceneMapField = typeof(InventoryMapManager).GetField("sceneMap", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvGameMapParentField = typeof(InventoryMapManager).GetField("gameMapParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         private static readonly FieldInfo InvWideMapParentField = typeof(InventoryMapManager).GetField("wideMapParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvKeyParentField = typeof(InventoryMapManager).GetField("keyParent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvKeyPromptField = typeof(InventoryMapManager).GetField("keyPrompt", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowUpField = typeof(InventoryMapManager).GetField("panArrowUp", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowDownField = typeof(InventoryMapManager).GetField("panArrowDown", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowLeftField = typeof(InventoryMapManager).GetField("panArrowLeft", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-        private static readonly FieldInfo InvPanArrowRightField = typeof(InventoryMapManager).GetField("panArrowRight", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         // --- Interactive full map camera ---
         private float _camX;
@@ -149,11 +142,16 @@ namespace SilksongCollectibleMap
         private float _hoveredWorldMy;
 
         // --- Breadcrumb trail & custom right-click waypoint ---
-        private const int MaxBreadcrumbPoints = 180;
+        private const int MaxBreadcrumbPoints = 240;
         private readonly List<TrailPoint> _breadcrumbTrail = new List<TrailPoint>(MaxBreadcrumbPoints);
         private bool _hasWaypoint;
         private float _waypointMx;
         private float _waypointMy;
+
+        // --- Dynamic single-language F1 config localization ---
+        private readonly List<LocalizedConfigMeta> _configMetas = new List<LocalizedConfigMeta>();
+        private bool _lastAppliedF1Zh;
+        private float _nextLangCheckTime;
 
         // --- Minimap smooth follow ---
         private float _miniCamX;
@@ -181,14 +179,16 @@ namespace SilksongCollectibleMap
         private readonly List<Renderer> _cachedInvBorders = new List<Renderer>(4);
         private bool _invBordersScanned;
 
-        private bool IsChineseUi => MapLocale.IsChinese(_uiLanguage != null ? _uiLanguage.Value : UiLanguageMode.English);
+        private bool IsChineseUi => MapLocale.IsChinese(_uiLanguage != null ? _uiLanguage.Value : UiLanguageMode.Auto);
 
         private ConfigEntry<T> BindOpt<T>(
             string section,
+            string catZh,
             string key,
             T defaultValue,
             int order,
-            string dispName,
+            string nameEn,
+            string nameZh,
             string descEn,
             string descZh,
             AcceptableValueBase range = null,
@@ -197,11 +197,25 @@ namespace SilksongCollectibleMap
             var attrs = new ConfigurationManagerAttributes
             {
                 Order = order,
-                DispName = dispName,
+                Category = section,
+                DispName = nameEn,
+                Description = descEn,
                 IsAdvanced = isAdvanced ? (bool?)true : null,
             };
-            var desc = new ConfigDescription($"{descEn}\n{descZh}", range, attrs);
-            return Config.Bind(section, key, defaultValue, desc);
+            var desc = new ConfigDescription(descEn, range, attrs);
+            var entry = Config.Bind(section, key, defaultValue, desc);
+            _configMetas.Add(new LocalizedConfigMeta
+            {
+                Entry = entry,
+                Attrs = attrs,
+                CatEn = section,
+                CatZh = catZh,
+                NameEn = nameEn,
+                NameZh = nameZh,
+                DescEn = descEn,
+                DescZh = descZh,
+            });
+            return entry;
         }
 
         private void Awake()
@@ -212,117 +226,120 @@ namespace SilksongCollectibleMap
             // 01. General & Language
             // =========================================================================
             const string S1 = "01. General & Language";
-            _uiLanguage = BindOpt(S1, "UiLanguage", UiLanguageMode.English, 100,
-                "UI Language / 界面语言",
-                "Language used for map HUD, hover cards, tooltips, and toast notifications (English / Chinese / Auto).",
-                "大地图按钮、悬停卡片、区域主标题与提示条语言（默认英文 English，可随时切换中文或自动跟随游戏）。");
-            _enableRealTerrain = BindOpt(S1, "EnableRealTerrainMap", true, 90,
-                "Enable Real-Terrain Full Map / 启用真实地形大地图",
-                "Replace the vanilla inventory map with a stitched real-terrain map. Press the toggle hotkey anytime to switch back.",
-                "开启后将背包大地图替换为全拼接真实地形图，随时可按快捷键切回原版手绘地图。");
-            _replaceQuickMap = BindOpt(S1, "ReplaceQuickMap", true, 80,
-                "Replace Quick Map / 替换快捷预览地图",
-                "Also replace the hold-to-view Quick Map overlay with the real-terrain view.",
-                "开启后按住地图预览键时也显示真实地形局部预览。");
-            _showMinimap = BindOpt(S1, "ShowCornerMinimap", true, 70,
-                "Enable Corner Minimap / 启用角落实时小地图",
+            const string S1Z = "01. 常规与语言";
+            _uiLanguage = BindOpt(S1, S1Z, "UiLanguage", UiLanguageMode.Auto, 100,
+                "UI Language", "界面语言",
+                "Language for map HUD, tooltips, and this F1 config menu (Auto follows game/system language).",
+                "大地图、悬停卡片与本 F1 配置面板的显示语言（Auto 自动跟随游戏/系统语言，切换即刻生效）。");
+            _enableRealTerrain = BindOpt(S1, S1Z, "EnableRealTerrainMap", true, 90,
+                "Enable Real-Terrain Full Map", "启用真实地形大地图",
+                "Use stitched real terrain when zoomed into the Full Map (keeps vanilla Wide Map overview when zoomed out).",
+                "放大进入详细地图时使用拼接真实地形（缩小时保留原版区域方块总览）。");
+            _replaceQuickMap = BindOpt(S1, S1Z, "ReplaceQuickMap", true, 80,
+                "Replace Quick Map", "替换快捷预览地图",
+                "Replace the hold-to-view Quick Map overlay with the real-terrain view.",
+                "按住地图预览键时同样显示真实地形局部预览。");
+            _showMinimap = BindOpt(S1, S1Z, "ShowCornerMinimap", true, 70,
+                "Enable Corner Minimap", "启用角落实时小地图",
                 "Display a live real-terrain minimap following Hornet during exploration.",
                 "探索时在屏幕角落常驻显示跟随大黄蜂的真实地形小地图。");
-            _toggleVanillaKey = BindOpt(S1, "ToggleVanillaMapKey", new KeyboardShortcut(KeyCode.M), 60,
-                "Toggle Vanilla / Real Map Key / 切换原版与真实地图热键",
-                "Hotkey to swap between real-terrain and vanilla hand-drawn map while the map is open (or MenuExtra / Y on controller).",
-                "打开地图时一键在真实地形图与原版手绘地图之间切换（手柄也可按 Y/MenuExtra）。");
-            _toggleMinimapKey = BindOpt(S1, "ToggleMinimapKey", new KeyboardShortcut(KeyCode.F9), 50,
-                "Toggle Minimap Key / 开关小地图热键",
+            _toggleVanillaKey = BindOpt(S1, S1Z, "ToggleVanillaMapKey", new KeyboardShortcut(KeyCode.M), 60,
+                "Toggle Vanilla / Real Map Key", "切换原版/真实地图热键",
+                "Hotkey to swap between real-terrain and vanilla hand-drawn map while zoomed in (or MenuExtra / Y).",
+                "详细地图界面一键切换真实地形与原版手绘地图（手柄也可按 Y / MenuExtra）。");
+            _toggleMinimapKey = BindOpt(S1, S1Z, "ToggleMinimapKey", new KeyboardShortcut(KeyCode.F9), 50,
+                "Toggle Minimap Key", "开关小地图热键",
                 "Hotkey to quickly show or hide the corner minimap during gameplay.",
                 "游戏内一键显示或隐藏角落小地图。");
-            _rememberMapCamera = BindOpt(S1, "RememberMapCamera", false, 40,
-                "Remember Map Camera Position / 记忆大地图视角与缩放",
+            _rememberMapCamera = BindOpt(S1, S1Z, "RememberMapCamera", false, 40,
+                "Remember Map Camera Position", "记忆大地图视角与缩放",
                 "Keep your previous pan & zoom when reopening the Full Map instead of recentering on Hornet.",
-                "开启后重开大地图保留上次拖拽与缩放位置；关闭则每次居中大黄蜂。");
-            _showBottomHud = BindOpt(S1, "ShowBottomHud", true, 30,
-                "Show Bottom HUD Bar / 显示底部状态与快捷栏",
-                "Display remaining collectible counts and quick mode toggle buttons beneath the Full Map frame.",
-                "在大地图下方显示当前幕未拾取统计与快捷切换按钮条。");
+                "重开大地图时保留上次拖拽与缩放位置；关闭则每次居中大黄蜂。");
+            _showBottomHud = BindOpt(S1, S1Z, "ShowBottomHud", true, 30,
+                "Show Bottom HUD Bar", "显示底部状态与快捷栏",
+                "Display compact remaining counts and quick toggle buttons beneath the Full Map frame.",
+                "在大地图下方显示图标化未拾取计数与快捷切换按钮。");
 
             // =========================================================================
             // 02. Fog, Reveal & Discovery
             // =========================================================================
             const string S2 = "02. Fog, Reveal & Discovery";
-            _revealAllTerrain = BindOpt(S2, "RevealAllTerrain", false, 100,
-                "Reveal All Terrain (Ignore Fog) / 全图亮显透视（无视迷雾）",
+            const string S2Z = "02. 迷雾与探索显示";
+            _revealAllTerrain = BindOpt(S2, S2Z, "RevealAllTerrain", false, 100,
+                "Reveal All Terrain (Ignore Fog)", "全图亮显透视（无视迷雾）",
                 "Light up all rooms 100% regardless of map ownership or exploration progress.",
-                "开启后全图所有房间 100% 亮显（同时无视区域地图与图钉限制）。");
-            _showUnvisitedCollectibles = BindOpt(S2, "ShowUnvisitedCollectibles", false, 90,
-                "Show Unvisited Room Collectibles / 未进房间也显示收集物",
+                "全图所有房间 100% 亮显（同时无视区域地图与图钉限制）。");
+            _showUnvisitedCollectibles = BindOpt(S2, S2Z, "ShowUnvisitedCollectibles", false, 90,
+                "Show Unvisited Room Collectibles", "未进房间也显示收集物",
                 "Reveal collectible pins for every room inside zones whose map you own, even before entering the room.",
-                "开启后只要拥有该区域地图，未走进的房间也提前显示收集物；关闭则必须踏入过房间才显示。");
-            _ignoreZoneMapForCollectibles = BindOpt(S2, "IgnoreZoneMapForCollectibles", false, 80,
-                "Ignore Zone Map Requirement / 无视区域地图显示收集物",
-                "Allow collectible pins to appear even before purchasing that zone's map (still honors visited-room rule unless above option is ON).",
-                "开启后即使未购买该区域地图也会按进房规则显示收集物。");
-            _ignoreVanillaBenchPin = BindOpt(S2, "IgnoreVanillaBenchPin", false, 70,
-                "Ignore Vanilla Bench Pin / 无视原版图钉显示全部长椅",
+                "只要拥有该区域地图，未走进的房间也提前显示收集物；关闭则需踏入过房间才显示。");
+            _ignoreZoneMapForCollectibles = BindOpt(S2, S2Z, "IgnoreZoneMapForCollectibles", false, 80,
+                "Ignore Zone Map Requirement", "无视区域地图显示收集物",
+                "Allow collectible pins to appear before purchasing that zone's map (still follows visited-room rule).",
+                "即使未购买该区域地图也按进房规则显示收集物。");
+            _ignoreVanillaBenchPin = BindOpt(S2, S2Z, "IgnoreVanillaBenchPin", false, 70,
+                "Ignore Vanilla Bench Pin", "无视原版图钉显示全部长椅",
                 "Show every Rest Bench on the map without needing the vanilla Bench Pin or visiting the room.",
-                "开启后无需购买原版长椅图钉、无需进房，直接显示全图所有长椅。");
-            _showAllActs = BindOpt(S2, "ShowAllActs", false, 60,
-                "Show All Acts Collectibles / 无视幕数显示全阶段收集物",
+                "无需购买原版长椅图钉、无需进房，直接显示全图所有长椅。");
+            _showAllActs = BindOpt(S2, S2Z, "ShowAllActs", false, 60,
+                "Show All Acts Collectibles", "无视幕数显示全阶段收集物",
                 "Display collectibles from Act 1, 2, and 3 simultaneously instead of filtering by current story progression.",
-                "开启后提前显示第 1/2/3 幕全部收集物；关闭则按当前剧情阶段自动过滤。");
-            _showCollectedItems = BindOpt(S2, "ShowCollectedItems", false, 50,
-                "Show Collected Items (Checkmark) / 显示已拾取收集物（半透明打勾）",
-                "Keep already-collected items visible as dimmed icons with an emerald checkmark badge for completion cross-checking.",
-                "开启后已拿过的收集物以半透明+绿色勾选标记留在图上，方便对照攻略查漏补缺。");
-            _highlightUnexploredExits = BindOpt(S2, "HighlightUnexploredExits", false, 40,
-                "Highlight Unexplored Exits / 高亮未探索出入口与门洞",
-                "Pulse glowing cyan/gold diamonds on exits in visited rooms that lead into rooms you have not yet entered.",
-                "开启后在已探索房间的「未走过的门洞/通路出口」显示脉冲菱形高亮提示。");
-            _showRoomConnectors = BindOpt(S2, "ShowRoomConnectors", false, 30,
-                "Show Room Transition Connectors / 显示房间连通连线",
-                "Draw subtle silk connector lines linking connected room transitions across the Full Map.",
-                "开启后在大地图上绘制相邻房间出入口之间的丝绸连接线。");
-            _showTechnicalSceneIds = BindOpt(S2, "ShowTechnicalSceneIds", false, 20,
-                "Show Technical Scene IDs / 显示场景代码（如 Bone_04）",
-                "Append internal Unity scene names and coordinates to headers, hover cards, and minimap captions.",
-                "开启后在房间标题、悬停卡和小地图底栏附带显示内部场景名与坐标。");
-            _unvisitedOutlineBrightness = BindOpt(S2, "UnvisitedOutlineBrightness", 0.28f, 10,
-                "Unvisited Outline Brightness / 未探索轮廓亮度",
-                "Alpha brightness of unvisited room outlines beneath the fog mask (0 = pitch black, 0.28 = soft outline, 1 = full bright).",
-                "未进入或未购图房间保留的半透明地形轮廓亮度（0=全黑，0.28=柔和轮廓，1=全亮）。",
+                "提前显示第 1/2/3 幕全部收集物；关闭则按当前剧情阶段自动过滤。");
+            _showCollectedItems = BindOpt(S2, S2Z, "ShowCollectedItems", false, 50,
+                "Show Collected Items (Checkmark)", "显示已拾取收集物（打勾）",
+                "Keep already-collected items visible as dimmed icons with an emerald checkmark badge.",
+                "已拾取的收集物以半透明+绿色勾选标记留在图上，方便查漏补缺。");
+            _highlightUnexploredExits = BindOpt(S2, S2Z, "HighlightUnexploredExits", false, 40,
+                "Highlight Unexplored Exits", "高亮未探索出入口",
+                "Pulse glowing cyan/gold diamonds on exits in visited rooms that lead into unvisited rooms.",
+                "在已探索房间的「未走过的门洞/通路出口」显示脉冲菱形高亮提示。");
+            _showRoomConnectors = BindOpt(S2, S2Z, "ShowRoomConnectors", false, 30,
+                "Show Room Transition Connectors", "显示房间连通连线",
+                "Draw subtle silk connector lines linking doors and separated room transitions across the Full Map.",
+                "在大地图上绘制门洞与跨区房间的丝绸连接线。");
+            _showTechnicalSceneIds = BindOpt(S2, S2Z, "ShowTechnicalSceneIds", false, 20,
+                "Show Technical Scene IDs", "显示内部场景代码",
+                "Show top room banner and internal Unity scene names/coordinates (e.g. Bone_04) on hover cards and minimap.",
+                "开启后显示顶部房间栏并在悬停卡、小地图附带内部场景代码与坐标（如 Bone_04）。");
+            _unvisitedOutlineBrightness = BindOpt(S2, S2Z, "UnvisitedOutlineBrightness", 0.28f, 10,
+                "Unvisited Outline Brightness", "未探索轮廓亮度",
+                "Alpha brightness of unvisited room outlines beneath the fog mask (0 = black, 0.28 = soft, 1 = full).",
+                "未进入或未购图房间保留的半透明地形轮廓亮度（0=全黑，0.28=柔和，1=全亮）。",
                 new AcceptableValueRange<float>(0f, 1f));
 
             // =========================================================================
             // 03. Teleport & Controls
             // =========================================================================
             const string S3 = "03. Teleport & Controls";
-            _allowBenchTeleport = BindOpt(S3, "AllowBenchTeleport", true, 100,
-                "Allow Bench Teleport / 允许传送到长椅",
+            const string S3Z = "03. 传送与操控";
+            _allowBenchTeleport = BindOpt(S3, S3Z, "AllowBenchTeleport", true, 100,
+                "Allow Bench Teleport", "允许传送到长椅",
                 "Click or press Confirm on any Rest Bench pin to warp straight to it.",
-                "开启后光标移到地图长椅图标上点击/按确认即可直接传送。");
-            _allowIconTeleport = BindOpt(S3, "AllowIconTeleport", false, 90,
-                "Allow Collectible Pin Teleport / 允许传送到所有收集物图标",
-                "Click or press Confirm on any collectible pin (Mask, Spool, Flea, Relic, Rosary, Shards) to warp to its safe landing spot.",
-                "开启后光标移到任意收集物图标上也可直接传送到其安全落脚点。");
-            _allowFreeTeleport = BindOpt(S3, "AllowFreeTeleport", false, 80,
-                "Allow Free Drop Anywhere / 允许传送到地图任意位置",
-                "Ultimate warp mode: click or press Confirm anywhere on any room to drop straight to that coordinate.",
-                "终极作弊开关：开启后即使光标不在图标上，点击或按确认也可直接空降到地图任意房间坐标！");
-            _teleportInvulnSec = BindOpt(S3, "TeleportInvulnSeconds", 2.5f, 70,
-                "Post-Teleport Invulnerability (s) / 传送落地无敌保护（秒）",
-                "Temporary invulnerability duration granted after landing so you never take instant spike/enemy damage.",
+                "光标移到长椅图标上点击或按确认即可直接传送。");
+            _allowIconTeleport = BindOpt(S3, S3Z, "AllowIconTeleport", false, 90,
+                "Allow Collectible Pin Teleport", "允许传送到所有收集物图标",
+                "Click or press Confirm on any collectible pin to warp to its safe landing spot.",
+                "光标移到任意收集物图标上也可直接传送到其安全落脚点。");
+            _allowFreeTeleport = BindOpt(S3, S3Z, "AllowFreeTeleport", false, 80,
+                "Allow Free Drop Anywhere", "允许传送到地图任意位置",
+                "Click or press Confirm anywhere on any room to drop straight to that coordinate.",
+                "即使光标不在图标上，点击或按确认也可直接空降到地图任意房间坐标。");
+            _teleportInvulnSec = BindOpt(S3, S3Z, "TeleportInvulnSeconds", 2.5f, 70,
+                "Post-Teleport Invulnerability (s)", "传送落地无敌保护（秒）",
+                "Temporary invulnerability duration granted after landing so you never take instant damage.",
                 "传送落地后给予大黄蜂的临时无敌保护时长，防止落地撞刺。",
                 new AcceptableValueRange<float>(0f, 5f));
-            _teleportArrivalFlash = BindOpt(S3, "TeleportArrivalFlash", true, 60,
-                "Teleport Arrival Silk Flash / 传送落地金色丝绸闪光",
-                "Display a brief golden silk screen-edge flash upon completing a teleport.",
-                "传送落地瞬间在屏幕边缘触发一圈柔和金色丝绸闪光提示。");
-            _panSpeedMult = BindOpt(S3, "PanSpeedMultiplier", 1.0f, 50,
-                "Pan Speed Multiplier / 地图平移速度倍率",
+            _teleportArrivalFlash = BindOpt(S3, S3Z, "TeleportArrivalFlash", true, 60,
+                "Teleport Arrival Silk Flash", "传送落地丝绸柔光",
+                "Display a brief golden silk radial vignette glow upon completing a teleport.",
+                "传送落地瞬间在屏幕四周触发柔和的金色丝绸光晕提示。");
+            _panSpeedMult = BindOpt(S3, S3Z, "PanSpeedMultiplier", 1.0f, 50,
+                "Pan Speed Multiplier", "地图平移速度倍率",
                 "Adjust keyboard and controller stick panning speed on the Full Map.",
                 "调节大地图上键盘与手柄摇杆的平移速度倍率。",
                 new AcceptableValueRange<float>(0.3f, 3.0f));
-            _zoomSpeedMult = BindOpt(S3, "ZoomSpeedMultiplier", 1.0f, 40,
-                "Zoom Speed Multiplier / 地图缩放速度倍率",
+            _zoomSpeedMult = BindOpt(S3, S3Z, "ZoomSpeedMultiplier", 1.0f, 40,
+                "Zoom Speed Multiplier", "地图缩放速度倍率",
                 "Adjust mouse wheel, keyboard, and right-stick zoom responsiveness on the Full Map.",
                 "调节大地图上鼠标滚轮、键盘与手柄右摇杆的缩放灵敏度。",
                 new AcceptableValueRange<float>(0.4f, 2.5f));
@@ -331,125 +348,127 @@ namespace SilksongCollectibleMap
             // 04. Collectibles & Visual Flair
             // =========================================================================
             const string S4 = "04. Collectibles & Visual Flair";
-            _showCore = BindOpt(S4, "ShowCoreUpgrades", true, 140,
-                "Show Core Upgrades / 显示核心成长",
+            const string S4Z = "04. 收集物与视觉特效";
+            _showCore = BindOpt(S4, S4Z, "ShowCoreUpgrades", true, 140,
+                "Show Core Upgrades", "显示核心成长",
                 "Mask Shards, Spool Fragments, Tools, Crests, Skills, Craftmetal, Pale Oil, etc.",
                 "面具碎片、灵丝轴碎片、工具、纹章、能力、苍白之油等。");
-            _showRelic = BindOpt(S4, "ShowRelicsAndKeys", true, 130,
-                "Show Relics & Keys / 显示遗物与钥匙",
+            _showRelic = BindOpt(S4, S4Z, "ShowRelicsAndKeys", true, 130,
+                "Show Relics & Keys", "显示遗物与钥匙",
                 "Bone Scrolls, Psalm Cylinders, Rune Harps, Keys, Mementos, Mossberries, etc.",
                 "骨卷、圣咏滚筒、徽记、钥匙、纪念品等。");
-            _showFlea = BindOpt(S4, "ShowLostFleas", true, 120,
-                "Show Lost Fleas / 显示走失的跳蚤",
+            _showFlea = BindOpt(S4, S4Z, "ShowLostFleas", true, 120,
+                "Show Lost Fleas", "显示走失的跳蚤",
                 "Unrescued Lost Fleas across Pharloom.",
                 "尚未解救的走失跳蚤。");
-            _showRosary = BindOpt(S4, "ShowRosaries", true, 110,
-                "Show One-Time Rosaries / 显示一次性念珠",
+            _showRosary = BindOpt(S4, S4Z, "ShowRosaries", true, 110,
+                "Show One-Time Rosaries", "显示一次性念珠",
                 "Hanging rosary strings, rosary caches, shrines, and one-time loose beads.",
                 "悬挂念珠串、念珠堆与一次性地面念珠。");
-            _showShards = BindOpt(S4, "ShowShellShards", true, 100,
-                "Show Shell Shards / 显示一次性甲壳碎片",
+            _showShards = BindOpt(S4, S4Z, "ShowShellShards", true, 100,
+                "Show Shell Shards", "显示一次性甲壳碎片",
                 "Shell shard fossils, ore deposits, and one-time shard bundles.",
                 "甲壳碎片化石、矿石及地面碎片包。");
-            _useNativeIcons = BindOpt(S4, "UseNativeGameIcons", true, 90,
-                "Use Native Game Icons / 使用游戏原生图标",
-                "Extract official in-game item, rosary, shard, flea, and bench sprites directly from memory.",
-                "从游戏内存实时提取原版物品、念珠、碎片、跳蚤与长椅图标。");
-            _showPinColorRings = BindOpt(S4, "ShowPinColorRings", false, 80,
-                "Category Color Rings / 收集物分类彩色光环",
+            _useNativeIcons = BindOpt(S4, S4Z, "UseNativeGameIcons", true, 90,
+                "Use Native Game Icons", "使用游戏原生图标",
+                "Extract official in-game item, rosary, shard, flea, Hornet, and bench sprites directly from memory.",
+                "从游戏内存实时提取原版物品、念珠、碎片、跳蚤、大黄蜂与长椅图标。");
+            _showPinColorRings = BindOpt(S4, S4Z, "ShowPinColorRings", false, 80,
+                "Category Color Rings", "收集物分类彩色光环",
                 "Draw crisp color-coded rings around every pin (Rose=Core, Violet=Relic, Mint=Flea, Amber=Rosary, Cyan=Shards, Gold=Bench).",
-                "开启后按分类给图标套上彩色霓虹描边光环，缩小全图时也能一眼区分类型。");
-            _highValuePinPulse = BindOpt(S4, "HighValuePinPulse", false, 70,
-                "High-Value Pin Pulse Glow / 核心与跳蚤呼吸发光动效",
+                "按分类给图标套上彩色描边光环，缩小全图时也能一眼区分类型。");
+            _highValuePinPulse = BindOpt(S4, S4Z, "HighValuePinPulse", false, 70,
+                "High-Value Pin Pulse Glow", "核心与跳蚤呼吸发光动效",
                 "Animate Core Upgrades and Lost Fleas with a gentle breathing scale and colored aura glow.",
-                "开启后核心成长与走失跳蚤带呼吸脉冲柔光特效，视觉吸睛拉满。");
-            _showBreadcrumbTrail = BindOpt(S4, "ShowBreadcrumbTrail", false, 60,
-                "Hornet Silk Breadcrumb Trail / 大黄蜂丝绸探索足迹",
+                "核心成长与走失跳蚤带呼吸脉冲柔光特效。");
+            _showBreadcrumbTrail = BindOpt(S4, S4Z, "ShowBreadcrumbTrail", false, 60,
+                "Hornet Silk Breadcrumb Trail", "大黄蜂丝绸探索足迹",
                 "Draw a fading luminous silk trail showing Hornet's recent exploration path across rooms.",
-                "开启后在大地图与小地图上绘制大黄蜂最近走过的发光丝绸足迹尾迹，复杂大房间不迷路。");
-            _enableRightClickWaypoint = BindOpt(S4, "EnableRightClickWaypoint", true, 50,
-                "Right-Click Waypoint & Compass / 右键目标信标与罗盘箭头",
+                "在大地图与小地图上绘制大黄蜂最近走过的发光丝绸足迹。");
+            _enableRightClickWaypoint = BindOpt(S4, S4Z, "EnableRightClickWaypoint", true, 50,
+                "Right-Click Waypoint & Compass", "右键目标信标与罗盘箭头",
                 "Right-click anywhere on the Full Map to place or clear a golden Waypoint beacon with a directional compass arrow on the Minimap.",
-                "开启后在大地图右键任意位置插/取消金色目标信标，小地图边缘会自动显示指向箭头与距离。");
-            _hoverPreviewMode = BindOpt(S4, "HoverPreviewStyle", HoverPreviewMode.FullCard, 40,
-                "Hover Preview Card Style / 悬停预览卡样式",
+                "在大地图右键任意位置插/取消金色信标，小地图边缘自动显示指向箭头与距离。");
+            _hoverPreviewMode = BindOpt(S4, S4Z, "HoverPreviewStyle", HoverPreviewMode.FullCard, 40,
+                "Hover Preview Card Style", "悬停预览卡样式",
                 "FullCard = 16:9 live room snapshot / HD artwork card; CompactTooltip = text-only compact card; Off = hide card.",
-                "FullCard=完整16:9实景抓拍大卡；CompactTooltip=紧凑纯文字卡；Off=关闭悬停卡。");
-            _showScenePreviews = BindOpt(S4, "CaptureRoomSceneSnapshots", true, 30,
-                "Capture Live Room Snapshots / 进房无感抓拍实景缩略图",
-                "Silently capture off-screen 16:9 room thumbnails for benches & collectibles on room entry for the FullCard hover preview.",
-                "进入房间时在后台无感离屏抓拍长椅与收集物的真实游戏画面；未踏入的房间自动显示高清图标。");
-            _iconSizePx = BindOpt(S4, "FullMapIconSizePx", 22f, 20,
-                "Full Map Icon Size (px) / 大地图图标尺寸",
+                "FullCard=16:9实景抓拍大卡；CompactTooltip=紧凑纯文字卡；Off=关闭悬停卡。");
+            _showScenePreviews = BindOpt(S4, S4Z, "CaptureRoomSceneSnapshots", true, 30,
+                "Capture Live Room Snapshots", "进房无感抓拍实景缩略图",
+                "Silently capture off-screen 16:9 room thumbnails for benches & collectibles on room entry.",
+                "进入房间时在后台无感离屏抓拍长椅与收集物的真实画面。");
+            _iconSizePx = BindOpt(S4, S4Z, "FullMapIconSizePx", 22f, 20,
+                "Full Map Icon Size (px)", "大地图图标尺寸",
                 "Base icon size in reference pixels on the Full Map.",
                 "大地图上图标的基础显示尺寸（参考像素）。",
                 new AcceptableValueRange<float>(12f, 44f));
-            _showZoneLabels = BindOpt(S4, "ShowZoneLabels", true, 10,
-                "Show Bilingual Zone Labels / 显示区域双语名称",
-                "Overlay bilingual zone titles on top of the stitched real-terrain Full Map.",
-                "在真实地形大地图上叠加显示区域中英文名称。");
+            _showZoneLabels = BindOpt(S4, S4Z, "ShowZoneLabels", true, 10,
+                "Show Zone Labels", "显示区域名称",
+                "Overlay clean zone titles on top of the stitched real-terrain Full Map.",
+                "在真实地形大地图上叠加显示简洁的区域名称。");
 
             // =========================================================================
             // 05. Minimap & Quick Map
             // =========================================================================
             const string S5 = "05. Minimap & Quick Map";
-            _minimapAnchor = BindOpt(S5, "MinimapAnchorCorner", MinimapAnchor.TopRight, 120,
-                "Minimap Anchor Corner / 小地图停靠角落",
-                "Choose which screen corner the minimap anchors to (TopRight / TopLeft / BottomRight / BottomLeft).",
-                "自由选择小地图停靠在屏幕的哪一个角落。");
-            _minimapFrameStyle = BindOpt(S5, "MinimapFrameStyle", MinimapFrameStyle.ClassicBorder, 110,
-                "Minimap Frame Style / 小地图边框风格",
+            const string S5Z = "05. 小地图与快捷预览";
+            _minimapAnchor = BindOpt(S5, S5Z, "MinimapAnchorCorner", MinimapAnchor.TopRight, 120,
+                "Minimap Anchor Corner", "小地图停靠角落",
+                "Choose which screen corner the minimap anchors to (TopLeft automatically avoids Health/Silk HUD).",
+                "自由选择小地图停靠角落（TopLeft 会自动避让左上角血量与灵丝 HUD）。");
+            _minimapFrameStyle = BindOpt(S5, S5Z, "MinimapFrameStyle", MinimapFrameStyle.ClassicBorder, 110,
+                "Minimap Frame Style", "小地图边框风格",
                 "ClassicBorder = full thin border; CornerBrackets = sleek silk corner brackets; Frameless = transparent floating map.",
                 "ClassicBorder=经典细边框；CornerBrackets=精致丝绸四角标；Frameless=无边框透明漂浮。");
-            _minimapWidth = BindOpt(S5, "MinimapWidth", 280, 100,
-                "Minimap Width (px) / 小地图宽度",
+            _minimapWidth = BindOpt(S5, S5Z, "MinimapWidth", 280, 100,
+                "Minimap Width (px)", "小地图宽度",
                 "Reference pixel width of the corner minimap.",
                 "角落小地图像素宽度。",
                 new AcceptableValueRange<int>(140, 560));
-            _minimapHeight = BindOpt(S5, "MinimapHeight", 196, 90,
-                "Minimap Height (px) / 小地图高度",
+            _minimapHeight = BindOpt(S5, S5Z, "MinimapHeight", 196, 90,
+                "Minimap Height (px)", "小地图高度",
                 "Reference pixel height of the corner minimap.",
                 "角落小地图像素高度。",
                 new AcceptableValueRange<int>(100, 420));
-            _minimapMarginX = BindOpt(S5, "MinimapMarginX", 22, 80,
-                "Minimap Horizontal Margin / 小地图水平边距",
+            _minimapMarginX = BindOpt(S5, S5Z, "MinimapMarginX", 22, 80,
+                "Minimap Horizontal Margin", "小地图水平边距",
                 "Horizontal distance from the anchored screen edge.",
                 "距停靠侧屏幕边缘的水平边距（像素）。",
                 new AcceptableValueRange<int>(0, 300));
-            _minimapMarginY = BindOpt(S5, "MinimapMarginY", 22, 70,
-                "Minimap Vertical Margin / 小地图垂直边距",
+            _minimapMarginY = BindOpt(S5, S5Z, "MinimapMarginY", 22, 70,
+                "Minimap Vertical Margin", "小地图垂直边距",
                 "Vertical distance from the anchored screen edge.",
                 "距停靠侧屏幕边缘的垂直边距（像素）。",
                 new AcceptableValueRange<int>(0, 300));
-            _minimapZoom = BindOpt(S5, "MinimapZoom", 2.1f, 60,
-                "Minimap Zoom / 小地图缩放倍率",
+            _minimapZoom = BindOpt(S5, S5Z, "MinimapZoom", 2.1f, 60,
+                "Minimap Zoom", "小地图缩放倍率",
                 "Pixels per terrain tile on the corner minimap.",
                 "小地图每个地形格对应的屏幕像素倍率。",
                 new AcceptableValueRange<float>(0.8f, 5.0f));
-            _minimapOpacity = BindOpt(S5, "MinimapOpacity", 0.88f, 50,
-                "Minimap Opacity / 小地图透明度",
+            _minimapOpacity = BindOpt(S5, S5Z, "MinimapOpacity", 0.88f, 50,
+                "Minimap Opacity", "小地图透明度",
                 "Overall opacity of the corner minimap.",
                 "小地图整体不透明度。",
                 new AcceptableValueRange<float>(0.25f, 1.0f));
-            _minimapShowRoomProgress = BindOpt(S5, "MinimapShowRoomProgress", true, 40,
-                "Minimap Show Room Progress / 小地图显示本房剩余数",
+            _minimapShowRoomProgress = BindOpt(S5, S5Z, "MinimapShowRoomProgress", true, 40,
+                "Minimap Show Room Progress", "小地图显示本房剩余数",
                 "Show how many uncollected items remain in the current room on the minimap caption bar.",
-                "在小地图底栏直接显示当前房间剩余未拾取收集物数量（全拿完显示 ✓）。");
-            _minimapShowPins = BindOpt(S5, "MinimapShowPins", true, 30,
-                "Minimap Show Pins / 小地图显示图标",
+                "在小地图底栏显示当前房间剩余未拾取数量（全拿完显示 ✓）。");
+            _minimapShowPins = BindOpt(S5, S5Z, "MinimapShowPins", true, 30,
+                "Minimap Show Pins", "小地图显示图标",
                 "Render benches and collectible icons inside the corner minimap.",
                 "在角落小地图内显示长椅与收集物图标。");
-            _minimapShowTrail = BindOpt(S5, "MinimapShowTrail", true, 20,
-                "Minimap Show Breadcrumb Trail / 小地图显示探索足迹",
+            _minimapShowTrail = BindOpt(S5, S5Z, "MinimapShowTrail", true, 20,
+                "Minimap Show Breadcrumb Trail", "小地图显示探索足迹",
                 "When Breadcrumb Trail is enabled, also render the luminous path inside the minimap.",
                 "开启探索足迹时同步在角落小地图内绘制丝绸路径。");
-            _quickMapZoom = BindOpt(S5, "QuickMapZoom", 3.0f, 15,
-                "Quick Map Zoom / 快捷预览图缩放倍率",
+            _quickMapZoom = BindOpt(S5, S5Z, "QuickMapZoom", 3.0f, 15,
+                "Quick Map Zoom", "快捷预览图缩放倍率",
                 "Zoom scale used when holding the Quick Map button.",
                 "按住地图预览键时的真实地形缩放倍率。",
                 new AcceptableValueRange<float>(1.0f, 6.0f));
-            _quickMapOpacity = BindOpt(S5, "QuickMapOpacity", 0.74f, 10,
-                "Quick Map Opacity / 快捷预览图透明度",
+            _quickMapOpacity = BindOpt(S5, S5Z, "QuickMapOpacity", 0.74f, 10,
+                "Quick Map Opacity", "快捷预览图透明度",
                 "Terrain overlay opacity when holding the Quick Map button.",
                 "按住地图预览键时的地形不透明度。",
                 new AcceptableValueRange<float>(0.25f, 1.0f));
@@ -458,28 +477,39 @@ namespace SilksongCollectibleMap
             // 06. Cache & Performance
             // =========================================================================
             const string S6 = "06. Cache & Performance";
-            _mapResolutionScale = BindOpt(S6, "MapResolutionScale", MapResolutionScale.Scale2x, 100,
-                "Terrain Tile Resolution / 地形清晰度档位（分块纹理）",
-                "1x = lightweight (<=4096px tiles); 2x = crisp HD with 1px wall outlines & spikes (recommended); 3x = ultra HD. Changing triggers background rebuild.",
-                "1x=轻量分块；2x=高清分块（带1px墙边描边与尖刺，推荐）；3x=超清分块。切换后自动后台重建并热重载。");
-            _minimapMaskQuality = BindOpt(S6, "MinimapMaskQuality", MinimapMaskQuality.Balanced, 90,
-                "Minimap Fog Mask Quality / 小地图迷雾画质",
-                "Balanced = 2x downsampled SoftMask (recommended); Crisp = full-res SoftMask; Fast = disable SoftMask on minimap for maximum FPS.",
-                "Balanced=均衡2x降采样（推荐）；Crisp=全分辨率锐利；Fast=关闭小地图SoftMask以换取极限帧率。");
-            _autoRebuildOnUpdate = BindOpt(S6, "AutoRebuildOnGameUpdate", true, 80,
-                "Auto Rebuild on Game Update / 游戏更新时后台自动重建底包",
-                "Automatically run the built-in pure C# extractor in the background when catalog.hash changes (cross-platform, zero external tools).",
-                "检测到游戏 catalog.hash 变化时，自动在后台用内置纯 C# 引擎重新解包生成地形缓存与收集物索引。");
-            _manualRebuildNow = BindOpt(S6, "ManualRebuildNow", false, 70,
-                "Rebuild Terrain Cache Now (Trigger) / 立即重建地形底包（勾选触发）",
-                "Toggle ON to immediately rescan all game scenes in the background and hot-reload when complete (resets automatically).",
+            const string S6Z = "06. 缓存与性能";
+            _mapResolutionScale = BindOpt(S6, S6Z, "MapResolutionScale", MapResolutionScale.Scale2x, 100,
+                "Terrain Tile Resolution", "地形清晰度档位（分块纹理）",
+                "1x = lightweight; 2x = crisp HD with 1px wall outlines & spikes (recommended); 3x = ultra HD.",
+                "1x=轻量分块；2x=高清分块（带1px墙边描边与尖刺，推荐）；3x=超清分块。切换后后台重建。");
+            _minimapMaskQuality = BindOpt(S6, S6Z, "MinimapMaskQuality", MinimapMaskQuality.Balanced, 90,
+                "Minimap Fog Mask Quality", "小地图迷雾画质",
+                "Balanced = 2x downsampled SoftMask (recommended); Crisp = full-res SoftMask; Fast = 4x downsampled SoftMask.",
+                "Balanced=2x 降采样均衡（推荐）；Crisp=全分辨率锐利；Fast=4x 降采样极限帧率。");
+            _autoRebuildOnUpdate = BindOpt(S6, S6Z, "AutoRebuildOnGameUpdate", true, 80,
+                "Auto Rebuild on Game Update", "游戏更新时自动重建底包",
+                "Automatically run the built-in pure C# extractor in the background when catalog.hash changes.",
+                "检测到游戏 catalog.hash 变化时，自动在后台用内置纯 C# 引擎重建地形缓存与收集物索引。");
+            _manualRebuildNow = BindOpt(S6, S6Z, "ManualRebuildNow", false, 70,
+                "Rebuild Terrain Cache Now", "立即重建地形底包（触发）",
+                "Toggle ON to immediately rescan all game scenes in the background and hot-reload when complete.",
                 "勾选后立即在后台重新扫描全部游戏场景并热重载，触发后自动复位。");
-            _clearPreviewCacheNow = BindOpt(S6, "ClearPreviewCacheNow", false, 60,
-                "Clear Room Snapshot Cache (Trigger) / 清空实景抓拍缓存（勾选触发）",
-                "Toggle ON to delete all cached 16:9 room preview JPGs so they will be re-captured fresh (resets automatically).",
-                "勾选后一键清空本地 previews 实景缩略图缓存以便重新抓拍，触发后自动复位。");
+            _clearPreviewCacheNow = BindOpt(S6, S6Z, "ClearPreviewCacheNow", false, 60,
+                "Clear Room Snapshot Cache", "清空实景抓拍缓存（触发）",
+                "Toggle ON to delete all cached 16:9 room preview JPGs so they will be re-captured fresh.",
+                "勾选后一键清空本地 previews 实景缩略图缓存，触发后自动复位。");
+
+            // Apply initial single-language F1 metadata immediately
+            _lastAppliedF1Zh = IsChineseUi;
+            MapLocale.ApplyF1Language(_configMetas, _lastAppliedF1Zh, refreshOpenWindow: false);
 
             Config.SettingChanged += (_, __) => { _nextRefreshTime = 0f; };
+            _uiLanguage.SettingChanged += (_, __) =>
+            {
+                _lastAppliedF1Zh = IsChineseUi;
+                MapLocale.ApplyF1Language(_configMetas, _lastAppliedF1Zh, refreshOpenWindow: true);
+                _nextRefreshTime = 0f;
+            };
             _manualRebuildNow.SettingChanged += (_, __) =>
             {
                 if (_manualRebuildNow.Value)
@@ -646,6 +676,18 @@ namespace SilksongCollectibleMap
 
         private void Update()
         {
+            if (Time.unscaledTime >= _nextLangCheckTime)
+            {
+                _nextLangCheckTime = Time.unscaledTime + 0.5f;
+                bool curZh = IsChineseUi;
+                if (curZh != _lastAppliedF1Zh)
+                {
+                    _lastAppliedF1Zh = curZh;
+                    MapLocale.ApplyF1Language(_configMetas, curZh, refreshOpenWindow: true);
+                    _nextRefreshTime = 0f;
+                }
+            }
+
             if (_teleport != null)
             {
                 _teleport.IsChineseUi = IsChineseUi;
@@ -688,8 +730,8 @@ namespace SilksongCollectibleMap
                     : MapLocale.T(IsChineseUi, "Corner Minimap: Hidden", "角落真实地形小地图：已隐藏"), 1.8f);
             }
 
-            // Toggle vanilla vs real terrain when any map is open
-            if (_fullMapOpen || _quickMapOpen)
+            // Toggle vanilla vs real terrain when zoomed into Full Map or viewing Quick Map
+            if ((_fullMapOpen && IsVanillaMapZoomedIn()) || _quickMapOpen)
             {
                 bool togglePressed = _toggleVanillaKey.Value.IsDown();
                 var actions = InputHandler.Instance?.inputActions;
@@ -778,7 +820,7 @@ namespace SilksongCollectibleMap
             float dx = hx - last.Mx;
             float dy = hy - last.My;
             float distSq = dx * dx + dy * dy;
-            if (distSq < 36f) return; // >= 6 map units between dots
+            if (distSq < 6.25f) return; // >= 2.5 map units between dots
 
             bool brk = distSq > 180f * 180f;
             if (_breadcrumbTrail.Count >= MaxBreadcrumbPoints)
@@ -787,7 +829,7 @@ namespace SilksongCollectibleMap
         }
 
         private bool IsShowingFullRealMap() =>
-            _fullMapOpen && _enableRealTerrain.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
+            _fullMapOpen && IsVanillaMapZoomedIn() && _enableRealTerrain.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
 
         private bool IsShowingQuickRealMap() =>
             _quickMapOpen && !_fullMapOpen && _enableRealTerrain.Value && _replaceQuickMap.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
@@ -825,11 +867,14 @@ namespace SilksongCollectibleMap
 
             Camera hudCam = GameCameras.instance != null ? GameCameras.instance.hudCamera : null;
             bool zh = IsChineseUi;
-            string toastMsg = (_rebuildRunning && !string.IsNullOrEmpty(_rebuildProgressText))
-                ? _rebuildProgressText
-                : (!string.IsNullOrEmpty(_teleport?.LastToastMessage) && Time.unscaledTime < _teleport.ToastExpireTime
-                    ? _teleport.LastToastMessage
-                    : null);
+            bool f1Open = MapLocale.IsConfigManagerOpen();
+            string toastMsg = f1Open
+                ? null
+                : ((_rebuildRunning && !string.IsNullOrEmpty(_rebuildProgressText))
+                    ? _rebuildProgressText
+                    : (!string.IsNullOrEmpty(_teleport?.LastToastMessage) && Time.unscaledTime < _teleport.ToastExpireTime
+                        ? _teleport.LastToastMessage
+                        : null));
             float arrivalFlashAlpha = (_teleport != null && Time.unscaledTime < _teleport.ArrivalFlashUntil)
                 ? Mathf.Clamp01((_teleport.ArrivalFlashUntil - Time.unscaledTime) / 0.55f)
                 : 0f;
@@ -955,7 +1000,7 @@ namespace SilksongCollectibleMap
                     _waypointMy);
                 _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha);
             }
-            else if ((_fullMapOpen || _quickMapOpen) && _enableRealTerrain.Value && _viewVanillaTemp)
+            else if (((_fullMapOpen && IsVanillaMapZoomedIn()) || _quickMapOpen) && _enableRealTerrain.Value && _viewVanillaTemp)
             {
                 _nativeCanvas.HideAll();
                 _nativeCanvas.RenderVanillaReturnAndToast(

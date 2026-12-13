@@ -27,13 +27,23 @@ namespace SilksongCollectibleMap
 
             BuildHoverCard(_overlayCanvas.transform);
 
-            // Bottom inline HUD strip
+            // Bottom inline HUD strip (Act tag + 5 native category icon counters + 4 concise buttons)
             _bottomHudGo = CreateUiChild(_overlayCanvas.transform, "BottomHud");
             _bottomHudRect = _bottomHudGo.GetComponent<RectTransform>();
 
-            var statsGo = CreateUiChild(_bottomHudGo.transform, "StatsText");
-            _bottomStatsText = CreateText(statsGo, 13, FontStyle.Normal, TextAnchor.MiddleLeft, new Color(0.76f, 0.74f, 0.68f, 0.95f), richText: true);
-            AddShadow(statsGo);
+            var actGo = CreateUiChild(_bottomHudGo.transform, "ActTag");
+            _bottomActText = CreateText(actGo, 12, FontStyle.Bold, TextAnchor.MiddleLeft, new Color(0.84f, 0.80f, 0.70f, 0.92f), richText: false);
+            AddShadow(actGo);
+
+            for (int i = 0; i < 5; i++)
+            {
+                var itemGo = CreateUiChild(_bottomHudGo.transform, $"Stat_{i}");
+                _bottomStatItemRects[i] = itemGo.GetComponent<RectTransform>();
+                _bottomStatIcons[i] = CreateSpriteImage(itemGo.transform, "Icon");
+                var cntGo = CreateUiChild(itemGo.transform, "Count");
+                _bottomStatCounts[i] = CreateText(cntGo, 13, FontStyle.Normal, TextAnchor.MiddleLeft, new Color(0.88f, 0.86f, 0.80f, 0.95f), richText: false);
+                AddShadow(cntGo);
+            }
 
             for (int i = 0; i < 4; i++)
             {
@@ -75,9 +85,13 @@ namespace SilksongCollectibleMap
             _toastText = CreateText(toastTxtGo, 14, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.98f, 0.95f, 0.88f, 1f), richText: false);
             _toastGo.SetActive(false);
 
-            // Brief golden silk flash frame on teleport arrival
-            _arrivalFlashBox = CreateOutlineBox(_overlayCanvas.transform, "ArrivalFlash");
-            _arrivalFlashBox.Root.SetActive(false);
+            // Soft golden-silk radial vignette flash on teleport arrival
+            var flashGo = CreateUiChild(_overlayCanvas.transform, "ArrivalFlash");
+            StretchFull(flashGo.GetComponent<RectTransform>());
+            _arrivalFlashImg = flashGo.AddComponent<Image>();
+            _arrivalFlashImg.sprite = _vignetteFlashSprite;
+            _arrivalFlashImg.raycastTarget = false;
+            flashGo.SetActive(false);
         }
 
         private void BuildHoverCard(Transform parent)
@@ -107,14 +121,6 @@ namespace SilksongCollectibleMap
             _hoverArtworkImg = artGo.AddComponent<Image>();
             _hoverArtworkImg.preserveAspect = true;
             _hoverArtworkImg.raycastTarget = false;
-
-            var badgeGo = CreateUiChild(mediaGo.transform, "MediaBadge");
-            _hoverMediaBadgeBg = badgeGo.AddComponent<Image>();
-            _hoverMediaBadgeBg.color = new Color(0.02f, 0.03f, 0.05f, 0.76f);
-            _hoverMediaBadgeBg.raycastTarget = false;
-            var badgeTxtGo = CreateUiChild(badgeGo.transform, "Text");
-            StretchFull(badgeTxtGo.GetComponent<RectTransform>());
-            _hoverMediaBadgeText = CreateText(badgeTxtGo, 10, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.86f, 0.84f, 0.78f, 0.95f), richText: false);
 
             _hoverMediaBorder = CreateOutlineBox(_hoverMediaBox, "MediaBorder");
 
@@ -164,8 +170,21 @@ namespace SilksongCollectibleMap
             if (Mathf.Abs(_fullGroup.alpha - fadeAlpha) > 0.004f) _fullGroup.alpha = fadeAlpha;
             if (Mathf.Abs(_overlayGroup.alpha - fadeAlpha) > 0.004f) _overlayGroup.alpha = fadeAlpha;
 
-            SyncCanvasToHudCamera(_fullCanvas, p.HudCam, 2.0f, p.HudPpu);
-            SyncCanvasToHudCamera(_overlayCanvas, p.HudCam, -28.5f, p.HudPpu);
+            // Follow Silksong's live Inventory/Map tab-switch slide offset seamlessly
+            Vector2 paneWorldOffset = Vector2.zero;
+            if (p.ActiveInvMgr != null)
+            {
+                Transform pt = p.ActiveInvMgr.transform;
+                Vector3 lp = pt.localPosition;
+                if (lp.sqrMagnitude > 1e-6f)
+                {
+                    Vector3 wd = pt.parent != null ? pt.parent.TransformVector(lp) : lp;
+                    paneWorldOffset = new Vector2(wd.x, wd.y);
+                }
+            }
+
+            SyncCanvasToHudCamera(_fullCanvas, p.HudCam, 2.0f, p.HudPpu, paneWorldOffset);
+            SyncCanvasToHudCamera(_overlayCanvas, p.HudCam, -28.5f, p.HudPpu, paneWorldOffset);
 
             Rect hudPr = p.HudCam.pixelRect;
             float hudGuiX = hudPr.x;
@@ -218,37 +237,31 @@ namespace SilksongCollectibleMap
             int zUsed = 0;
             if (p.ShowZoneLabels && p.Assets.Index?.Zones != null)
             {
-                int mainSize = Mathf.Max(11, Mathf.RoundToInt(Mathf.Clamp(11f + Mathf.Pow(p.Zoom, 0.55f) * 10f, 11f, 24f) * s));
-                int subSize = Mathf.Max(9, Mathf.RoundToInt(mainSize * 0.58f));
+                int mainSize = Mathf.Max(11, Mathf.RoundToInt(Mathf.Clamp(11f + Mathf.Pow(p.Zoom, 0.55f) * 9.5f, 11f, 22f) * s));
                 float lblW = 280f * s;
                 float cullX = vpW * 0.5f + 160f * s;
                 float cullY = vpH * 0.5f + 44f * s;
-                Color primaryCol = new Color(0.98f, 0.98f, 0.99f, 0.90f);
                 foreach (var z in p.Assets.Index.Zones)
                 {
                     float vx = (z.Mx - p.CamX) * effZoom;
                     float vy = (p.CamY - z.My) * effZoom;
                     if (Mathf.Abs(vx) > cullX || Mathf.Abs(vy) > cullY) continue;
 
-                    string primaryName = p.IsChineseUi ? z.Zh : z.En;
-                    string secondaryName = p.IsChineseUi ? z.En : z.Zh;
+                    string zoneName = p.IsChineseUi ? z.Zh : z.En;
+                    Color zoneCol = new Color(
+                        Mathf.Lerp(0.96f, z.R / 255f, 0.28f),
+                        Mathf.Lerp(0.96f, z.G / 255f, 0.28f),
+                        Mathf.Lerp(0.98f, z.B / 255f, 0.28f),
+                        0.90f);
 
-                    var zhSlot = AcquireLabelSlot(_zoneZhPool, _fullViewport.LabelsLayer, "ZoneMain", zUsed, FontStyle.Bold, TextAnchor.MiddleCenter, withShadow: true);
-                    SetFontSizeIfChanged(zhSlot.Label, mainSize);
-                    SetColorIfChanged(zhSlot.Label, primaryCol);
-                    SetTextIfChanged(zhSlot.Label, primaryName);
-                    SetRectIfChanged(zhSlot.Rect, new Vector2(vx, vy + mainSize * 0.35f), new Vector2(lblW, mainSize + 8f * s));
-
-                    var enSlot = AcquireLabelSlot(_zoneEnPool, _fullViewport.LabelsLayer, "ZoneSub", zUsed, FontStyle.Normal, TextAnchor.MiddleCenter, withShadow: true);
-                    SetFontSizeIfChanged(enSlot.Label, subSize);
-                    SetColorIfChanged(enSlot.Label, new Color(z.R / 255f, z.G / 255f, z.B / 255f, 0.88f));
-                    SetTextIfChanged(enSlot.Label, secondaryName);
-                    SetRectIfChanged(enSlot.Rect, new Vector2(vx, vy - mainSize * 0.42f), new Vector2(lblW, subSize + 6f * s));
-                    zUsed++;
+                    var slot = AcquireLabelSlot(_zoneLabelPool, _fullViewport.LabelsLayer, "Zone", zUsed++, FontStyle.Bold, TextAnchor.MiddleCenter, withShadow: true);
+                    SetFontSizeIfChanged(slot.Label, mainSize);
+                    SetColorIfChanged(slot.Label, zoneCol);
+                    SetTextIfChanged(slot.Label, zoneName);
+                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(lblW, mainSize + 8f * s));
                 }
             }
-            HideUnusedLabels(_zoneZhPool, zUsed);
-            HideUnusedLabels(_zoneEnPool, zUsed);
+            HideUnusedLabels(_zoneLabelPool, zUsed);
 
             // 3. Visible Pins, Category Color Rings, High-Value Pulse Glow & Cursor Snapping
             Vector2 cursorVp = p.UsingMouseCursor
@@ -347,9 +360,9 @@ namespace SilksongCollectibleMap
                 _fullViewport.HoverRing.Root.SetActive(false);
             }
 
-            // 4. Waypoint Beacon + Hornet & Cocoon + Controller Crosshair
+            // 4. Waypoint Beacon + Native Hornet (compact, no pulse) & Cocoon + Controller Crosshair
             UpdateWaypointMarker(_fullViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.CamX, p.CamY, effZoom, 18f * s, 1f, clampEdgeArrow: false, animatePulse: true);
-            UpdateHeroAndCocoon(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, 26f * s, 1f, pulseHornet: true);
+            UpdateHeroAndCocoon(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, 18f * s, 1f, pulseHornet: false);
 
             bool showCross = !p.UsingMouseCursor;
             if (_fullViewport.CrosshairH.gameObject.activeSelf != showCross) _fullViewport.CrosshairH.gameObject.SetActive(showCross);
@@ -365,7 +378,7 @@ namespace SilksongCollectibleMap
                 SetRectIfChanged(_fullViewport.CrosshairV.rectTransform, Vector2.zero, new Vector2(thick, arm));
             }
 
-            // 5. Hovered room readout
+            // 5. Hovered room hit-test (top debug readout hidden unless ShowTechnicalSceneIds is enabled)
             result.HoveredWorldMx = cursorVp.x / effZoom + p.CamX;
             result.HoveredWorldMy = p.CamY - cursorVp.y / effZoom;
             var rooms = p.Assets.Index.Rooms;
@@ -379,15 +392,13 @@ namespace SilksongCollectibleMap
                     break;
                 }
             }
-            if (result.HoveredRoom != null)
+            if (p.ShowTechnicalSceneIds && result.HoveredRoom != null)
             {
                 if (!_hoveredRoomText.gameObject.activeSelf) _hoveredRoomText.gameObject.SetActive(true);
-                SetFontSizeIfChanged(_hoveredRoomText, Mathf.Max(10, Mathf.RoundToInt(13f * s)));
-                string hdr = MapLocale.RoomFullHeader(p.IsChineseUi, result.HoveredRoom, p.ShowTechnicalSceneIds, p.AllowFreeTp);
-                if (p.EnableWaypoint)
-                    hdr += MapLocale.T(p.IsChineseUi, "  ·  RMB Waypoint", "  ·  右键插信标");
+                SetFontSizeIfChanged(_hoveredRoomText, Mathf.Max(10, Mathf.RoundToInt(12f * s)));
+                string hdr = MapLocale.RoomDisplayName(p.IsChineseUi, result.HoveredRoom, showTechId: true);
                 SetTextIfChanged(_hoveredRoomText, hdr);
-                SetRectIfChanged(_hoveredRoomRect, new Vector2(vpCanvasPos.x, vpCanvasPos.y + vpH * 0.5f - 48f * s), new Vector2(Mathf.Min(640f * s, vpW - 20f * s), 24f * s));
+                SetRectIfChanged(_hoveredRoomRect, new Vector2(vpCanvasPos.x, vpCanvasPos.y + vpH * 0.5f - 28f * s), new Vector2(Mathf.Min(480f * s, vpW - 20f * s), 20f * s));
             }
             else if (_hoveredRoomText.gameObject.activeSelf)
             {
@@ -430,27 +441,28 @@ namespace SilksongCollectibleMap
             bool zh = p.IsChineseUi;
             bool fullCard = p.HoverMode == HoverPreviewMode.FullCard;
             bool canTp = pin.IsBench ? p.AllowBenchTp : p.AllowIconTp;
-            string tpHint = canTp
-                ? MapLocale.T(zh, "<color=#ffd56a>[Click / A / T] Warp Here</color>", "<color=#ffd56a>[点击 / A / T] 传送至此</color>")
-                : ((!p.AllowBenchTp && !p.AllowIconTp)
-                    ? MapLocale.T(zh, "<color=#9a968c>Teleport Off (enable in HUD or F1)</color>", "<color=#9a968c>传送已关闭（右下角或 F1 开启）</color>")
-                    : MapLocale.T(zh, "<color=#9a968c>Benches Only · Switch to All Icons</color>", "<color=#9a968c>当前「仅长椅」· 切「所有图标」可传</color>"));
-
-            if (pin.IsCollected)
+            string tpHint = "";
+            if (canTp)
             {
-                tpHint = MapLocale.T(zh, "<color=#55e6a5>✓ Collected</color>  ·  ", "<color=#55e6a5>✓ 已拾取</color>  ·  ") + tpHint;
+                tpHint = pin.IsCollected
+                    ? MapLocale.T(zh, "<color=#55e6a5>✓</color> <color=#ffd56a>Click / T · Warp</color>", "<color=#55e6a5>✓</color> <color=#ffd56a>点击 / T 传送</color>")
+                    : MapLocale.T(zh, "<color=#ffd56a>Click / T · Warp</color>", "<color=#ffd56a>点击 / T 传送</color>");
+            }
+            else if (pin.IsCollected)
+            {
+                tpHint = MapLocale.T(zh, "<color=#55e6a5>✓ Collected</color>", "<color=#55e6a5>✓ 已拾取</color>");
             }
 
             float pad = Mathf.Round(10f * s);
-            float mediaW = fullCard ? Mathf.Round(184f * s) : 0f;
-            float mediaH = fullCard ? Mathf.Round(104f * s) : 0f;
-            float rightW = Mathf.Round(fullCard ? 212f * s : 248f * s);
+            float mediaW = fullCard ? Mathf.Round(176f * s) : 0f;
+            float mediaH = fullCard ? Mathf.Round(99f * s) : 0f;
+            float rightW = Mathf.Round(fullCard ? 196f * s : 220f * s);
             float cardW = fullCard ? (pad + mediaW + pad + rightW + pad) : (pad + rightW + pad);
-            float cardH = Mathf.Max(mediaH, Mathf.Round(fullCard ? 116f * s : 96f * s)) + pad * 2f;
+            float cardH = Mathf.Max(mediaH, Mathf.Round(fullCard ? 102f * s : 78f * s)) + pad * 2f;
 
             float pinCx = vpCanvasPos.x + pin.ScreenX;
             float pinCy = vpCanvasPos.y + pin.ScreenY;
-            float offset = 26f * s;
+            float offset = 24f * s;
             float cx = pinCx + offset + cardW * 0.5f;
             float rightLim = vpCanvasPos.x + vpW * 0.5f - pad;
             float leftLim = vpCanvasPos.x - vpW * 0.5f + pad;
@@ -465,7 +477,7 @@ namespace SilksongCollectibleMap
 
             Color borderCol = pin.IsCollected
                 ? new Color(0.32f, 0.88f, 0.62f, 0.82f)
-                : (canTp ? new Color(0.95f, 0.82f, 0.45f, 0.88f) : new Color(0.88f, 0.85f, 0.78f, 0.62f));
+                : (canTp ? new Color(0.95f, 0.82f, 0.45f, 0.88f) : new Color(0.88f, 0.85f, 0.78f, 0.55f));
             _hoverCardBorder.SetStyle(1.4f * s, borderCol);
 
             if (_hoverMediaBox.gameObject.activeSelf != fullCard)
@@ -474,23 +486,18 @@ namespace SilksongCollectibleMap
             if (fullCard)
             {
                 SetRectIfChanged(_hoverMediaBox, new Vector2(-cardW * 0.5f + pad + mediaW * 0.5f, 0f), new Vector2(mediaW, mediaH));
-                _hoverMediaBorder.SetStyle(1f * s, new Color(0.72f, 0.70f, 0.64f, 0.55f));
+                _hoverMediaBorder.SetStyle(1f * s, new Color(0.72f, 0.70f, 0.64f, 0.48f));
 
                 Texture2D curSnapTex = _hoverSnapshotImg.texture as Texture2D;
                 Texture2D snapTex = (p.ShowScenePreviews && p.Previews != null)
                     ? p.Previews.TryGetSnapshot(pin.RawScene, pin.Key, curSnapTex)
                     : null;
 
-                float badgeH = Mathf.Round(18f * s);
-                SetRectIfChanged(_hoverMediaBadgeBg.rectTransform, new Vector2(0f, -mediaH * 0.5f + badgeH * 0.5f), new Vector2(mediaW, badgeH));
-                SetFontSizeIfChanged(_hoverMediaBadgeText, Mathf.Max(9, Mathf.RoundToInt(10f * s)));
-
                 if (snapTex != null)
                 {
                     if (!_hoverSnapshotImg.gameObject.activeSelf) _hoverSnapshotImg.gameObject.SetActive(true);
                     if (_hoverSnapshotImg.texture != snapTex) _hoverSnapshotImg.texture = snapTex;
                     if (_hoverArtworkImg.gameObject.activeSelf) _hoverArtworkImg.gameObject.SetActive(false);
-                    SetTextIfChanged(_hoverMediaBadgeText, MapLocale.T(zh, "Live Room Snapshot", "实景抓拍 · 游戏内真实画面"));
                 }
                 else
                 {
@@ -498,17 +505,14 @@ namespace SilksongCollectibleMap
                     if (!_hoverArtworkImg.gameObject.activeSelf) _hoverArtworkImg.gameObject.SetActive(true);
                     if (_hoverArtworkImg.sprite != pin.Sprite) _hoverArtworkImg.sprite = pin.Sprite;
                     SetColorIfChanged(_hoverArtworkImg, Color.white);
-                    float artSz = Mathf.Round(66f * s);
-                    SetRectIfChanged(_hoverArtworkImg.rectTransform, new Vector2(0f, badgeH * 0.38f), new Vector2(artSz, artSz));
-                    SetTextIfChanged(_hoverMediaBadgeText, p.ShowScenePreviews
-                        ? MapLocale.T(zh, "HD Icon · Captures on Room Entry", "高清图标 · 进房后自动抓拍实景")
-                        : MapLocale.T(zh, "Native Game Artwork", "游戏原生高清外观"));
+                    float artSz = Mathf.Round(68f * s);
+                    SetRectIfChanged(_hoverArtworkImg.rectTransform, Vector2.zero, new Vector2(artSz, artSz));
                 }
             }
 
             float rightLeft = fullCard ? (-cardW * 0.5f + pad + mediaW + pad) : (-cardW * 0.5f + pad);
             float topY = cardH * 0.5f - pad;
-            float iconSz = Mathf.Round(34f * s);
+            float iconSz = Mathf.Round(30f * s);
 
             if (_hoverSmallIcon.sprite != pin.Sprite) _hoverSmallIcon.sprite = pin.Sprite;
             SetColorIfChanged(_hoverSmallIcon, Color.white);
@@ -517,27 +521,32 @@ namespace SilksongCollectibleMap
             float txtX = rightLeft + iconSz + 6f * s;
             float txtW = rightW - iconSz - 6f * s;
 
-            SetFontSizeIfChanged(_hoverTitleText, Mathf.Max(11, Mathf.RoundToInt(15f * s)));
+            SetFontSizeIfChanged(_hoverTitleText, Mathf.Max(11, Mathf.RoundToInt(14f * s)));
             SetTextIfChanged(_hoverTitleText, pin.Title);
-            SetRectIfChanged(_hoverTitleText.rectTransform, new Vector2(txtX + txtW * 0.5f, topY - 11f * s), new Vector2(txtW, 22f * s));
+            SetRectIfChanged(_hoverTitleText.rectTransform, new Vector2(txtX + txtW * 0.5f, topY - 12f * s), new Vector2(txtW, 24f * s));
 
             bool showSceneLine = p.ShowTechnicalSceneIds;
             if (_hoverSceneText.gameObject.activeSelf != showSceneLine) _hoverSceneText.gameObject.SetActive(showSceneLine);
             if (showSceneLine)
             {
-                SetFontSizeIfChanged(_hoverSceneText, Mathf.Max(9, Mathf.RoundToInt(11f * s)));
+                SetFontSizeIfChanged(_hoverSceneText, Mathf.Max(9, Mathf.RoundToInt(10f * s)));
                 SetTextIfChanged(_hoverSceneText, $"{pin.RawScene} ({pin.Lx:F0}, {pin.Ly:F0})");
-                SetRectIfChanged(_hoverSceneText.rectTransform, new Vector2(txtX + txtW * 0.5f, topY - 29f * s), new Vector2(txtW, 16f * s));
+                SetRectIfChanged(_hoverSceneText.rectTransform, new Vector2(txtX + txtW * 0.5f, topY - 28f * s), new Vector2(txtW, 15f * s));
             }
 
             SetFontSizeIfChanged(_hoverSubText, Mathf.Max(9, Mathf.RoundToInt(12f * s)));
             SetTextIfChanged(_hoverSubText, pin.Subtitle);
-            float subTop = showSceneLine ? (topY - 60f * s) : (topY - 52f * s);
-            SetRectIfChanged(_hoverSubText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, subTop), new Vector2(rightW, 34f * s));
+            float subTop = showSceneLine ? (topY - 54f * s) : (topY - 46f * s);
+            SetRectIfChanged(_hoverSubText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, subTop), new Vector2(rightW, 28f * s));
 
-            SetFontSizeIfChanged(_hoverHintText, Mathf.Max(9, Mathf.RoundToInt(12f * s)));
-            SetTextIfChanged(_hoverHintText, tpHint);
-            SetRectIfChanged(_hoverHintText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, -cardH * 0.5f + pad + 16f * s), new Vector2(rightW, 32f * s));
+            bool showHint = !string.IsNullOrEmpty(tpHint);
+            if (_hoverHintText.gameObject.activeSelf != showHint) _hoverHintText.gameObject.SetActive(showHint);
+            if (showHint)
+            {
+                SetFontSizeIfChanged(_hoverHintText, Mathf.Max(9, Mathf.RoundToInt(12f * s)));
+                SetTextIfChanged(_hoverHintText, tpHint);
+                SetRectIfChanged(_hoverHintText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, -cardH * 0.5f + pad + 11f * s), new Vector2(rightW, 22f * s));
+            }
         }
 
         private bool UpdateBottomHud(
@@ -567,23 +576,23 @@ namespace SilksongCollectibleMap
                 _bottomBtnCachedScale = s;
             }
 
-            string lbl0 = MapLocale.T(zh, "[M/Y] Vanilla", "[M/Y] 原版地图");
+            string lbl0 = MapLocale.T(zh, "Vanilla [M]", "原版 [M]");
             string lbl1 = p.AllowFreeTp
-                ? MapLocale.T(zh, "Warp: Anywhere", "传送: 任意空降")
+                ? MapLocale.T(zh, "Warp: Any", "任意传")
                 : (p.AllowIconTp
-                    ? MapLocale.T(zh, "Warp: All Pins", "传送: 所有图标")
+                    ? MapLocale.T(zh, "Warp: All", "全图标传")
                     : (p.AllowBenchTp
-                        ? MapLocale.T(zh, "Warp: Benches", "传送: 仅长椅")
-                        : MapLocale.T(zh, "Warp: Off", "传送: 关闭")));
+                        ? MapLocale.T(zh, "Warp: Bench", "长椅传")
+                        : MapLocale.T(zh, "Warp: Off", "传送关")));
             string lbl2 = p.RevealAllTerrain
-                ? MapLocale.T(zh, "Fog: Full Reveal", "透视: 全图全显")
+                ? MapLocale.T(zh, "Fog: All", "全亮")
                 : (p.ShowUnvisitedCollectibles
-                    ? MapLocale.T(zh, "Fog: Owned Zones", "透视: 获图全显")
-                    : MapLocale.T(zh, "Fog: Vanilla", "透视: 进房才显"));
-            string lbl3 = MapLocale.T(zh, "[Space] Center", "[Space] 定位");
+                    ? MapLocale.T(zh, "Fog: Zone", "获图显")
+                    : MapLocale.T(zh, "Fog: Std", "原版雾"));
+            string lbl3 = MapLocale.T(zh, "Center", "定位");
 
             float rx = barW * 0.5f;
-            float gap = Mathf.Round(8f * s);
+            float gap = Mathf.Round(6f * s);
             float bh = Mathf.Round(24f * s);
             bool clicked = Input.GetMouseButtonDown(0);
             Vector2 mouseScreen = Input.mousePosition;
@@ -598,7 +607,7 @@ namespace SilksongCollectibleMap
                 {
                     _bottomBtnTexts[i].text = lbl;
                     _bottomBtnCachedLabels[i] = lbl;
-                    _bottomBtnCachedWidths[i] = Mathf.Max(92f * s, _bottomBtnTexts[i].preferredWidth + 16f * s);
+                    _bottomBtnCachedWidths[i] = Mathf.Max(56f * s, _bottomBtnTexts[i].preferredWidth + 14f * s);
                 }
 
                 float bw = _bottomBtnCachedWidths[i];
@@ -623,21 +632,63 @@ namespace SilksongCollectibleMap
                 rx -= gap;
             }
 
-            float leftEdge = -barW * 0.5f;
-            float statsW = rx - leftEdge - 10f * s;
-            if (statsW > 180f * s)
+            // Left side: compact Act tag + 5 native category icons with pure numbers
+            float lx = -barW * 0.5f;
+            float availW = rx - lx - 10f * s;
+            bool showStats = availW > 220f * s;
+            if (_bottomActText.gameObject.activeSelf != showStats) _bottomActText.gameObject.SetActive(showStats);
+            if (showStats)
             {
-                if (!_bottomStatsText.gameObject.activeSelf) _bottomStatsText.gameObject.SetActive(true);
-                SetFontSizeIfChanged(_bottomStatsText, btnFont);
-                string stats = zh
-                    ? $"<color=#b8b2a4>[{p.Tracker.CurrentActLabel}] 未拾取：核心 {p.Tracker.RemCore} · 遗物 {p.Tracker.RemRelic} · 跳蚤 {p.Tracker.RemFlea} · 念珠 {p.Tracker.RemRosary} · 碎片 {p.Tracker.RemShards}</color>"
-                    : $"<color=#b8b2a4>[{p.Tracker.CurrentActLabel}] Remaining: Core {p.Tracker.RemCore} · Relic {p.Tracker.RemRelic} · Flea {p.Tracker.RemFlea} · Rosary {p.Tracker.RemRosary} · Shards {p.Tracker.RemShards}</color>";
-                SetTextIfChanged(_bottomStatsText, stats);
-                SetRectIfChanged(_bottomStatsText.rectTransform, new Vector2(leftEdge + statsW * 0.5f, 0f), new Vector2(statsW, bh));
+                int actFont = Mathf.Max(10, Mathf.RoundToInt(12f * s));
+                SetFontSizeIfChanged(_bottomActText, actFont);
+                SetTextIfChanged(_bottomActText, p.Tracker.CurrentActLabel);
+                float actW = Mathf.Max(46f * s, _bottomActText.preferredWidth + 10f * s);
+                SetRectIfChanged(_bottomActText.rectTransform, new Vector2(lx + actW * 0.5f, 0f), new Vector2(actW, bh));
+                lx += actW + 6f * s;
+
+                float iconSz = Mathf.Round(16f * s);
+                float itemGap = Mathf.Round(10f * s);
+                string[] cats = { "core", "relic", "flea", "rosary", "shards" };
+                int[] counts =
+                {
+                    p.Tracker.RemCore,
+                    p.Tracker.RemRelic,
+                    p.Tracker.RemFlea,
+                    p.Tracker.RemRosary,
+                    p.Tracker.RemShards
+                };
+
+                for (int i = 0; i < 5; i++)
+                {
+                    var itemRt = _bottomStatItemRects[i];
+                    var ic = _bottomStatIcons[i];
+                    var ct = _bottomStatCounts[i];
+
+                    float itemW = iconSz + 36f * s;
+                    bool fits = (lx + itemW) <= (rx - 6f * s);
+                    if (itemRt.gameObject.activeSelf != fits) itemRt.gameObject.SetActive(fits);
+                    if (!fits) continue;
+
+                    Sprite sp = p.Tracker.GetCategoryIconSprite(cats[i]);
+                    if (sp != null && ic.sprite != sp) ic.sprite = sp;
+                    SetColorIfChanged(ic, Color.white);
+                    SetFontSizeIfChanged(ct, btnFont);
+                    SetTextIfChanged(ct, counts[i].ToString());
+                    float cntW = Mathf.Max(22f * s, ct.preferredWidth + 4f * s);
+                    float totalW = iconSz + 4f * s + cntW;
+
+                    SetRectIfChanged(itemRt, new Vector2(lx + totalW * 0.5f, 0f), new Vector2(totalW, bh));
+                    SetRectIfChanged(ic.rectTransform, new Vector2(-totalW * 0.5f + iconSz * 0.5f, 0f), new Vector2(iconSz, iconSz));
+                    SetRectIfChanged(ct.rectTransform, new Vector2(-totalW * 0.5f + iconSz + 4f * s + cntW * 0.5f, 0f), new Vector2(cntW, bh));
+                    lx += totalW + itemGap;
+                }
             }
-            else if (_bottomStatsText.gameObject.activeSelf)
+            else
             {
-                _bottomStatsText.gameObject.SetActive(false);
+                for (int i = 0; i < 5; i++)
+                {
+                    if (_bottomStatItemRects[i].gameObject.activeSelf) _bottomStatItemRects[i].gameObject.SetActive(false);
+                }
             }
 
             return consumedClick;

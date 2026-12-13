@@ -156,7 +156,7 @@ namespace SilksongCollectibleMap
             }
 
             UpdateWaypointMarker(_quickViewport, hasWaypoint, wpMx, wpMy, cx, cy, qZoom, 16f * s, 0.95f, clampEdgeArrow: true, animatePulse: true);
-            UpdateHeroAndCocoon(_quickViewport, tracker, cx, cy, qZoom, 26f * s, 0.95f, pulseHornet: true);
+            UpdateHeroAndCocoon(_quickViewport, tracker, cx, cy, qZoom, 18f * s, 0.95f, pulseHornet: false);
         }
 
         public void RenderMinimap(in MinimapRenderParams p)
@@ -175,12 +175,12 @@ namespace SilksongCollectibleMap
             SyncCanvasToHudCamera(_miniCanvas, p.HudCam, -1.0f, p.HudPpu);
             if (Mathf.Abs(_miniGroup.alpha - 1f) > 0.004f) _miniGroup.alpha = 1f;
 
-            // Apply SoftMask quality mode on change
+            // Apply SoftMask quality mode on change (always keep SoftMask active so void stays transparent & fog stays accurate!)
             if (_lastMiniMaskQuality != p.MaskQuality)
             {
                 _lastMiniMaskQuality = p.MaskQuality;
                 if (p.MaskQuality == MinimapMaskQuality.Fast)
-                    ApplySoftMaskMode(_miniViewport, enableSoftMask: false, SoftMask.DownSamplingRate.x2);
+                    ApplySoftMaskMode(_miniViewport, enableSoftMask: true, SoftMask.DownSamplingRate.x4);
                 else if (p.MaskQuality == MinimapMaskQuality.Crisp)
                     ApplySoftMaskMode(_miniViewport, enableSoftMask: true, SoftMask.DownSamplingRate.None);
                 else
@@ -192,6 +192,11 @@ namespace SilksongCollectibleMap
             float h = Mathf.Round(p.CfgHeight * s);
             float mx = Mathf.Round(p.CfgMarginX * s);
             float my = Mathf.Round(p.CfgMarginY * s);
+            if (p.Anchor == MinimapAnchor.TopLeft)
+            {
+                // Automatically clear Silksong's top-left Health & Silk Spool HUD
+                my += Mathf.Round(96f * s);
+            }
             Rect pr = p.HudCam.pixelRect;
 
             float posX = (p.Anchor == MinimapAnchor.TopLeft || p.Anchor == MinimapAnchor.BottomLeft)
@@ -272,7 +277,7 @@ namespace SilksongCollectibleMap
             }
 
             UpdateWaypointMarker(_miniViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.MiniCamX, p.MiniCamY, mZoom, 13f * s, p.CfgOpacity, clampEdgeArrow: true, animatePulse: false);
-            UpdateHeroAndCocoon(_miniViewport, p.Tracker, p.MiniCamX, p.MiniCamY, mZoom, 18f * s, p.CfgOpacity, pulseHornet: false);
+            UpdateHeroAndCocoon(_miniViewport, p.Tracker, p.MiniCamX, p.MiniCamY, mZoom, 14f * s, p.CfgOpacity, pulseHornet: false);
 
             if (p.Tracker.TryGetHeroMapPos(out _, out _, out var curRoom) && curRoom != null)
             {
@@ -292,9 +297,7 @@ namespace SilksongCollectibleMap
                 if (p.ShowRoomProgress && curRoom.Id >= 0 && curRoom.Id < p.Tracker.RoomRemainingCount.Length)
                 {
                     int rem = p.Tracker.RoomRemainingCount[curRoom.Id];
-                    caption += rem > 0
-                        ? MapLocale.T(p.IsChineseUi, $" · {rem} left", $" · 剩 {rem} 项")
-                        : MapLocale.T(p.IsChineseUi, " · Clear ✓", " · 已清 ✓");
+                    caption += rem > 0 ? $" · {rem}" : " · ✓";
                 }
                 if (p.HasWaypoint)
                 {
@@ -331,7 +334,7 @@ namespace SilksongCollectibleMap
             {
                 if (_backBtnGo.activeSelf) _backBtnGo.SetActive(false);
                 if (_toastGo.activeSelf) _toastGo.SetActive(false);
-                if (_arrivalFlashBox.Root.activeSelf) _arrivalFlashBox.Root.SetActive(false);
+                if (_arrivalFlashImg.gameObject.activeSelf) _arrivalFlashImg.gameObject.SetActive(false);
                 if (!_fullCanvas.gameObject.activeSelf && _overlayCanvas.gameObject.activeSelf)
                     _overlayCanvas.gameObject.SetActive(false);
                 return;
@@ -339,9 +342,12 @@ namespace SilksongCollectibleMap
 
             if (hudCam == null) return;
             if (!_overlayCanvas.gameObject.activeSelf) _overlayCanvas.gameObject.SetActive(true);
-            SyncCanvasToHudCamera(_overlayCanvas, hudCam, -28.5f, hudPpu);
-            if (!_fullCanvas.gameObject.activeSelf && Mathf.Abs(_overlayGroup.alpha - 1f) > 0.004f)
-                _overlayGroup.alpha = 1f;
+            if (!_fullCanvas.gameObject.activeSelf)
+            {
+                SyncCanvasToHudCamera(_overlayCanvas, hudCam, -28.5f, hudPpu);
+                if (Mathf.Abs(_overlayGroup.alpha - 1f) > 0.004f)
+                    _overlayGroup.alpha = 1f;
+            }
 
             float s = uiScale;
             Rect pr = hudCam.pixelRect;
@@ -379,12 +385,13 @@ namespace SilksongCollectibleMap
 
             if (showFlash)
             {
-                if (!_arrivalFlashBox.Root.activeSelf) _arrivalFlashBox.Root.SetActive(true);
-                _arrivalFlashBox.SetStyle(6f * s * arrivalFlashAlpha, new Color(1.00f, 0.92f, 0.62f, 0.85f * arrivalFlashAlpha));
+                if (!_arrivalFlashImg.gameObject.activeSelf) _arrivalFlashImg.gameObject.SetActive(true);
+                float eased = arrivalFlashAlpha * arrivalFlashAlpha;
+                SetColorIfChanged(_arrivalFlashImg, new Color(1.00f, 0.94f, 0.72f, eased));
             }
-            else if (_arrivalFlashBox.Root.activeSelf)
+            else if (_arrivalFlashImg.gameObject.activeSelf)
             {
-                _arrivalFlashBox.Root.SetActive(false);
+                _arrivalFlashImg.gameObject.SetActive(false);
             }
         }
     }
