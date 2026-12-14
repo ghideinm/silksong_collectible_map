@@ -866,6 +866,21 @@ namespace SilksongCollectibleMap
                 else if (cls.StartsWith("RosaryCache", StringComparison.Ordinal))
                 {
                     if (!TryGetPersistentInfo(bf["persistent"], gp, out var pinfo)) continue;
+
+                    // Skip stripped/empty developer-leftover stubs (e.g. Ant_05b rosary_shrine_small) that drop 0 currency
+                    // and have neither a Breakable nor a regularDish visual reference (RosaryCacheString uses bead physics instead).
+                    if (cls != "RosaryCacheString")
+                    {
+                        var flingArr = bf["flingOnStateChange"]["Array"];
+                        int flingCount = flingArr.IsDummy ? 0 : flingArr.Children.Count;
+                        long breakerPid = bf["breaker"].IsDummy ? 0 : bf["breaker"]["m_PathID"].AsLong;
+                        bool missingShrineDish = cls == "RosaryCacheShrine" &&
+                            !bf["regularDish"].IsDummy &&
+                            bf["regularDish"]["m_PathID"].AsLong == 0;
+                        if ((flingCount == 0 && breakerPid == 0) || missingShrineDish)
+                            continue;
+                    }
+
                     var hsArr = bf["hitStates"]["Array"];
                     int stateCount = hsArr.IsDummy ? 0 : hsArr.Children.Count;
                     if (cls == "RosaryCacheString" && !bf["maxHits"].IsDummy)
