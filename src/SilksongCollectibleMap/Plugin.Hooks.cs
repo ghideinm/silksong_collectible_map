@@ -158,7 +158,6 @@ namespace SilksongCollectibleMap
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _quickMapOpen = false;
-            _viewVanillaTemp = false;
             _mapOpenedTime = Time.unscaledTime;
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
             _zoomOutFadeEndTime = 0f;
@@ -179,7 +178,7 @@ namespace SilksongCollectibleMap
 
         private void OnBeforeVanillaMapZoomIn(InventoryMapManager mgr)
         {
-            if (!_enableRealTerrain.Value || _viewVanillaTemp || _assets == null || !_assets.IsLoaded) return;
+            if (!_enableRealTerrain.Value || _assets == null || !_assets.IsLoaded) return;
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
@@ -236,7 +235,7 @@ namespace SilksongCollectibleMap
             if (_activeInvMgr == mgr || mgr == null)
             {
                 _dragging = false;
-                if (_enableRealTerrain.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded)
+                if (_enableRealTerrain.Value && _assets != null && _assets.IsLoaded)
                 {
                     // Restore vanilla WideMap immediately so it fades in cleanly beneath our smooth 0.22s real-terrain fade-out!
                     RestoreWideMapVisualsOnly();
@@ -330,7 +329,6 @@ namespace SilksongCollectibleMap
         {
             _activeQuickGameMap = gm;
             _quickMapOpen = true;
-            _viewVanillaTemp = false;
             _mapOpenedTime = Time.unscaledTime;
             _nextRefreshTime = 0f;
 

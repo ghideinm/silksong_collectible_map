@@ -31,10 +31,8 @@ namespace SilksongCollectibleMap
         private ConfigEntry<bool> _enableRealTerrain;
         private ConfigEntry<bool> _replaceQuickMap;
         private ConfigEntry<bool> _showMinimap;
-        private ConfigEntry<KeyboardShortcut> _toggleVanillaKey;
         private ConfigEntry<KeyboardShortcut> _toggleMinimapKey;
         private ConfigEntry<bool> _rememberMapCamera;
-        private ConfigEntry<bool> _showBottomHud;
 
         // --- 02. Fog, Reveal & Discovery ---
         private ConfigEntry<bool> _revealAllTerrain;
@@ -121,7 +119,6 @@ namespace SilksongCollectibleMap
         private bool _anyInventoryOpen;
         private bool _fullMapOpen;
         private bool _quickMapOpen;
-        private bool _viewVanillaTemp;
         private float _mapOpenedTime;
         private float _zoomInSuppressUntil;
         private float _zoomOutFadeEndTime;
@@ -255,7 +252,7 @@ namespace SilksongCollectibleMap
 
             SceneManager.sceneLoaded += OnSceneLoaded;
 
-            Logger.LogInfo($"[SilksongCollectibleMap v{MyPluginInfo.PLUGIN_VERSION}] Initialized. Press M/Y in map to toggle vanilla, F9 for minimap, F1 for config.");
+            Logger.LogInfo($"[SilksongCollectibleMap v{MyPluginInfo.PLUGIN_VERSION}] Initialized. Press F9 for minimap, F1 for config.");
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -397,24 +394,6 @@ namespace SilksongCollectibleMap
                     : MapLocale.T(IsChineseUi, "Corner Minimap: Hidden", "角落真实地形小地图：已隐藏"), 1.8f);
             }
 
-            // Toggle vanilla vs real terrain when zoomed into Full Map or viewing Quick Map
-            if ((_fullMapOpen && IsVanillaMapZoomedIn()) || _quickMapOpen)
-            {
-                bool togglePressed = _toggleVanillaKey.Value.IsDown();
-                var actions = InputHandler.Instance?.inputActions;
-                if (!togglePressed && actions != null && actions.MenuExtra.WasPressed && (Time.unscaledTime - _mapOpenedTime > 0.25f))
-                    togglePressed = true;
-
-                if (togglePressed)
-                {
-                    _viewVanillaTemp = !_viewVanillaTemp;
-                    SyncVanillaSuppression();
-                    _teleport.ShowToast(_viewVanillaTemp
-                        ? MapLocale.T(IsChineseUi, "Switched to: Vanilla Hand-Drawn Map", "已切换为：原版手绘地图")
-                        : MapLocale.T(IsChineseUi, "Switched to: Real-Terrain Map", "已切换为：真实地形全图"), 1.6f);
-                }
-            }
-
             // Periodic live state refresh
             bool needRefresh = _fullMapOpen || _quickMapOpen || (_showMinimap.Value && IsGameplayForMinimap());
             if (needRefresh && Time.unscaledTime >= _nextRefreshTime)
@@ -498,14 +477,14 @@ namespace SilksongCollectibleMap
         }
 
         private bool IsShowingFullRealMap() =>
-            _fullMapOpen && IsVanillaMapZoomedIn() && _enableRealTerrain.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
+            _fullMapOpen && IsVanillaMapZoomedIn() && _enableRealTerrain.Value && _assets != null && _assets.IsLoaded;
 
         private bool IsFadingOutFullRealMap() =>
-            _fullMapOpen && !IsVanillaMapZoomedIn() && _enableRealTerrain.Value && !_viewVanillaTemp
+            _fullMapOpen && !IsVanillaMapZoomedIn() && _enableRealTerrain.Value
             && _assets != null && _assets.IsLoaded && Time.unscaledTime < _zoomOutFadeEndTime;
 
         private bool IsShowingQuickRealMap() =>
-            _quickMapOpen && !_fullMapOpen && _enableRealTerrain.Value && _replaceQuickMap.Value && !_viewVanillaTemp && _assets != null && _assets.IsLoaded;
+            _quickMapOpen && !_fullMapOpen && _enableRealTerrain.Value && _replaceQuickMap.Value && _assets != null && _assets.IsLoaded;
 
         private bool IsGameplayForMinimap()
         {
@@ -558,7 +537,7 @@ namespace SilksongCollectibleMap
             {
                 _nativeCanvas.HideAll();
                 if (hudCam != null && (!string.IsNullOrEmpty(toastMsg) || arrivalFlashAlpha > 0.01f))
-                    _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
+                    _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);
                 return;
             }
 
@@ -585,15 +564,11 @@ namespace SilksongCollectibleMap
                     IconSizePx = _iconSizePx.Value,
                     IsChineseUi = zh,
                     ShowZoneLabels = _showZoneLabels.Value,
-                    ShowBottomHud = _showBottomHud.Value,
                     ShowTechnicalSceneIds = _showTechnicalSceneIds.Value,
                     UsingMouseCursor = _usingMouseCursor,
                     CursorLocalGui = cursorLocalGui,
                     AllowBenchTp = _allowBenchTeleport.Value,
                     AllowIconTp = _allowIconTeleport.Value,
-                    AllowFreeTp = _allowFreeTeleport.Value,
-                    RevealAllTerrain = _revealAllTerrain.Value,
-                    ShowUnvisitedCollectibles = _showUnvisitedCollectibles.Value,
                     ShowScenePreviews = _showScenePreviews.Value,
                     HoverMode = _hoverPreviewMode.Value,
                     ShowPinColorRings = _showPinColorRings.Value,
@@ -608,14 +583,6 @@ namespace SilksongCollectibleMap
                     WaypointMy = _waypointMy,
                     FadeMultiplier = 1f,
                     Interactive = true,
-                    OnCenterHero = () => CenterCameraOnHero(keepZoom: true),
-                    OnCycleReveal = CycleRevealMode,
-                    OnCycleTeleport = CycleTeleportMode,
-                    OnSwitchVanilla = () =>
-                    {
-                        _viewVanillaTemp = true;
-                        SyncVanillaSuppression();
-                    },
                 };
 
                 _nativeCanvas.RenderFullMap(in renderParams, out FullMapFrameResult frameRes);
@@ -626,7 +593,7 @@ namespace SilksongCollectibleMap
                 _hoveredWorldMy = frameRes.HoveredWorldMy;
 
                 // Right-click OR Controller R3 (Taunt) / B custom waypoint placement / toggle
-                bool wantWaypoint = (rightClickedOnMap && !frameRes.BottomHudConsumedClick) || _pendingControlWaypoint;
+                bool wantWaypoint = rightClickedOnMap || _pendingControlWaypoint;
                 _pendingControlWaypoint = false;
                 if (wantWaypoint && _enableRightClickWaypoint.Value)
                 {
@@ -650,14 +617,14 @@ namespace SilksongCollectibleMap
                 }
 
                 // Evaluate teleport on the EXACT same frame after hover hit-testing
-                bool wantTp = _pendingControlTeleport || (clickedOnMap && !frameRes.BottomHudConsumedClick);
+                bool wantTp = _pendingControlTeleport || clickedOnMap;
                 _pendingControlTeleport = false;
                 if (wantTp && (_hasHoveredPin || (_allowFreeTeleport.Value && _hoveredRoom != null)) && (Time.unscaledTime - _mapOpenedTime > 0.25f))
                 {
                     TryTriggerHoveredTeleport();
                 }
 
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
+                _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else if (IsFadingOutFullRealMap())
             {
@@ -680,7 +647,6 @@ namespace SilksongCollectibleMap
                     IconSizePx = _iconSizePx.Value,
                     IsChineseUi = zh,
                     ShowZoneLabels = _showZoneLabels.Value,
-                    ShowBottomHud = false,
                     ShowTechnicalSceneIds = false,
                     UsingMouseCursor = false,
                     HoverMode = HoverPreviewMode.Off,
@@ -697,7 +663,7 @@ namespace SilksongCollectibleMap
                     Interactive = false,
                 };
                 _nativeCanvas.RenderFullMap(in fadeParams, out _);
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
+                _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else if (IsShowingQuickRealMap())
             {
@@ -720,25 +686,7 @@ namespace SilksongCollectibleMap
                     _hasWaypoint,
                     _waypointMx,
                     _waypointMy);
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
-            }
-            else if (((_fullMapOpen && IsVanillaMapZoomedIn()) || _quickMapOpen) && _enableRealTerrain.Value && _viewVanillaTemp)
-            {
-                _nativeCanvas.HideAll();
-                _nativeCanvas.RenderVanillaReturnAndToast(
-                    hudCam,
-                    _hudPpu,
-                    _uiScale,
-                    zh,
-                    showReturnBtn: true,
-                    onReturnReal: () =>
-                    {
-                        _viewVanillaTemp = false;
-                        SyncVanillaSuppression();
-                    },
-                    toastMsg: toastMsg,
-                    arrivalFlashAlpha: arrivalFlashAlpha,
-                    rebuildProgress01: rebuildProg01);
+                _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else if (_showMinimap.Value && IsGameplayForMinimap() && _miniCamInit)
             {
@@ -773,7 +721,7 @@ namespace SilksongCollectibleMap
                     WaypointMy = _waypointMy,
                 };
                 _nativeCanvas.RenderMinimap(in miniParams);
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
+                _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
             else
             {
@@ -783,7 +731,7 @@ namespace SilksongCollectibleMap
                     RestoreVanillaInvCamera();
                 }
                 _nativeCanvas.HideAll();
-                _nativeCanvas.RenderVanillaReturnAndToast(hudCam, _hudPpu, _uiScale, zh, false, null, toastMsg, arrivalFlashAlpha, rebuildProg01);
+                _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);
             }
         }
 

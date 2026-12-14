@@ -246,8 +246,8 @@ namespace SilksongCollectibleMap
                 if (!canTp)
                 {
                     string reason = (!_allowBenchTeleport.Value && !_allowIconTeleport.Value)
-                        ? MapLocale.T(zh, "Teleport is disabled (enable in bottom HUD or F1)", "当前已关闭传送（可在右下角或 F1 开启）")
-                        : MapLocale.T(zh, "Benches Only mode: switch to All Pins in bottom HUD or F1", "当前为「仅限长椅」模式，请在右下角切换为「所有图标」或 F1 开启收集物传送");
+                        ? MapLocale.T(zh, "Teleport is disabled (press V or enable in F1)", "当前已关闭传送（可按 V 或在 F1 开启）")
+                        : MapLocale.T(zh, "Benches Only mode: press V or enable All Pins in F1", "当前为「仅限长椅」模式，可按 V 或在 F1 开启收集物传送");
                     _teleport.ShowToast(reason, 2.4f);
                     return;
                 }

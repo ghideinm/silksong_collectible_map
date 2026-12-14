@@ -320,22 +320,18 @@ namespace SilksongCollectibleMap
             }
         }
 
-        public void RenderVanillaReturnAndToast(
+        public void RenderToastAndArrivalFlash(
             Camera hudCam,
             float hudPpu,
             float uiScale,
-            bool isChineseUi,
-            bool showReturnBtn,
-            Action onReturnReal,
             string toastMsg,
             float arrivalFlashAlpha = 0f,
             float rebuildProgress01 = -1f)
         {
             bool showFlash = arrivalFlashAlpha > 0.01f;
-            bool needOverlay = showReturnBtn || !string.IsNullOrEmpty(toastMsg) || showFlash;
+            bool needOverlay = !string.IsNullOrEmpty(toastMsg) || showFlash;
             if (!needOverlay)
             {
-                if (_backBtnGo.activeSelf) _backBtnGo.SetActive(false);
                 if (_toastGo.activeSelf) _toastGo.SetActive(false);
                 if (_arrivalFlashImg.gameObject.activeSelf) _arrivalFlashImg.gameObject.SetActive(false);
                 if (!_fullCanvas.gameObject.activeSelf && _overlayCanvas.gameObject.activeSelf)
@@ -354,22 +350,6 @@ namespace SilksongCollectibleMap
 
             float s = uiScale;
             Rect pr = hudCam.pixelRect;
-
-            if (showReturnBtn)
-            {
-                if (!_backBtnGo.activeSelf) _backBtnGo.SetActive(true);
-                float bw = Mathf.Round(168f * s), bh = Mathf.Round(32f * s);
-                SetRectIfChanged(_backBtnRect, new Vector2(pr.width * 0.5f - bw * 0.5f - 18f * s, -pr.height * 0.5f + bh * 0.5f + 12f * s), new Vector2(bw, bh));
-                SetFontSizeIfChanged(_backBtnText, Mathf.Max(10, Mathf.RoundToInt(13f * s)));
-                SetTextIfChanged(_backBtnText, MapLocale.T(isChineseUi, "Real Terrain [M/Y]", "切回真实地形 [M/Y]"));
-                bool hover = RectTransformUtility.RectangleContainsScreenPoint(_backBtnRect, Input.mousePosition, hudCam);
-                SetColorIfChanged(_backBtnText, hover ? new Color(1f, 0.92f, 0.55f, 1f) : new Color(0.95f, 0.92f, 0.84f, 1f));
-                if (hover && Input.GetMouseButtonDown(0)) onReturnReal?.Invoke();
-            }
-            else if (_backBtnGo.activeSelf)
-            {
-                _backBtnGo.SetActive(false);
-            }
 
             if (!string.IsNullOrEmpty(toastMsg))
             {

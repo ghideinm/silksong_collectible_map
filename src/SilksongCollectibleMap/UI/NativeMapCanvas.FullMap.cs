@@ -27,38 +27,6 @@ namespace SilksongCollectibleMap
 
             BuildHoverCard(_overlayCanvas.transform);
 
-            // Bottom inline HUD strip (clean right-aligned quick toggle buttons only)
-            _bottomHudGo = CreateUiChild(_overlayCanvas.transform, "BottomHud");
-            _bottomHudRect = _bottomHudGo.GetComponent<RectTransform>();
-
-            for (int i = 0; i < 4; i++)
-            {
-                var btnGo = CreateUiChild(_bottomHudGo.transform, $"HudBtn_{i}");
-                _bottomBtnRects[i] = btnGo.GetComponent<RectTransform>();
-                _bottomBtnBgs[i] = btnGo.AddComponent<Image>();
-                _bottomBtnBgs[i].color = new Color(0.06f, 0.08f, 0.12f, 0.0f);
-                _bottomBtnBgs[i].raycastTarget = false;
-
-                var tGo = CreateUiChild(btnGo.transform, "Label");
-                StretchFull(tGo.GetComponent<RectTransform>());
-                _bottomBtnTexts[i] = CreateText(tGo, 13, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.88f, 0.86f, 0.80f, 0.94f), richText: false);
-                AddShadow(tGo);
-            }
-
-            // Return-to-real-terrain button (when viewing vanilla temp)
-            _backBtnGo = CreateUiChild(_overlayCanvas.transform, "BackToRealBtn");
-            _backBtnRect = _backBtnGo.GetComponent<RectTransform>();
-            var backBg = _backBtnGo.AddComponent<Image>();
-            backBg.color = new Color(0.05f, 0.07f, 0.11f, 0.85f);
-            backBg.raycastTarget = false;
-            var backBorder = CreateOutlineBox(_backBtnRect, "Border");
-            backBorder.SetStyle(1.2f, new Color(0.90f, 0.84f, 0.62f, 0.70f));
-            var backLblGo = CreateUiChild(_backBtnGo.transform, "Label");
-            StretchFull(backLblGo.GetComponent<RectTransform>());
-            _backBtnText = CreateText(backLblGo, 13, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.96f, 0.92f, 0.80f, 1f), richText: false);
-            _backBtnText.text = "Real Terrain [M/Y]";
-            _backBtnGo.SetActive(false);
-
             // Toast notification banner (with bottom golden progress fill bar for cold-start cache rebuild)
             _toastGo = CreateUiChild(_overlayCanvas.transform, "Toast");
             _toastRect = _toastGo.GetComponent<RectTransform>();
@@ -475,18 +443,6 @@ namespace SilksongCollectibleMap
             {
                 _hoverCardGo.SetActive(false);
             }
-
-            // 7. Bottom Inline HUD Strip (right-aligned concise buttons only)
-            if (p.Interactive && p.ShowBottomHud)
-            {
-                result.BottomHudConsumedClick = UpdateBottomHud(in p, hudPr, hudCenterGuiX, hudCenterGuiY, s);
-            }
-            else if (_bottomHudGo.activeSelf)
-            {
-                _bottomHudGo.SetActive(false);
-            }
-
-            if (_backBtnGo.activeSelf) _backBtnGo.SetActive(false);
         }
 
         private void UpdateHoverCard(
@@ -608,92 +564,6 @@ namespace SilksongCollectibleMap
                 SetTextIfChanged(_hoverHintText, tpHint);
                 SetRectIfChanged(_hoverHintText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, -cardH * 0.5f + pad + 11f * s), new Vector2(rightW, 22f * s));
             }
-        }
-
-        private bool UpdateBottomHud(
-            in FullMapRenderParams p,
-            Rect hudPr,
-            float hudCenterGuiX,
-            float hudCenterGuiY,
-            float s)
-        {
-            if (!_bottomHudGo.activeSelf) _bottomHudGo.SetActive(true);
-
-            bool zh = p.IsChineseUi;
-            float barW = Mathf.Max(200f * s, p.BorderRectGui.width - 12f * s);
-            float barH = Mathf.Round(28f * s);
-            float hudBottomGui = (Screen.height - hudPr.yMax) + hudPr.height;
-            float barGuiY = Mathf.Min(hudBottomGui - barH - Mathf.Round(6f * s), Mathf.Round(p.BorderRectGui.yMax + 10f * s));
-            float barGuiCx = p.BorderRectGui.x + p.BorderRectGui.width * 0.5f;
-            float barGuiCy = barGuiY + barH * 0.5f;
-
-            SetRectIfChanged(_bottomHudRect, new Vector2(barGuiCx - hudCenterGuiX, hudCenterGuiY - barGuiCy), new Vector2(barW, barH));
-
-            int btnFont = Mathf.Max(10, Mathf.RoundToInt(13f * s));
-            bool scaleChanged = _bottomBtnCachedFontSize != btnFont || Mathf.Abs(_bottomBtnCachedScale - s) > 0.01f;
-            if (scaleChanged)
-            {
-                _bottomBtnCachedFontSize = btnFont;
-                _bottomBtnCachedScale = s;
-            }
-
-            string lbl0 = MapLocale.T(zh, "Vanilla [M]", "原版 [M]");
-            string lbl1 = p.AllowFreeTp
-                ? MapLocale.T(zh, "Warp: Any", "任意传")
-                : (p.AllowIconTp
-                    ? MapLocale.T(zh, "Warp: All", "全图标传")
-                    : (p.AllowBenchTp
-                        ? MapLocale.T(zh, "Warp: Bench", "长椅传")
-                        : MapLocale.T(zh, "Warp: Off", "传送关")));
-            string lbl2 = p.RevealAllTerrain
-                ? MapLocale.T(zh, "Fog: All", "全亮")
-                : (p.ShowUnvisitedCollectibles
-                    ? MapLocale.T(zh, "Fog: Zone", "获图显")
-                    : MapLocale.T(zh, "Fog: Std", "原版雾"));
-            string lbl3 = MapLocale.T(zh, "Center", "定位");
-
-            float rx = barW * 0.5f;
-            float gap = Mathf.Round(6f * s);
-            float bh = Mathf.Round(24f * s);
-            bool clicked = Input.GetMouseButtonDown(0);
-            Vector2 mouseScreen = Input.mousePosition;
-            bool consumedClick = false;
-
-            for (int i = 0; i < 4; i++)
-            {
-                string lbl = i == 0 ? lbl0 : (i == 1 ? lbl1 : (i == 2 ? lbl2 : lbl3));
-                SetFontSizeIfChanged(_bottomBtnTexts[i], btnFont);
-                bool labelChanged = !string.Equals(_bottomBtnCachedLabels[i], lbl, StringComparison.Ordinal);
-                if (labelChanged || scaleChanged)
-                {
-                    _bottomBtnTexts[i].text = lbl;
-                    _bottomBtnCachedLabels[i] = lbl;
-                    _bottomBtnCachedWidths[i] = Mathf.Max(56f * s, _bottomBtnTexts[i].preferredWidth + 14f * s);
-                }
-
-                float bw = _bottomBtnCachedWidths[i];
-                rx -= bw;
-                SetRectIfChanged(_bottomBtnRects[i], new Vector2(rx + bw * 0.5f, 0f), new Vector2(bw, bh));
-
-                bool hover = RectTransformUtility.RectangleContainsScreenPoint(_bottomBtnRects[i], mouseScreen, p.HudCam);
-                SetColorIfChanged(_bottomBtnTexts[i], hover
-                    ? new Color(1.00f, 0.90f, 0.55f, 1f)
-                    : new Color(0.88f, 0.86f, 0.80f, 0.94f));
-                SetColorIfChanged(_bottomBtnBgs[i], hover
-                    ? new Color(0.14f, 0.14f, 0.18f, 0.45f)
-                    : new Color(0.06f, 0.08f, 0.12f, 0.0f));
-
-                if (clicked && hover)
-                {
-                    consumedClick = true;
-                    Action act = i == 0 ? p.OnSwitchVanilla : (i == 1 ? p.OnCycleTeleport : (i == 2 ? p.OnCycleReveal : p.OnCenterHero));
-                    act?.Invoke();
-                }
-
-                rx -= gap;
-            }
-
-            return consumedClick;
         }
     }
 }

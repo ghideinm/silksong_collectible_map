@@ -57,11 +57,10 @@ A pure-C#, cross-platform **real-terrain collectible map** BepInEx 5 plugin for 
 | :--- | :--- | :--- |
 | Pan map | Left-drag / `WASD` / Arrow keys | Left Stick / D-Pad |
 | Zoom map | Mouse wheel / `+` `-` | Right Stick Up/Down |
-| Center on Hornet | `Space` / bottom-right `Center` | `MenuSuper` |
+| Center on Hornet | `Space` | `MenuSuper` |
 | Teleport to hovered target / drop | Left-click / `Enter` / `T` | `A` (Confirm / Jump) |
-| Toggle vanilla / real terrain | `M` / bottom-right `Vanilla` | `Y` (`MenuExtra`) |
-| Toggle fog / reveal-all mode | `G` / bottom-right `Fog` | `X` (Attack) |
-| Cycle teleport permission tier | `V` / bottom-right `Bench TP` | `RT` (Dash) |
+| Toggle fog / reveal-all mode | `G` | `X` (Attack) |
+| Cycle teleport permission tier | `V` | `RT` (Dash) |
 | Place / clear custom waypoint | Right-click / `B` | `R3` (Right Stick Press) |
 | Zoom back out to `Wide Map` | `Esc` | `B` (Cancel) |
 | Toggle corner minimap (global) | `F9` | — |

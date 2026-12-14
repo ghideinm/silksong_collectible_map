@@ -93,10 +93,6 @@ namespace SilksongCollectibleMap
                 "Enable Corner Minimap", "启用角落实时小地图",
                 "Display a live real-terrain minimap following Hornet during exploration.",
                 "探索时在屏幕角落常驻显示跟随大黄蜂的真实地形小地图。");
-            _toggleVanillaKey = BindOpt(S1, S1Z, "ToggleVanillaMapKey", new KeyboardShortcut(KeyCode.M), 60,
-                "Toggle Vanilla / Real Map Key", "切换原版/真实地图热键",
-                "Hotkey to swap between real-terrain and vanilla hand-drawn map while zoomed in (or MenuExtra / Y).",
-                "详细地图界面一键切换真实地形与原版手绘地图（手柄也可按 Y / MenuExtra）。");
             _toggleMinimapKey = BindOpt(S1, S1Z, "ToggleMinimapKey", new KeyboardShortcut(KeyCode.F9), 50,
                 "Toggle Minimap Key", "开关小地图热键",
                 "Hotkey to quickly show or hide the corner minimap during gameplay.",
@@ -105,10 +101,6 @@ namespace SilksongCollectibleMap
                 "Remember Map Camera Position", "记忆大地图视角与缩放",
                 "Keep your previous pan & zoom when reopening the Full Map instead of recentering on Hornet.",
                 "重开大地图时保留上次拖拽与缩放位置；关闭则每次居中大黄蜂。");
-            _showBottomHud = BindOpt(S1, S1Z, "ShowBottomHud", true, 30,
-                "Show Bottom HUD Bar", "显示底部状态与快捷栏",
-                "Display compact remaining counts and quick toggle buttons beneath the Full Map frame.",
-                "在大地图下方显示图标化未拾取计数与快捷切换按钮。");
 
             // =========================================================================
             // 02. Fog, Reveal & Discovery

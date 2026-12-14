@@ -24,15 +24,11 @@ namespace SilksongCollectibleMap
         public float IconSizePx;
         public bool IsChineseUi;
         public bool ShowZoneLabels;
-        public bool ShowBottomHud;
         public bool ShowTechnicalSceneIds;
         public bool UsingMouseCursor;
         public Vector2 CursorLocalGui;
         public bool AllowBenchTp;
         public bool AllowIconTp;
-        public bool AllowFreeTp;
-        public bool RevealAllTerrain;
-        public bool ShowUnvisitedCollectibles;
         public bool ShowScenePreviews;
         public HoverPreviewMode HoverMode;
         public bool ShowPinColorRings;
@@ -46,11 +42,7 @@ namespace SilksongCollectibleMap
         public float WaypointMx;
         public float WaypointMy;
         public float FadeMultiplier; // 1.0 normally; 1..0 during smooth ZoomOut cross-fade
-        public bool Interactive;     // false during ZoomOut fade-out (hides hover card & bottom HUD)
-        public Action OnCenterHero;
-        public Action OnCycleReveal;
-        public Action OnCycleTeleport;
-        public Action OnSwitchVanilla;
+        public bool Interactive;     // false during ZoomOut fade-out (hides hover card)
     }
 
     public struct MinimapRenderParams
@@ -91,7 +83,6 @@ namespace SilksongCollectibleMap
         public RoomRecord HoveredRoom;
         public float HoveredWorldMx;
         public float HoveredWorldMy;
-        public bool BottomHudConsumedClick;
     }
 
     /// <summary>
@@ -273,22 +264,7 @@ namespace SilksongCollectibleMap
         private Text _hoverSubText;
         private Text _hoverHintText;
 
-        // Bottom HUD strip (clean right-aligned concise buttons only)
-        private GameObject _bottomHudGo;
-        private RectTransform _bottomHudRect;
-        private readonly RectTransform[] _bottomBtnRects = new RectTransform[4];
-        private readonly Image[] _bottomBtnBgs = new Image[4];
-        private readonly Text[] _bottomBtnTexts = new Text[4];
-        private readonly string[] _bottomBtnCachedLabels = new string[4];
-        private readonly float[] _bottomBtnCachedWidths = new float[4];
-        private int _bottomBtnCachedFontSize = -1;
-        private float _bottomBtnCachedScale = -1f;
-
-        // Vanilla toggle return button, Toast banner (with optional progress bar) & soft radial Teleport arrival flash
-        private GameObject _backBtnGo;
-        private RectTransform _backBtnRect;
-        private Text _backBtnText;
-
+        // Toast banner (with optional progress bar) & soft radial Teleport arrival flash
         private GameObject _toastGo;
         private RectTransform _toastRect;
         private OutlineBox _toastBorder;
@@ -346,7 +322,6 @@ namespace SilksongCollectibleMap
         {
             if (font == null || font == _font) return;
             _font = font;
-            _bottomBtnCachedFontSize = -1;
             ApplyFontRecursive(_rootGo.transform, font);
         }
 
@@ -386,7 +361,6 @@ namespace SilksongCollectibleMap
         public void HideAll()
         {
             HideFullOverlayElements();
-            if (_backBtnGo != null && _backBtnGo.activeSelf) _backBtnGo.SetActive(false);
             if (_toastGo != null && _toastGo.activeSelf) _toastGo.SetActive(false);
             if (_arrivalFlashImg != null && _arrivalFlashImg.gameObject.activeSelf) _arrivalFlashImg.gameObject.SetActive(false);
             if (_fullCanvas != null && _fullCanvas.gameObject.activeSelf) _fullCanvas.gameObject.SetActive(false);
@@ -988,7 +962,6 @@ namespace SilksongCollectibleMap
         private void HideFullOverlayElements()
         {
             if (_hoverCardGo != null && _hoverCardGo.activeSelf) _hoverCardGo.SetActive(false);
-            if (_bottomHudGo != null && _bottomHudGo.activeSelf) _bottomHudGo.SetActive(false);
             if (_hoveredRoomText != null && _hoveredRoomText.gameObject.activeSelf) _hoveredRoomText.gameObject.SetActive(false);
         }
 
