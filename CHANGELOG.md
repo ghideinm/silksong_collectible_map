@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-14
+
+### Fixed
+- **Teleport-Landing Instant Map-Open Softlock**: Resolved Wide Map / Inventory UI lockups when opening the map immediately upon landing from a teleport by resetting `InventoryMapManager.zoomRoutine`, restoring `InventoryPaneList.CanSwitchPanes` / `CloseBlocked` / `InSubMenu`, transitioning `Map UI Control` back to `WIDE MAP`, waiting for `Inventory Control` FSM to reach `Closed` before warping, and guarding `RegainControl()` against active or opening inventory FSM states.
+- **SoftMask Binary Fog Clipping**: Fixed `SoftMask.softness = 0f` hard-threshold binarization (`softness = 1f`), added `FogVersion` + `FogMaskRect.hasChanged` live redraws when dragging F1 opacity sliders, and applied perceptual pre-gamma compensation (`opacity^0.54`) for smooth 0%–100% linear opacity control.
+- **Direct Asset Zone-Map Tracking & Physical Facility Snapping**: Extracted exact `pdBool` flags directly from `PlayerDataBoolCollectable` / `PlayerDataCollectable` assets for all 14 zone maps, scanned 35 physical facilities (`ShopOwner` / `SimpleShopMenuOwner` / `BayBoatbugShop` / `SurfaceWaterRegion` hot springs) with activation conditions and tilemap-verified `SafeX/SafeY` landing spots (`CurrentSchemaVersion` bumped to `5`), and snapped native POI `MapPin` icons directly onto their exact physical facility coordinates.
+
+### Added
+- **Independent Dual Fog Opacity Sliders**: Split fog opacity into `UnvisitedRoomOpacity` (default `50%`, unvisited rooms in owned zone maps) and `UnmappedZoneOpacity` (default `25%`, unexplored zones without a map).
+- **Runtime Physics2D Safe Landing Calibration**: Added live `Physics2D` terrain & `DamageHero` obstacle avoidance plus downward ground snapping for dynamic targets (quest markers, custom waypoints, cocoons, and free drops).
+- **Native MapZone DLC Fallback & Boat/Dock Localization**: Added dynamic `Language.Get(..., "Map Zones")` fallback naming for future DLC zones and added `Boat / Dock` (`渡船 / 船坞`) POI localization.
+- Expanded `Interop/GameReflection.cs` health check to `61/61` verified bindings and expanded the xUnit test suite to `58` tests.
+
+### Changed
+- **Per-Scene Live Component Caching**: Cached active-scene `GeoRock`, `RosaryCache`, `BreakableHolder`, `CollectableItemPickup`, and `CurrencyObjectBase` components once per scene change instead of rescanning every 0.5 seconds.
+- **ScriptableObject Class-Hierarchy Classification & Shop Key Detection**: Prioritized ScriptableObject inheritance in `ClassifyCollectible` and checked `ShopOwnerBase.shopTitle` before name heuristics.
+- **Cleaner Full-Map UI & Out-of-the-Box Defaults**: Removed the bottom-right HUD button strip (`ShowBottomHud`) and the temporary vanilla/real-terrain toggle (`ToggleVanillaMapKey`), updated default F1 presets (`RememberMapCamera`, `ShowUnvisitedCollectibles`, `ShowCollectedItems`, `HighlightUnexploredExits`, `ShowRoomConnectors`, `ShowPinColorRings`, `HighValuePinPulse`, `ShowBreadcrumbTrail`, `CornerBrackets` minimap at `50%` opacity), and split `Plugin.cs` / `NativeMapCanvas.cs` into modular partial files.
+
 ## [2.2.3] - 2026-12-14
 
 ### Fixed

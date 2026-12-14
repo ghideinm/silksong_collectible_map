@@ -4,7 +4,7 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "GHideInM"
 name = "SilksongRealTerrainMap"
-versionNumber = "2.2.3"
+versionNumber = "2.3.0"
 description = "Pure-C# cross-platform real-terrain collectible map with native icons, live corner minimap, hover snapshots, and safe teleport."
 websiteUrl = "https://github.com/ghideinm/silksong_collectible_map"
 containsNsfwContent = false

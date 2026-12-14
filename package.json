@@ -1,6 +1,6 @@
 {
   "name": "silksong-collectible-map",
-  "version": "2.2.3",
+  "version": "2.3.0",
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "description": "Hollow Knight: Silksong real-terrain collectible map BepInEx plugin",
