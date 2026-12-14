@@ -46,7 +46,8 @@ namespace SilksongCollectibleMap
         private ConfigEntry<bool> _highlightUnexploredExits;
         private ConfigEntry<bool> _showRoomConnectors;
         private ConfigEntry<bool> _showTechnicalSceneIds;
-        private ConfigEntry<float> _unvisitedOutlineBrightness;
+        private ConfigEntry<float> _unvisitedRoomOpacity;
+        private ConfigEntry<float> _unmappedZoneOpacity;
 
         // --- 03. Teleport & Controls ---
         private ConfigEntry<bool> _allowBenchTeleport;
@@ -336,7 +337,8 @@ namespace SilksongCollectibleMap
                 _showShards.Value,
                 _showQuestPins.Value,
                 _showPoiAndMarkers.Value,
-                _unvisitedOutlineBrightness.Value);
+                _unvisitedRoomOpacity.Value,
+                _unmappedZoneOpacity.Value);
         }
 
         [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]

@@ -50,52 +50,59 @@ namespace SilksongCollectibleMap.Tests
         [Theory]
         [InlineData(-0.5f, 0)]
         [InlineData(0f, 0)]
-        [InlineData(0.28f, 18)]
-        [InlineData(0.5f, 59)]
-        [InlineData(1f, 235)]
-        [InlineData(2f, 235)]
-        public void ComputeGammaDimAlphaFollowsQuadraticPerceptualCurve(float dimFactor, byte expectedAlpha)
+        [InlineData(0.10f, 69)]
+        [InlineData(0.25f, 113)]
+        [InlineData(0.50f, 164)]
+        [InlineData(1f, 238)]
+        [InlineData(2f, 238)]
+        public void ComputeOpacityAlphaAppliesPerceptualSoftMaskCompensation(float opacity, byte expectedAlpha)
         {
-            Assert.Equal(expectedAlpha, FogMaskCodec.ComputeGammaDimAlpha(dimFactor));
+            Assert.Equal(expectedAlpha, FogMaskCodec.ComputeOpacityAlpha(opacity));
         }
 
         [Fact]
-        public void FillFogAlphaDistinguishesVoidPanelOutlineBrightAndDimRooms()
+        public void FillFogAlphaDistinguishesVoidPanelOutlineBrightUnvisitedAndUnmappedRooms()
         {
-            ushort[] owners = { 0, 0, 1, 2, 3 };
-            byte[] panelMask = { 0, 1, 0, 0, 0 };
-            bool[] roomBright = { true, false };
-            byte[] dst = new byte[5];
+            ushort[] owners = { 0, 0, 1, 2, 3, 4 };
+            byte[] panelMask = { 0, 1, 0, 0, 0, 0 };
+            byte[] roomTier =
+            {
+                FogMaskCodec.TierBright,
+                FogMaskCodec.TierUnvisitedRoom,
+                FogMaskCodec.TierUnmappedZone,
+            };
+            byte[] dst = new byte[6];
 
-            FogMaskCodec.FillFogAlpha(dst, owners, panelMask, roomBright, 0.5f);
+            FogMaskCodec.FillFogAlpha(dst, owners, panelMask, roomTier, 0.50f, 0.25f);
 
             Assert.Equal((byte)0, dst[0]);
             Assert.Equal(FogMaskCodec.PanelOutlineAlpha, dst[1]);
             Assert.Equal(FogMaskCodec.BrightAlpha, dst[2]);
-            Assert.Equal(FogMaskCodec.ComputeGammaDimAlpha(0.5f), dst[3]);
-            Assert.Equal(FogMaskCodec.ComputeGammaDimAlpha(0.5f), dst[4]);
+            Assert.Equal(FogMaskCodec.ComputeOpacityAlpha(0.50f), dst[3]);
+            Assert.Equal(FogMaskCodec.ComputeOpacityAlpha(0.25f), dst[4]);
+            Assert.Equal(FogMaskCodec.ComputeOpacityAlpha(0.25f), dst[5]);
         }
 
-        private static readonly bool[] SingleFalseRoom = { false };
+        private static readonly byte[] SingleUnmappedRoom = { FogMaskCodec.TierUnmappedZone };
 
         [Fact]
         public void FillFogAlphaFillsAllBrightWhenRoomOwnerIsNull()
         {
             byte[] dst = new byte[4];
-            FogMaskCodec.FillFogAlpha(dst, null, null, SingleFalseRoom, 0f);
+            FogMaskCodec.FillFogAlpha(dst, null, null, SingleUnmappedRoom, 0f, 0f);
 
             Assert.All(dst, b => Assert.Equal(FogMaskCodec.BrightAlpha, b));
         }
 
         [Fact]
-        public void ComputeRoomBrightSignatureChangesWhenAnyRoomToggles()
+        public void ComputeRoomTierSignatureChangesWhenAnyRoomTierChanges()
         {
-            bool[] a = { true, false, true, false };
-            bool[] b = { true, false, true, false };
-            bool[] c = { true, true, true, false };
+            byte[] a = { FogMaskCodec.TierBright, FogMaskCodec.TierUnvisitedRoom, FogMaskCodec.TierUnmappedZone };
+            byte[] b = { FogMaskCodec.TierBright, FogMaskCodec.TierUnvisitedRoom, FogMaskCodec.TierUnmappedZone };
+            byte[] c = { FogMaskCodec.TierBright, FogMaskCodec.TierBright, FogMaskCodec.TierUnmappedZone };
 
-            Assert.Equal(FogMaskCodec.ComputeRoomBrightSignature(a), FogMaskCodec.ComputeRoomBrightSignature(b));
-            Assert.NotEqual(FogMaskCodec.ComputeRoomBrightSignature(a), FogMaskCodec.ComputeRoomBrightSignature(c));
+            Assert.Equal(FogMaskCodec.ComputeRoomTierSignature(a), FogMaskCodec.ComputeRoomTierSignature(b));
+            Assert.NotEqual(FogMaskCodec.ComputeRoomTierSignature(a), FogMaskCodec.ComputeRoomTierSignature(c));
         }
 
         [Fact]

@@ -151,11 +151,18 @@ namespace SilksongCollectibleMap
                 "Show Technical Scene IDs", "显示内部场景代码",
                 "Show top room banner and internal Unity scene names/coordinates (e.g. Bone_04) on hover cards and minimap.",
                 "开启后显示顶部房间栏并在悬停卡、小地图附带内部场景代码与坐标（如 Bone_04）。");
-            _unvisitedOutlineBrightness = BindOpt(S2, S2Z, "UnvisitedOutlineBrightness", 0.28f, 10,
-                "Unvisited Outline Brightness", "未探索轮廓亮度",
-                "Alpha brightness of unvisited room outlines beneath the fog mask (0 = black, 0.28 = soft, 1 = full).",
-                "未进入或未购图房间保留的半透明地形轮廓亮度（0=全黑，0.28=柔和，1=全亮）。",
+            _unvisitedRoomOpacity = BindOpt(S2, S2Z, "UnvisitedRoomOpacity", 0.50f, 12,
+                "Unvisited Room Opacity", "未进入房间不透明度",
+                "Opacity of unvisited rooms inside zones whose map you own (0 = hidden, 0.5 = 50%, 1 = full).",
+                "已获得该区域地图、但尚未进入过的房间不透明度（0=隐藏，0.5=50%，1=全亮）。",
                 new AcceptableValueRange<float>(0f, 1f));
+            _unmappedZoneOpacity = BindOpt(S2, S2Z, "UnmappedZoneOpacity", 0.25f, 8,
+                "Unmapped Zone Opacity", "未探索区块不透明度（未购图）",
+                "Opacity of unexplored areas whose zone map has not been obtained yet (0 = hidden, 0.25 = 25%, 1 = full).",
+                "尚未获得区域地图的未探索区块不透明度（0=全黑隐藏，0.25=25%，1=全亮）。",
+                new AcceptableValueRange<float>(0f, 1f));
+            _unvisitedRoomOpacity.SettingChanged += (_, _) => _nextRefreshTime = 0f;
+            _unmappedZoneOpacity.SettingChanged += (_, _) => _nextRefreshTime = 0f;
 
             // =========================================================================
             // 03. Teleport & Controls

@@ -12,8 +12,11 @@ namespace SilksongCollectibleMap
     internal static class FogMaskCodec
     {
         internal const byte BrightAlpha = 238;
-        internal const byte MaxDimAlpha = 235;
         internal const byte PanelOutlineAlpha = 115;
+
+        internal const byte TierUnmappedZone = 0;
+        internal const byte TierUnvisitedRoom = 1;
+        internal const byte TierBright = 2;
 
         public static void EncodeRoomOwnerRle(Stream output, int width, int height, ushort[] owners)
         {
@@ -76,34 +79,47 @@ namespace SilksongCollectibleMap
             }
         }
 
-        public static ulong ComputeRoomBrightSignature(bool[] roomBright)
+        public static ulong ComputeRoomTierSignature(byte[] roomTier)
         {
-            if (roomBright == null) throw new ArgumentNullException(nameof(roomBright));
+            if (roomTier == null) throw new ArgumentNullException(nameof(roomTier));
 
             ulong sig = 14695981039346656037UL;
-            for (int i = 0; i < roomBright.Length; i++)
+            for (int i = 0; i < roomTier.Length; i++)
             {
-                sig ^= roomBright[i] ? 1UL : 0UL;
+                sig ^= roomTier[i];
                 sig *= 1099511628211UL;
             }
             return sig;
         }
 
-        public static byte ComputeGammaDimAlpha(float dimFactor)
+        // Unity's linear-space SoftMask RenderTexture applies ~1.85x gamma attenuation to Alpha8 mask samples.
+        // Pre-compensating with opacity^0.54 makes the F1 0%~100% slider perceptually linear on screen.
+        private const double PerceptualPreGamma = 0.54;
+
+        public static byte ComputeOpacityAlpha(float opacity)
         {
-            float clamped = Math.Clamp(dimFactor, 0f, 1f);
-            int scaled = (int)Math.Round(clamped * clamped * MaxDimAlpha, MidpointRounding.ToEven);
-            return (byte)Math.Clamp(scaled, 0, MaxDimAlpha);
+            float clamped = Math.Clamp(opacity, 0f, 1f);
+            if (clamped <= 0f) return 0;
+            if (clamped >= 1f) return BrightAlpha;
+            int scaled = (int)Math.Round(Math.Pow(clamped, PerceptualPreGamma) * BrightAlpha, MidpointRounding.ToEven);
+            return (byte)Math.Clamp(scaled, 1, BrightAlpha);
         }
 
-        public static void FillFogAlpha(byte[] destination, ushort[]? roomOwner, byte[]? panelMask, bool[] roomBright, float dimFactor)
+        public static void FillFogAlpha(
+            byte[] destination,
+            ushort[]? roomOwner,
+            byte[]? panelMask,
+            byte[] roomTier,
+            float unvisitedRoomOpacity,
+            float unmappedZoneOpacity)
         {
             if (destination == null) throw new ArgumentNullException(nameof(destination));
-            if (roomBright == null) throw new ArgumentNullException(nameof(roomBright));
+            if (roomTier == null) throw new ArgumentNullException(nameof(roomTier));
 
-            byte dimAlpha = ComputeGammaDimAlpha(dimFactor);
+            byte unvisitedAlpha = ComputeOpacityAlpha(unvisitedRoomOpacity);
+            byte unmappedAlpha = ComputeOpacityAlpha(unmappedZoneOpacity);
             int n = destination.Length;
-            int rCount = roomBright.Length;
+            int rCount = roomTier.Length;
 
             if (roomOwner == null)
             {
@@ -121,7 +137,13 @@ namespace SilksongCollectibleMap
                     continue;
                 }
                 int rid = oid - 1;
-                destination[i] = (rid < rCount && roomBright[rid]) ? BrightAlpha : dimAlpha;
+                byte tier = rid < rCount ? roomTier[rid] : TierUnmappedZone;
+                destination[i] = tier switch
+                {
+                    TierBright => BrightAlpha,
+                    TierUnvisitedRoom => unvisitedAlpha,
+                    _ => unmappedAlpha,
+                };
             }
         }
 

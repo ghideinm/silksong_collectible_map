@@ -238,6 +238,7 @@ namespace SilksongCollectibleMap
         public Dictionary<string, RoomRecord> RoomByScene { get; } = new Dictionary<string, RoomRecord>(StringComparer.OrdinalIgnoreCase);
         public List<LoadedTerrainTile> Tiles { get; } = new List<LoadedTerrainTile>();
         public Texture2D FogMaskTexture { get; private set; }
+        public int FogVersion { get; private set; }
         public Texture2D DisplayTexture { get; private set; } // Legacy 1x fallback when single tile
         public int LoadedScale { get; private set; } = 1;
         public bool IsLoaded { get; private set; }
@@ -250,7 +251,8 @@ namespace SilksongCollectibleMap
         private int _texW;
         private int _texH;
         private ulong _lastFogSignature;
-        private float _lastDimFactor = -1f;
+        private float _lastUnvisitedOpacity = -1f;
+        private float _lastUnmappedOpacity = -1f;
 
         public bool Load(string dataDir, ManualLogSource log)
         {
@@ -409,22 +411,29 @@ namespace SilksongCollectibleMap
 
         /// <summary>
         /// Updates the 1x Alpha8 FogMaskTexture in &lt; 3 ms for GPU SoftMask compositing across 1x/2x/3x tiles.
-        /// Void = alpha 0 (true transparency), visited/bright rooms = 238, unvisited outlines = dimFactor^2 * 235.
+        /// Void = alpha 0 (true transparency), bright rooms = 238, unvisited rooms &amp; unmapped zones scale linearly.
         /// </summary>
-        public void UpdateFogTexture(bool[] roomBright, float dimFactor, bool force = false)
+        public void UpdateFogTexture(byte[] roomTier, float unvisitedRoomOpacity, float unmappedZoneOpacity, bool force = false)
         {
-            if (!IsLoaded || _fogAlpha == null || FogMaskTexture == null || roomBright == null) return;
+            if (!IsLoaded || _fogAlpha == null || FogMaskTexture == null || roomTier == null) return;
 
-            ulong sig = FogMaskCodec.ComputeRoomBrightSignature(roomBright);
-            if (!force && sig == _lastFogSignature && Mathf.Abs(dimFactor - _lastDimFactor) < 0.005f)
+            ulong sig = FogMaskCodec.ComputeRoomTierSignature(roomTier);
+            if (!force &&
+                sig == _lastFogSignature &&
+                Mathf.Abs(unvisitedRoomOpacity - _lastUnvisitedOpacity) < 0.002f &&
+                Mathf.Abs(unmappedZoneOpacity - _lastUnmappedOpacity) < 0.002f)
+            {
                 return;
+            }
 
             _lastFogSignature = sig;
-            _lastDimFactor = dimFactor;
+            _lastUnvisitedOpacity = unvisitedRoomOpacity;
+            _lastUnmappedOpacity = unmappedZoneOpacity;
 
-            FogMaskCodec.FillFogAlpha(_fogAlpha, _roomOwner, _panelMask, roomBright, dimFactor);
+            FogMaskCodec.FillFogAlpha(_fogAlpha, _roomOwner, _panelMask, roomTier, unvisitedRoomOpacity, unmappedZoneOpacity);
             FogMaskTexture.LoadRawTextureData(_fogAlpha);
             FogMaskTexture.Apply(false, false);
+            FogVersion++;
         }
 
         private void DisposeTextures()

@@ -200,7 +200,9 @@ namespace SilksongCollectibleMap
                 w.FogSoftMask.showMaskGraphic = false;
                 w.FogSoftMask.downSamplingRate = maskDownSampling;
                 w.FogSoftMask.alpha = 1f;
-                w.FogSoftMask.softness = 0f;
+                // Keep softness = 1f so Coffee.UISoftMask preserves the full linear 0..1 Alpha8 fog gradient
+                // (softness = 0f clamps every non-zero alpha pixel to 1.0, causing binary clipping!).
+                w.FogSoftMask.softness = 1f;
                 w.SoftMaskAvailable = true;
                 w.SoftMaskEnabled = true;
             }

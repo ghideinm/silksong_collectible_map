@@ -24,6 +24,7 @@ namespace SilksongCollectibleMap
         public bool[] RoomHasZoneMap { get; private set; }
         public bool[] RoomVisited { get; private set; }
         public bool[] RoomBright { get; private set; }
+        public byte[] RoomFogTier { get; private set; }
         public int[] RoomRemainingCount { get; private set; }
 
         // Live scene sets (case-insensitive)
@@ -121,6 +122,7 @@ namespace SilksongCollectibleMap
             RoomHasZoneMap = new bool[n];
             RoomVisited = new bool[n];
             RoomBright = new bool[n];
+            RoomFogTier = new byte[n];
             RoomRemainingCount = new int[n];
             BuildFallbackSprites();
         }
@@ -169,7 +171,8 @@ namespace SilksongCollectibleMap
             bool showShards,
             bool showQuestPins,
             bool showPoiAndMarkers,
-            float unvisitedDimFactor)
+            float unvisitedRoomOpacity,
+            float unmappedZoneOpacity)
         {
             if (!_assets.IsLoaded || _assets.Index == null) return;
 
@@ -188,6 +191,7 @@ namespace SilksongCollectibleMap
                 RoomHasZoneMap = new bool[rCount];
                 RoomVisited = new bool[rCount];
                 RoomBright = new bool[rCount];
+                RoomFogTier = new byte[rCount];
                 RoomRemainingCount = new int[rCount];
             }
             else
@@ -222,10 +226,14 @@ namespace SilksongCollectibleMap
                 RoomVisited[i] = visited;
                 RoomHasZoneMap[i] = hasMap;
                 // Room lights up brightly when player owns zone map & visited it, or when full-map reveal cheat is ON
-                RoomBright[i] = revealAllTerrain || (hasMap && visited);
+                bool bright = revealAllTerrain || (hasMap && visited);
+                RoomBright[i] = bright;
+                RoomFogTier[i] = bright
+                    ? FogMaskCodec.TierBright
+                    : (hasMap ? FogMaskCodec.TierUnvisitedRoom : FogMaskCodec.TierUnmappedZone);
             }
 
-            _assets.UpdateFogTexture(RoomBright, unvisitedDimFactor);
+            _assets.UpdateFogTexture(RoomFogTier, unvisitedRoomOpacity, unmappedZoneOpacity);
 
             // Rebuild visible pins (Benches + Collectibles)
             VisiblePins.Clear();

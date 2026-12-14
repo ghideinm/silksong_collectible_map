@@ -227,6 +227,7 @@ namespace SilksongCollectibleMap
             public Image CrosshairH;
             public Image CrosshairV;
             public int BoundTileVersion = -1;
+            public int LastFogVersion = -1;
             public float LastCamX = float.NaN;
             public float LastCamY = float.NaN;
             public float LastZoom = float.NaN;
@@ -491,8 +492,17 @@ namespace SilksongCollectibleMap
             EnsureTileImagesBound(w, assets);
             if (assets == null || !assets.IsLoaded || assets.Index == null) return false;
 
+            bool fogChanged = w.LastFogVersion != assets.FogVersion;
+            if (fogChanged)
+            {
+                w.LastFogVersion = assets.FogVersion;
+                if (w.SoftMaskAvailable && w.SoftMaskEnabled && w.FogSoftMask != null && w.FogMaskRect != null)
+                    w.FogMaskRect.hasChanged = true;
+            }
+
             Vector2 vpSize = w.ViewportRect.sizeDelta;
-            bool dirty = float.IsNaN(w.LastCamX)
+            bool dirty = fogChanged
+                || float.IsNaN(w.LastCamX)
                 || Mathf.Abs(camX - w.LastCamX) > 0.02f
                 || Mathf.Abs(camY - w.LastCamY) > 0.02f
                 || Mathf.Abs(effZoom - w.LastZoom) > 0.001f
