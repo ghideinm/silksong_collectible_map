@@ -400,13 +400,14 @@ namespace SilksongCollectibleMap
             return true;
         }
 
-        private void AppendNativePoiPins(GameMap gameMap, bool revealAllTerrain, bool isChineseUi, bool showTechnicalSceneIds)
+        private void AppendNativePoiPins(GameMap gameMap, PlayerData pd, bool revealAllTerrain, bool isChineseUi, bool showTechnicalSceneIds)
         {
             EnsureGameMapSpatialCache(gameMap);
             if (_cachedPoiPins.Count == 0) return;
 
             Transform gmTf = gameMap.transform;
             var usedRoomPositions = new List<(int RoomId, float Mx, float My)>(16);
+            var claimedFacilities = new HashSet<(int RoomId, int FacIdx)>();
 
             for (int i = 0; i < _cachedPoiPins.Count; i++)
             {
@@ -436,6 +437,9 @@ namespace SilksongCollectibleMap
                 string pinNameLower = ((mp.gameObject.name ?? "") + "_" + (sp != null ? sp.name : "")).ToLowerInvariant();
                 float mx = 0f, my = 0f;
                 bool positioned = false;
+                bool hasExactPhysicalAnchor = false;
+                bool hasCustomSafeSpot = false;
+                float safeX = 0f, safeY = 0f;
 
                 // 1. Fast-travel stations (Bellway / Ventrica): snap directly to the exact physical transition door in this room when present
                 if (room.Transitions != null && room.Transitions.Count > 0)
@@ -459,11 +463,58 @@ namespace SilksongCollectibleMap
                             mx = bestDoor.Mx;
                             my = bestDoor.My;
                             positioned = true;
+                            hasExactPhysicalAnchor = true;
                         }
                     }
                 }
 
-                // 2. Otherwise project directly into the known parent room's vanilla bounds (never mis-match neighbor rooms!)
+                // 2. Scanned physical functional facilities (ShopOwner / SimpleShopMenuOwner / BayBoatbugShop / Spa water):
+                //    Combines vanilla MapPin visibility & icon with exact scanned world coordinates & tilemap-verified SafeX/SafeY.
+                if (!positioned && room.Facilities != null && room.Facilities.Count > 0)
+                {
+                    string wantedKind = ResolveFacilityKindForPin(pinNameLower);
+                    if (!string.IsNullOrEmpty(wantedKind))
+                    {
+                        bool hasProj = TryProjectIntoKnownRoom(pinLocal, room, out float projMx, out float projMy);
+                        int bestIdx = -1;
+                        bool bestCondOk = false;
+                        float bestDistSq = float.MaxValue;
+
+                        for (int f = 0; f < room.Facilities.Count; f++)
+                        {
+                            var fac = room.Facilities[f];
+                            if (!string.Equals(fac.Kind, wantedKind, StringComparison.Ordinal)) continue;
+                            if (claimedFacilities.Contains((room.Id, f))) continue;
+
+                            bool condOk = EvaluateConditions(fac.Conds, pd);
+                            float distSq = hasProj
+                                ? ((fac.Mx - projMx) * (fac.Mx - projMx) + (fac.My - projMy) * (fac.My - projMy))
+                                : fac.Ly * fac.Ly;
+
+                            if (bestIdx < 0 || (condOk && !bestCondOk) || (condOk == bestCondOk && distSq < bestDistSq))
+                            {
+                                bestIdx = f;
+                                bestCondOk = condOk;
+                                bestDistSq = distSq;
+                            }
+                        }
+
+                        if (bestIdx >= 0)
+                        {
+                            var chosen = room.Facilities[bestIdx];
+                            claimedFacilities.Add((room.Id, bestIdx));
+                            mx = chosen.Mx;
+                            my = chosen.My;
+                            safeX = chosen.SafeX;
+                            safeY = chosen.SafeY;
+                            positioned = true;
+                            hasExactPhysicalAnchor = true;
+                            hasCustomSafeSpot = true;
+                        }
+                    }
+                }
+
+                // 3. Fallback: project directly into the known parent room's vanilla bounds (never mis-match neighbor rooms!)
                 if (!positioned && TryProjectIntoKnownRoom(pinLocal, room, out mx, out my))
                 {
                     positioned = true;
@@ -475,9 +526,9 @@ namespace SilksongCollectibleMap
                     my = _assets.Index.ImgH - ((room.Ry + room.Th * 0.5f) - _assets.Index.Oy);
                 }
 
-                // 3. Tall outdoor rooms (e.g. Bonetown 315x90): prevent vanilla schematic MapPins from floating high in empty sky
-                //    by clamping Y to the room's walkable floor band derived purely from its real benches and ground doors/exits.
-                if (room.Th >= 35)
+                // 4. Tall outdoor rooms fallback (only when no exact physical door/facility anchor was found):
+                //    prevent vanilla schematic MapPins from floating high in empty sky by clamping Y to the room's walkable floor band.
+                if (!hasExactPhysicalAnchor && room.Th >= 35)
                 {
                     float curLy = ((_assets.Index.ImgH - my) + _assets.Index.Oy) - room.Ry;
                     if (TryEstimateRoomFloorBand(room, out float floorMinLy, out float floorMaxLy) && curLy > floorMaxLy + 8f)
@@ -487,19 +538,20 @@ namespace SilksongCollectibleMap
                     }
                 }
 
-                // Gently separate stacked Pin Layout icons (e.g. Bellway + Merchant in Bonetown/Belltown) so both are clearly clickable
+                // Gently separate genuinely overlapping pins without drifting distinct physical anchors (e.g. Bellway & nearby Shop)
+                float overlapThreshold = hasExactPhysicalAnchor ? 5f : 12f;
                 int overlapCount = 0;
                 for (int u = 0; u < usedRoomPositions.Count; u++)
                 {
                     var prev = usedRoomPositions[u];
-                    if (prev.RoomId == room.Id && Mathf.Abs(prev.Mx - mx) < 12f && Mathf.Abs(prev.My - my) < 12f)
+                    if (prev.RoomId == room.Id && Mathf.Abs(prev.Mx - mx) < overlapThreshold && Mathf.Abs(prev.My - my) < overlapThreshold)
                         overlapCount++;
                 }
                 if (overlapCount > 0)
                 {
                     float sign = (overlapCount % 2 == 1) ? 1f : -1f;
                     int ring = (overlapCount + 1) / 2;
-                    mx += sign * ring * 16f;
+                    mx += sign * ring * (hasExactPhysicalAnchor ? 8f : 16f);
                 }
                 usedRoomPositions.Add((room.Id, mx, my));
 
@@ -524,12 +576,27 @@ namespace SilksongCollectibleMap
                     Ly = ly,
                     Mx = mx,
                     My = my,
-                    SafeX = lx,
-                    SafeY = ly,
+                    SafeX = hasCustomSafeSpot ? safeX : lx,
+                    SafeY = hasCustomSafeSpot ? safeY : ly,
                     Sprite = sp,
                     Tint = Color.white,
                 });
             }
+        }
+
+        private static string ResolveFacilityKindForPin(string pinNameLower)
+        {
+            if (string.IsNullOrEmpty(pinNameLower)) return null;
+            if (pinNameLower.Contains("mapper") || pinNameLower.Contains("shakra") || pinNameLower.Contains("cartographer"))
+                return "mapper";
+            if (pinNameLower.Contains("shop") || pinNameLower.Contains("merchant") || pinNameLower.Contains("vendor")
+                || pinNameLower.Contains("forge") || pinNameLower.Contains("craft") || pinNameLower.Contains("smith"))
+                return "shop";
+            if (pinNameLower.Contains("spa") || pinNameLower.Contains("spring") || pinNameLower.Contains("bath"))
+                return "spa";
+            if (pinNameLower.Contains("boat") || pinNameLower.Contains("ferry") || pinNameLower.Contains("dock"))
+                return "boat";
+            return null;
         }
 
         private void AppendPlayerCustomMarkers(GameMap gameMap, PlayerData pd, bool isChineseUi, bool showTechnicalSceneIds)

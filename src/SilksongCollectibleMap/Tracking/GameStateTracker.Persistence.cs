@@ -327,14 +327,7 @@ namespace SilksongCollectibleMap
                     if (!string.IsNullOrEmpty(tr.Scene) && !string.IsNullOrEmpty(tr.Id) &&
                         _pBoolSnap.TryGetValue((scLower, idLower), out bool sbv) && sbv)
                         return true;
-                    if (CheckSavedItemCollected(tr.ItemName ?? item.Name))
-                        return true;
-                    // Zone map pickups (e.g. Abyss Map, Slab Map, Cog Map) are tracked via GameMap.HasMapForScene (RoomHasZoneMap).
-                    string savedName = tr.ItemName ?? item.Name ?? "";
-                    if (savedName.EndsWith("Map", StringComparison.OrdinalIgnoreCase) &&
-                        item.Rid >= 0 && item.Rid < RoomHasZoneMap.Length && RoomHasZoneMap[item.Rid])
-                        return true;
-                    return false;
+                    return CheckSavedItemCollected(tr.ItemName ?? item.Name);
                 default:
                     return false;
             }

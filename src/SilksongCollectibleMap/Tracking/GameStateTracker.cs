@@ -373,7 +373,7 @@ namespace SilksongCollectibleMap
             // Dynamic native POI pins (Bellway / Ventrica / Vendors / Spas / NPCs) + player-placed vanilla markers
             if (showPoiAndMarkers && gameMap != null)
             {
-                AppendNativePoiPins(gameMap, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
+                AppendNativePoiPins(gameMap, pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
                 AppendPlayerCustomMarkers(gameMap, pd, isChineseUi, showTechnicalSceneIds);
             }
 
