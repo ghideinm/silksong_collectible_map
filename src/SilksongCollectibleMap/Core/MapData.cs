@@ -71,6 +71,20 @@ namespace SilksongCollectibleMap
         [JsonProperty("isMain")] public bool IsMain;
         [JsonProperty("benches")] public List<BenchRecord> Benches = new List<BenchRecord>();
         [JsonProperty("transitions")] public List<TransitionRecord> Transitions = new List<TransitionRecord>();
+        [JsonProperty("facilities")] public List<FacilityRecord> Facilities = new List<FacilityRecord>();
+    }
+
+    public class FacilityRecord
+    {
+        [JsonProperty("kind")] public string Kind; // "shop" | "spa" | "boat"
+        [JsonProperty("name")] public string Name;
+        [JsonProperty("lx")] public float Lx;
+        [JsonProperty("ly")] public float Ly;
+        [JsonProperty("mx")] public float Mx;
+        [JsonProperty("my")] public float My;
+        [JsonProperty("safeX")] public float SafeX;
+        [JsonProperty("safeY")] public float SafeY;
+        [JsonProperty("conds")] public List<ConditionRecord> Conds = new List<ConditionRecord>();
     }
 
     public class TransitionRecord

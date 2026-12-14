@@ -41,12 +41,18 @@ namespace SilksongCollectibleMap
             "BreakableHolder",
             "GeoRock",
             "GeoControl",
+            "ShopOwner",
+            "ShopOwnerBase",
+            "SimpleShopMenuOwner",
+            "BayBoatbugShop",
+            "SurfaceWaterRegion",
         };
 
         private struct AssetMeta
         {
             public string Name;
             public string ClassName;
+            public string PdBool;
         }
 
         private struct PersistentInfo
@@ -152,7 +158,38 @@ namespace SilksongCollectibleMap
                                 if (cls == null)
                                     msMap.TryGetValue(bf["m_Script"]["m_PathID"].AsLong, out cls);
 
-                                index[(cab, info.PathId)] = new AssetMeta { Name = nm, ClassName = cls ?? "MonoBehaviour" };
+                                string pdBool = null;
+                                if (cls == "PlayerDataBoolCollectable" && !bf["boolName"].IsDummy)
+                                {
+                                    pdBool = bf["boolName"].AsString;
+                                }
+                                else if (cls == "PlayerDataCollectable")
+                                {
+                                    if (!bf["linkedPDBool"].IsDummy)
+                                        pdBool = bf["linkedPDBool"].AsString;
+                                    if (string.IsNullOrEmpty(pdBool))
+                                    {
+                                        var ops = bf["setPlayerDataBools"]["Array"];
+                                        if (!ops.IsDummy)
+                                        {
+                                            for (int oi = 0; oi < ops.Children.Count; oi++)
+                                            {
+                                                var op = ops[oi];
+                                                if (!op["value"].IsDummy && op["value"].AsBool && !op["variableName"].IsDummy)
+                                                {
+                                                    string vn = op["variableName"].AsString;
+                                                    if (!string.IsNullOrEmpty(vn))
+                                                    {
+                                                        pdBool = vn;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                index[(cab, info.PathId)] = new AssetMeta { Name = nm, ClassName = cls ?? "MonoBehaviour", PdBool = pdBool };
                             }
                         }
                     }
@@ -564,6 +601,8 @@ namespace SilksongCollectibleMap
                     bool hasP = TryGetPersistentInfo(bf["persistent"], gp, out var pinfo);
                     string pdBool = bf["playerDataBool"].AsString ?? "";
                     bool hasAsset = TryResolveAssetPPtr(bf["item"], externals, assetIndex, out var itemMeta);
+                    if (string.IsNullOrEmpty(pdBool) && hasAsset && !string.IsNullOrEmpty(itemMeta.PdBool))
+                        pdBool = itemMeta.PdBool;
                     string itemName = hasAsset ? itemMeta.Name : "";
                     string itemCls = hasAsset ? itemMeta.ClassName : "";
                     string cat = ClassifyCollectible(itemName, itemCls, goName, "pickup");
@@ -855,6 +894,41 @@ namespace SilksongCollectibleMap
                 {
                     if (TryGetPersistentInfo(null, gp, out var pinfo) && pinfo.IsBool)
                         looseGeoBeads.Add((wx, wy, pinfo.Scene, pinfo.Id, conds));
+                }
+                // I. Physical functional facilities (ShopOwner / SimpleShopMenuOwner / BayBoatbugShop / Spa water)
+                //    Used to snap native MapPin POIs to their true physical world coordinates & safe landing spots.
+                else if (cls == "ShopOwner" || cls == "ShopOwnerBase" || cls == "SimpleShopMenuOwner" || cls == "BayBoatbugShop")
+                {
+                    string fKind = cls == "BayBoatbugShop"
+                        ? "boat"
+                        : (goName.StartsWith("Mapper", StringComparison.OrdinalIgnoreCase) ? "mapper" : "shop");
+                    string dedup = $"fac|{fKind}|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
+                    if (seenKeys.Add(dedup))
+                    {
+                        room.Facilities.Add(new RawFacilityData
+                        {
+                            Kind = fKind,
+                            Name = goName,
+                            X = Round2(wx),
+                            Y = Round2(wy),
+                            Conds = conds,
+                        });
+                    }
+                }
+                else if (cls == "SurfaceWaterRegion" && !bf["useSpaAnims"].IsDummy && bf["useSpaAnims"].AsBool)
+                {
+                    string dedup = $"fac|spa|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
+                    if (seenKeys.Add(dedup))
+                    {
+                        room.Facilities.Add(new RawFacilityData
+                        {
+                            Kind = "spa",
+                            Name = goName,
+                            X = Round2(wx),
+                            Y = Round2(wy),
+                            Conds = conds,
+                        });
+                    }
                 }
             }
 

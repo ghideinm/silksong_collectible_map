@@ -154,6 +154,14 @@ namespace SilksongCollectibleMap
             public float X, Y;
         }
 
+        private sealed class RawFacilityData
+        {
+            public string Kind;
+            public string Name;
+            public float X, Y;
+            public List<ConditionRecord> Conds;
+        }
+
         private sealed class ExtractedRoom
         {
             public string SceneKey;
@@ -166,6 +174,7 @@ namespace SilksongCollectibleMap
             public int AirCount;
             public List<TransitionData> Transitions = new List<TransitionData>();
             public List<BenchData> Benches = new List<BenchData>();
+            public List<RawFacilityData> Facilities = new List<RawFacilityData>();
             public List<Aabb> Platforms = new List<Aabb>();
             public List<Aabb> Hazards = new List<Aabb>();
             public List<Aabb> Water = new List<Aabb>();

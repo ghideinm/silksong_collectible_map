@@ -19,7 +19,7 @@ namespace SilksongCollectibleMap
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
-        public const int CurrentSchemaVersion = 4;
+        public const int CurrentSchemaVersion = 5;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>
@@ -696,6 +696,27 @@ namespace SilksongCollectibleMap
                         }
                     }
 
+                    var facilitiesOut = new List<FacilityRecord>(r.Facilities != null ? r.Facilities.Count : 0);
+                    if (r.Facilities != null)
+                    {
+                        foreach (var fac in r.Facilities)
+                        {
+                            ComputeSafeLanding(r, fac.X, fac.Y, out float fsx, out float fsy);
+                            facilitiesOut.Add(new FacilityRecord
+                            {
+                                Kind = fac.Kind,
+                                Name = fac.Name,
+                                Lx = Round2(fac.X),
+                                Ly = Round2(fac.Y),
+                                Mx = Round2(pos.x + fac.X - OX),
+                                My = Round2(TH - (pos.y + fac.Y - OY)),
+                                SafeX = fsx,
+                                SafeY = fsy,
+                                Conds = fac.Conds ?? new List<ConditionRecord>(),
+                            });
+                        }
+                    }
+
                     indexObj.Rooms.Add(new RoomRecord
                     {
                         Id = rid,
@@ -715,6 +736,7 @@ namespace SilksongCollectibleMap
                         IsMain = mainSet.Contains(sc),
                         Benches = benchesOut,
                         Transitions = transOut,
+                        Facilities = facilitiesOut,
                     });
                 }
 
