@@ -36,6 +36,15 @@ namespace SilksongCollectibleMap
         private readonly Dictionary<(string, string), int> _pIntSnap = new Dictionary<(string, string), int>();
         private readonly Dictionary<(string, string), int> _geoRockSnap = new Dictionary<(string, string), int>();
 
+        // Active-scene cached collectible components (rebuilt only on scene change instead of scanning every refresh)
+        private string _liveCacheScene = "";
+        private float _liveCacheRecheckAt;
+        private GeoRock[] _liveGeoRocks = Array.Empty<GeoRock>();
+        private RosaryCache[] _liveRosaryCaches = Array.Empty<RosaryCache>();
+        private BreakableHolder[] _liveBreakableHolders = Array.Empty<BreakableHolder>();
+        private CollectableItemPickup[] _liveItemPickups = Array.Empty<CollectableItemPickup>();
+        private CurrencyObjectBase[] _liveCurrencyObjs = Array.Empty<CurrencyObjectBase>();
+
         // Reflection caches
         private readonly Dictionary<string, MemberInfo> _pdMemberCache = new Dictionary<string, MemberInfo>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<Type, (FieldInfo Scenes, FieldInfo List)> _persistContainerFields = new Dictionary<Type, (FieldInfo, FieldInfo)>();
@@ -249,6 +258,7 @@ namespace SilksongCollectibleMap
                     {
                         IsBench = true,
                         IsCollected = false,
+                        HasPrecomputedSafeSpot = true,
                         Key = bench.PreviewKey ?? PreviewCaptureService.MakeKey(r.RawScene, true, bench.Name, bench.Lx, bench.Ly),
                         RawScene = r.RawScene,
                         SceneLower = r.SceneLower,
@@ -346,6 +356,7 @@ namespace SilksongCollectibleMap
                 {
                     IsBench = false,
                     IsCollected = collected,
+                    HasPrecomputedSafeSpot = true,
                     Key = it.PreviewKey ?? PreviewCaptureService.MakeKey(it.RawScene, false, string.IsNullOrEmpty(it.Go) ? it.Name : it.Go, it.Lx, it.Ly),
                     RawScene = it.RawScene,
                     SceneLower = it.SceneLower,

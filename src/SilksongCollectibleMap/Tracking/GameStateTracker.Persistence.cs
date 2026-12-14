@@ -95,11 +95,40 @@ namespace SilksongCollectibleMap
             OverlayLiveActiveSceneState();
         }
 
+        private void EnsureLiveActiveSceneCache(string activeScene)
+        {
+            float now = Time.unscaledTime;
+            bool sceneChanged = !string.Equals(_liveCacheScene, activeScene, StringComparison.Ordinal);
+            bool dueRecheck = _liveCacheRecheckAt > 0f && now >= _liveCacheRecheckAt;
+            if (!sceneChanged && !dueRecheck)
+                return;
+
+            _liveCacheScene = activeScene;
+            // Perform one follow-up scan 1.5s after entering a scene so late-spawned pickups are captured, then stay O(N) cached
+            _liveCacheRecheckAt = sceneChanged ? now + 1.5f : 0f;
+
+            try { _liveGeoRocks = UnityEngine.Object.FindObjectsByType<GeoRock>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
+            catch (Exception ex) { _liveGeoRocks = Array.Empty<GeoRock>(); LogProbeDebug("缓存当前房间 GeoRock", ex); }
+
+            try { _liveRosaryCaches = UnityEngine.Object.FindObjectsByType<RosaryCache>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
+            catch (Exception ex) { _liveRosaryCaches = Array.Empty<RosaryCache>(); LogProbeDebug("缓存当前房间 RosaryCache", ex); }
+
+            try { _liveBreakableHolders = UnityEngine.Object.FindObjectsByType<BreakableHolder>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
+            catch (Exception ex) { _liveBreakableHolders = Array.Empty<BreakableHolder>(); LogProbeDebug("缓存当前房间 BreakableHolder", ex); }
+
+            try { _liveItemPickups = UnityEngine.Object.FindObjectsByType<CollectableItemPickup>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
+            catch (Exception ex) { _liveItemPickups = Array.Empty<CollectableItemPickup>(); LogProbeDebug("缓存当前房间 CollectableItemPickup", ex); }
+
+            try { _liveCurrencyObjs = UnityEngine.Object.FindObjectsByType<CurrencyObjectBase>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
+            catch (Exception ex) { _liveCurrencyObjs = Array.Empty<CurrencyObjectBase>(); LogProbeDebug("缓存当前房间 CurrencyObjectBase", ex); }
+        }
+
         private void OverlayLiveActiveSceneState()
         {
             var gm = GameManager.instance;
             if (gm == null || string.IsNullOrEmpty(gm.sceneName)) return;
             string activeScene = gm.sceneName.ToLowerInvariant();
+            EnsureLiveActiveSceneCache(activeScene);
 
             static void ResolvePersistentKey<T>(PersistentItem<T> pi, string fallbackScene, string fallbackId, out string sc, out string id)
                 where T : IEquatable<T>
@@ -111,12 +140,12 @@ namespace SilksongCollectibleMap
                 id = (rawId ?? "").ToLowerInvariant();
             }
 
-            // 1. Live GeoRock (Shell Shard deposits)
+            // 1. Live GeoRock (Rosary deposits)
             // Note: geoRockData.hitsLeft defaults to 0 until GeoRock.SaveState() copies hitsInt.Value on scene exit,
             // so the authoritative live counter in-room is hitsInt.Value!
             try
             {
-                var rocks = UnityEngine.Object.FindObjectsByType<GeoRock>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                var rocks = _liveGeoRocks;
                 for (int i = 0; i < rocks.Length; i++)
                 {
                     var gr = rocks[i];
@@ -141,7 +170,7 @@ namespace SilksongCollectibleMap
             // 2. Live RosaryCache (incl. RosaryCacheString / Hanging / Shrine)
             try
             {
-                var caches = UnityEngine.Object.FindObjectsByType<RosaryCache>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                var caches = _liveRosaryCaches;
                 for (int i = 0; i < caches.Length; i++)
                 {
                     var rc = caches[i];
@@ -168,7 +197,7 @@ namespace SilksongCollectibleMap
             // 3. Live BreakableHolder (Shell Shard / Rosary breakable containers)
             try
             {
-                var holders = UnityEngine.Object.FindObjectsByType<BreakableHolder>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                var holders = _liveBreakableHolders;
                 for (int i = 0; i < holders.Length; i++)
                 {
                     var bh = holders[i];
@@ -190,7 +219,7 @@ namespace SilksongCollectibleMap
             // 4. Live CollectableItemPickup (ground pickups)
             try
             {
-                var pickups = UnityEngine.Object.FindObjectsByType<CollectableItemPickup>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                var pickups = _liveItemPickups;
                 for (int i = 0; i < pickups.Length; i++)
                 {
                     var cip = pickups[i];
@@ -210,7 +239,7 @@ namespace SilksongCollectibleMap
             // 5. Live CurrencyObjectBase (permanent loose GeoControl rosaries)
             try
             {
-                var beads = UnityEngine.Object.FindObjectsByType<CurrencyObjectBase>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                var beads = _liveCurrencyObjs;
                 for (int i = 0; i < beads.Length; i++)
                 {
                     var co = beads[i];

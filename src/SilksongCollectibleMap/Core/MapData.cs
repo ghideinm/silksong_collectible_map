@@ -185,6 +185,7 @@ namespace SilksongCollectibleMap
         public bool IsPlayerMarker;
         public bool IsCocoon;
         public bool IsCollected;
+        public bool HasPrecomputedSafeSpot;
         public string Key; // Unique stable key for preview snapshot caching (e.g. "bench_0" or item Go/Id)
         public string RawScene;
         public string SceneLower;

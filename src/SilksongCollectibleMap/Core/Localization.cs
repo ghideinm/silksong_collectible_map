@@ -242,12 +242,30 @@ namespace SilksongCollectibleMap
             _ => T(zh, "Act 1", "第一幕"),
         };
 
+        private static readonly Dictionary<string, string> NativeZoneNameOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public static void RegisterNativeZoneFallback(string sceneLower, string localizedZoneName)
+        {
+            if (string.IsNullOrEmpty(sceneLower) || string.IsNullOrEmpty(localizedZoneName)) return;
+            NativeZoneNameOverrides[sceneLower] = localizedZoneName;
+        }
+
         public static string RoomDisplayName(bool zh, RoomRecord r, bool showTechId)
         {
             if (r == null) return "";
             string primary = zh
                 ? (!string.IsNullOrEmpty(r.Zh) ? r.Zh : r.En)
                 : (!string.IsNullOrEmpty(r.En) ? r.En : r.Zh);
+
+            // For future DLC scenes that fell into OtherZone, prefer the live official localized zone name from GameMap
+            if ((string.IsNullOrEmpty(primary) || primary == "其他区域" || primary == "Other") &&
+                !string.IsNullOrEmpty(r.SceneLower) &&
+                NativeZoneNameOverrides.TryGetValue(r.SceneLower, out string nativeName) &&
+                !string.IsNullOrEmpty(nativeName))
+            {
+                primary = nativeName;
+            }
+
             if (string.IsNullOrEmpty(primary)) primary = r.RawScene;
             return showTechId && !string.IsNullOrEmpty(r.RawScene)
                 ? $"{primary} · {r.RawScene}"

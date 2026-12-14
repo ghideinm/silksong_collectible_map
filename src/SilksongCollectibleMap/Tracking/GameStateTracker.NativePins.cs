@@ -94,6 +94,17 @@ namespace SilksongCollectibleMap
                 try { sceneZone = gameMap.GetMapZoneForScene(gms.transform); }
                 catch { }
 
+                if (sceneZone != MapZone.NONE && (room.En == "Other" || room.Zh == "其他区域"))
+                {
+                    try
+                    {
+                        string officialZone = TeamCherry.Localization.Language.Get(sceneZone.ToString(), "Map Zones");
+                        if (!string.IsNullOrEmpty(officialZone) && !officialZone.StartsWith("!!", StringComparison.Ordinal))
+                            MapLocale.RegisterNativeZoneFallback(room.SceneLower, officialZone.Trim());
+                    }
+                    catch { }
+                }
+
                 _vanillaSceneBounds.Add(new VanillaSceneBounds
                 {
                     Room = room,
@@ -140,9 +151,22 @@ namespace SilksongCollectibleMap
                 _assets.RoomByScene.TryGetValue(targetSceneHint, out var directRoom) &&
                 directRoom != null)
             {
+                EnsureGameMapSpatialCache(gameMap);
                 mappedRoom = directRoom;
-                mx = (directRoom.Rx + directRoom.Tw * 0.5f) - _assets.Index.Ox;
-                my = _assets.Index.ImgH - ((directRoom.Ry + directRoom.Th * 0.5f) - _assets.Index.Oy);
+                if (!TryProjectIntoKnownRoom(gmLocalPos, directRoom, out mx, out my))
+                {
+                    mx = (directRoom.Rx + directRoom.Tw * 0.5f) - _assets.Index.Ox;
+                    my = _assets.Index.ImgH - ((directRoom.Ry + directRoom.Th * 0.5f) - _assets.Index.Oy);
+                }
+                if (directRoom.Th >= 35)
+                {
+                    float curLy = ((_assets.Index.ImgH - my) + _assets.Index.Oy) - directRoom.Ry;
+                    if (TryEstimateRoomFloorBand(directRoom, out float floorMinLy, out float floorMaxLy) && curLy > floorMaxLy + 8f)
+                    {
+                        float clampedLy = Mathf.Clamp(floorMinLy + (floorMaxLy - floorMinLy) * 0.5f, 3f, directRoom.Th - 3f);
+                        my = _assets.Index.ImgH - ((directRoom.Ry + clampedLy) - _assets.Index.Oy);
+                    }
+                }
                 return true;
             }
 
@@ -371,13 +395,15 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private static string ResolvePoiDisplayTitle(string rawName, string spriteName, bool zh)
+        internal static string ResolvePoiDisplayTitle(string rawName, string spriteName, bool zh)
         {
             string s = (rawName + "_" + spriteName).ToLowerInvariant();
             if (s.Contains("stag") || s.Contains("bellway") || s.Contains("bellbeast"))
                 return MapLocale.T(zh, "Bellway Station", "钟道车站");
             if (s.Contains("tube") || s.Contains("ventrica"))
                 return MapLocale.T(zh, "Ventrica Station", "传运站");
+            if (s.Contains("boat") || s.Contains("ferry") || s.Contains("dock"))
+                return MapLocale.T(zh, "Boat / Dock", "渡船 / 船坞");
             if (s.Contains("shop") || s.Contains("vendor") || s.Contains("merchant") || s.Contains("shakra") || s.Contains("mapper"))
                 return MapLocale.T(zh, "Merchant / Shop", "商人 / 商店");
             if (s.Contains("spa") || s.Contains("spring") || s.Contains("bath"))
@@ -565,6 +591,7 @@ namespace SilksongCollectibleMap
                     IsBench = false,
                     IsPoi = true,
                     IsCollected = false,
+                    HasPrecomputedSafeSpot = hasCustomSafeSpot,
                     Key = $"poi_{mp.gameObject.name}_{room.SceneLower}",
                     RawScene = room.RawScene,
                     SceneLower = room.SceneLower,
