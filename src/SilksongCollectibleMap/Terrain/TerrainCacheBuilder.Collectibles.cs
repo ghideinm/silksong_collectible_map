@@ -260,7 +260,7 @@ namespace SilksongCollectibleMap
             return new ConditionRecord { Negate = negate, Groups = cleanGroups };
         }
 
-        private static string ClassifyCollectible(string itemName, string itemCls, string goName, string sourceKind)
+        internal static string ClassifyCollectible(string itemName, string itemCls, string goName, string sourceKind)
         {
             string n = (itemName ?? "").ToLowerInvariant();
             string g = (goName ?? "").ToLowerInvariant();
@@ -268,8 +268,7 @@ namespace SilksongCollectibleMap
             string combined = $"{n} {g} {c}";
 
             if (sourceKind == "flea") return "flea";
-            if (sourceKind == "georock") return "shards";
-            if (sourceKind == "rosary_cache" || sourceKind == "geo_cluster") return "rosary";
+            if (sourceKind == "georock" || sourceKind == "rosary_cache" || sourceKind == "geo_cluster") return "rosary";
             if (sourceKind == "shrine") return "core";
 
             if (sourceKind == "breakable_holder")
@@ -281,18 +280,28 @@ namespace SilksongCollectibleMap
                 return null;
             }
 
+            // 1. Authoritative ScriptableObject class-hierarchy classification (future-proof for DLCs)
+            if (c.StartsWith("toolitem", StringComparison.Ordinal) || c == "toolcrest" || c.Contains("crest")
+                || c == "playerdataboolcollectable" || c == "playerdatacollectable" || c.Contains("skill"))
+                return "core";
+            if (c == "collectablerelic" || c == "collectableitemmemento" || c == "collectableitemreelbug"
+                || c == "collectableitemrelictype" || c.Contains("relic"))
+                return "relic";
+            if (c == "currencycollectable")
+                return (n.Contains("shard") || g.Contains("shard")) ? "shards" : "rosary";
+
+            // 2. Generic CollectableItemBasic / CollectableItemStack keyword fallback
             if ((n.Contains("mask") && n.Contains("shard")) || combined.Contains("heart piece") || c.Contains("heartpiece"))
                 return "core";
             if (combined.Contains("spool") || combined.Contains("silkheart") || combined.Contains("silk heart")
                 || combined.Contains("craftmetal") || n.Contains("pale oil") || n.Contains("pale_oil")
-                || n.Contains("locket") || c.Contains("crest") || c.Contains("toolitem")
-                || n.Contains("ability") || c.Contains("skill"))
+                || n.Contains("locket") || n.Contains("ability"))
                 return "core";
             if (n.Contains("rosary") || c.Contains("rosary") || n.Contains("geo"))
                 return "rosary";
             if (n.Contains("shard") || combined.Contains("shell shard"))
                 return "shards";
-            if (c.Contains("relic") || combined.Contains("memento") || n.Contains("key")
+            if (combined.Contains("memento") || n.Contains("key")
                 || combined.Contains("silkeater") || n.Contains("egg") || n.Contains("scroll")
                 || n.Contains("harp") || n.Contains("cylinder") || n.Contains("effigy")
                 || n.Contains("commandment") || combined.Contains("reelbug") || n.Contains("berry")
@@ -899,9 +908,15 @@ namespace SilksongCollectibleMap
                 //    Used to snap native MapPin POIs to their true physical world coordinates & safe landing spots.
                 else if (cls == "ShopOwner" || cls == "ShopOwnerBase" || cls == "SimpleShopMenuOwner" || cls == "BayBoatbugShop")
                 {
+                    string titleKey = (!bf["shopTitle"].IsDummy && !bf["shopTitle"]["Key"].IsDummy)
+                        ? (bf["shopTitle"]["Key"].AsString ?? "")
+                        : "";
+                    bool isMapper = titleKey.Contains("mapper", StringComparison.OrdinalIgnoreCase)
+                        || titleKey.Contains("shakra", StringComparison.OrdinalIgnoreCase)
+                        || goName.StartsWith("Mapper", StringComparison.OrdinalIgnoreCase);
                     string fKind = cls == "BayBoatbugShop"
                         ? "boat"
-                        : (goName.StartsWith("Mapper", StringComparison.OrdinalIgnoreCase) ? "mapper" : "shop");
+                        : (isMapper ? "mapper" : "shop");
                     string dedup = $"fac|{fKind}|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
                     if (seenKeys.Add(dedup))
                     {
