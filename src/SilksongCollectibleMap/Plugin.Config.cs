@@ -97,7 +97,7 @@ namespace SilksongCollectibleMap
                 "Toggle Minimap Key", "开关小地图热键",
                 "Hotkey to quickly show or hide the corner minimap during gameplay.",
                 "游戏内一键显示或隐藏角落小地图。");
-            _rememberMapCamera = BindOpt(S1, S1Z, "RememberMapCamera", false, 40,
+            _rememberMapCamera = BindOpt(S1, S1Z, "RememberMapCamera", true, 40,
                 "Remember Map Camera Position", "记忆大地图视角与缩放",
                 "Keep your previous pan & zoom when reopening the Full Map instead of recentering on Hornet.",
                 "重开大地图时保留上次拖拽与缩放位置；关闭则每次居中大黄蜂。");
@@ -111,7 +111,7 @@ namespace SilksongCollectibleMap
                 "Reveal All Terrain (Ignore Fog)", "全图亮显透视（无视迷雾）",
                 "Light up all rooms 100% regardless of map ownership or exploration progress.",
                 "全图所有房间 100% 亮显（同时无视区域地图与图钉限制）。");
-            _showUnvisitedCollectibles = BindOpt(S2, S2Z, "ShowUnvisitedCollectibles", false, 90,
+            _showUnvisitedCollectibles = BindOpt(S2, S2Z, "ShowUnvisitedCollectibles", true, 90,
                 "Show Unvisited Room Collectibles", "未进房间也显示收集物",
                 "Reveal collectible pins for every room inside zones whose map you own, even before entering the room.",
                 "只要拥有该区域地图，未走进的房间也提前显示收集物；关闭则需踏入过房间才显示。");
@@ -127,15 +127,15 @@ namespace SilksongCollectibleMap
                 "Show All Acts Collectibles", "无视幕数显示全阶段收集物",
                 "Display collectibles from Act 1, 2, and 3 simultaneously instead of filtering by current story progression.",
                 "提前显示第 1/2/3 幕全部收集物；关闭则按当前剧情阶段自动过滤。");
-            _showCollectedItems = BindOpt(S2, S2Z, "ShowCollectedItems", false, 50,
+            _showCollectedItems = BindOpt(S2, S2Z, "ShowCollectedItems", true, 50,
                 "Show Collected Items (Checkmark)", "显示已拾取收集物（打勾）",
                 "Keep already-collected items visible as dimmed icons with an emerald checkmark badge.",
                 "已拾取的收集物以半透明+绿色勾选标记留在图上，方便查漏补缺。");
-            _highlightUnexploredExits = BindOpt(S2, S2Z, "HighlightUnexploredExits", false, 40,
+            _highlightUnexploredExits = BindOpt(S2, S2Z, "HighlightUnexploredExits", true, 40,
                 "Highlight Unexplored Exits", "高亮未探索出入口",
                 "Pulse glowing cyan/gold diamonds on exits in visited rooms that lead into unvisited rooms.",
                 "在已探索房间的「未走过的门洞/通路出口」显示脉冲菱形高亮提示。");
-            _showRoomConnectors = BindOpt(S2, S2Z, "ShowRoomConnectors", false, 30,
+            _showRoomConnectors = BindOpt(S2, S2Z, "ShowRoomConnectors", true, 30,
                 "Show Room Transition Connectors", "显示房间连通连线",
                 "Draw subtle silk connector lines linking doors and separated room transitions across the Full Map.",
                 "在大地图上绘制门洞与跨区房间的丝绸连接线。");
@@ -173,7 +173,7 @@ namespace SilksongCollectibleMap
                 "Allow Free Drop Anywhere", "允许传送到地图任意位置",
                 "Click or press Confirm anywhere on any room to drop straight to that coordinate.",
                 "即使光标不在图标上，点击或按确认也可直接空降到地图任意房间坐标。");
-            _teleportInvulnSec = BindOpt(S3, S3Z, "TeleportInvulnSeconds", 2.5f, 70,
+            _teleportInvulnSec = BindOpt(S3, S3Z, "TeleportInvulnSeconds", 2.0f, 70,
                 "Post-Teleport Invulnerability (s)", "传送落地无敌保护（秒）",
                 "Temporary invulnerability duration granted after landing so you never take instant damage.",
                 "传送落地后给予大黄蜂的临时无敌保护时长，防止落地撞刺。",
@@ -230,15 +230,15 @@ namespace SilksongCollectibleMap
                 "Use Native Game Icons", "使用游戏原生图标",
                 "Extract official in-game item, rosary, shard, flea, Hornet, and bench sprites directly from memory.",
                 "从游戏内存实时提取原版物品、念珠、碎片、跳蚤、大黄蜂与长椅图标。");
-            _showPinColorRings = BindOpt(S4, S4Z, "ShowPinColorRings", false, 80,
+            _showPinColorRings = BindOpt(S4, S4Z, "ShowPinColorRings", true, 80,
                 "Category Color Rings", "收集物分类彩色光环",
                 "Draw crisp color-coded rings around every pin (Rose=Core, Violet=Relic, Mint=Flea, Amber=Rosary, Cyan=Shards, Gold=Bench).",
                 "按分类给图标套上彩色描边光环，缩小全图时也能一眼区分类型。");
-            _highValuePinPulse = BindOpt(S4, S4Z, "HighValuePinPulse", false, 70,
+            _highValuePinPulse = BindOpt(S4, S4Z, "HighValuePinPulse", true, 70,
                 "High-Value Pin Pulse Glow", "核心与跳蚤呼吸发光动效",
                 "Animate Core Upgrades and Lost Fleas with a gentle breathing scale and colored aura glow.",
                 "核心成长与走失跳蚤带呼吸脉冲柔光特效。");
-            _showBreadcrumbTrail = BindOpt(S4, S4Z, "ShowBreadcrumbTrail", false, 60,
+            _showBreadcrumbTrail = BindOpt(S4, S4Z, "ShowBreadcrumbTrail", true, 60,
                 "Hornet Silk Breadcrumb Trail", "大黄蜂丝绸探索足迹",
                 "Draw a fading luminous silk trail showing Hornet's recent exploration path across rooms.",
                 "在大地图与小地图上绘制大黄蜂最近走过的发光丝绸足迹。");
@@ -254,7 +254,7 @@ namespace SilksongCollectibleMap
                 "Capture Live Room Snapshots", "进房无感抓拍实景缩略图",
                 "Silently capture off-screen 16:9 room thumbnails for benches & collectibles on room entry.",
                 "进入房间时在后台无感离屏抓拍长椅与收集物的真实画面。");
-            _iconSizePx = BindOpt(S4, S4Z, "FullMapIconSizePx", 22f, 20,
+            _iconSizePx = BindOpt(S4, S4Z, "FullMapIconSizePx", 20f, 20,
                 "Full Map Icon Size (px)", "大地图图标尺寸",
                 "Base icon size in reference pixels on the Full Map.",
                 "大地图上图标的基础显示尺寸（参考像素）。",
@@ -273,7 +273,7 @@ namespace SilksongCollectibleMap
                 "Minimap Anchor Corner", "小地图停靠角落",
                 "Choose which screen corner the minimap anchors to (TopLeft automatically avoids Health/Silk HUD).",
                 "自由选择小地图停靠角落（TopLeft 会自动避让左上角血量与灵丝 HUD）。");
-            _minimapFrameStyle = BindOpt(S5, S5Z, "MinimapFrameStyle", MinimapFrameStyle.ClassicBorder, 110,
+            _minimapFrameStyle = BindOpt(S5, S5Z, "MinimapFrameStyle", MinimapFrameStyle.CornerBrackets, 110,
                 "Minimap Frame Style", "小地图边框风格",
                 "ClassicBorder = full thin border; CornerBrackets = sleek silk corner brackets; Frameless = transparent floating map.",
                 "ClassicBorder=经典细边框；CornerBrackets=精致丝绸四角标；Frameless=无边框透明漂浮。");
@@ -287,22 +287,22 @@ namespace SilksongCollectibleMap
                 "Reference pixel height of the corner minimap.",
                 "角落小地图像素高度。",
                 new AcceptableValueRange<int>(100, 420));
-            _minimapMarginX = BindOpt(S5, S5Z, "MinimapMarginX", 22, 80,
+            _minimapMarginX = BindOpt(S5, S5Z, "MinimapMarginX", 16, 80,
                 "Minimap Horizontal Margin", "小地图水平边距",
                 "Horizontal distance from the anchored screen edge.",
                 "距停靠侧屏幕边缘的水平边距（像素）。",
                 new AcceptableValueRange<int>(0, 300));
-            _minimapMarginY = BindOpt(S5, S5Z, "MinimapMarginY", 22, 70,
+            _minimapMarginY = BindOpt(S5, S5Z, "MinimapMarginY", 16, 70,
                 "Minimap Vertical Margin", "小地图垂直边距",
                 "Vertical distance from the anchored screen edge.",
                 "距停靠侧屏幕边缘的垂直边距（像素）。",
                 new AcceptableValueRange<int>(0, 300));
-            _minimapZoom = BindOpt(S5, S5Z, "MinimapZoom", 2.1f, 60,
+            _minimapZoom = BindOpt(S5, S5Z, "MinimapZoom", 2.0f, 60,
                 "Minimap Zoom", "小地图缩放倍率",
                 "Pixels per terrain tile on the corner minimap.",
                 "小地图每个地形格对应的屏幕像素倍率。",
                 new AcceptableValueRange<float>(0.8f, 5.0f));
-            _minimapOpacity = BindOpt(S5, S5Z, "MinimapOpacity", 0.88f, 50,
+            _minimapOpacity = BindOpt(S5, S5Z, "MinimapOpacity", 0.50f, 50,
                 "Minimap Opacity", "小地图透明度",
                 "Overall opacity of the corner minimap.",
                 "小地图整体不透明度。",
@@ -324,7 +324,7 @@ namespace SilksongCollectibleMap
                 "Zoom scale used when holding the Quick Map button.",
                 "按住地图预览键时的真实地形缩放倍率。",
                 new AcceptableValueRange<float>(1.0f, 6.0f));
-            _quickMapOpacity = BindOpt(S5, S5Z, "QuickMapOpacity", 0.74f, 10,
+            _quickMapOpacity = BindOpt(S5, S5Z, "QuickMapOpacity", 0.50f, 10,
                 "Quick Map Opacity", "快捷预览图透明度",
                 "Terrain overlay opacity when holding the Quick Map button.",
                 "按住地图预览键时的地形不透明度。",
