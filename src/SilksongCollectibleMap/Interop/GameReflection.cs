@@ -48,11 +48,19 @@ namespace SilksongCollectibleMap
         internal static readonly MethodInfo? InvSuperButtonSelected = typeof(InventoryMapManager).GetMethod("SuperButtonSelected", AnyInstance);
         internal static readonly MethodInfo? PaneListOnOpening = typeof(InventoryPaneList).GetMethod("OnOpeningInventory", AnyInstance);
         internal static readonly MethodInfo? PaneListOnClosing = typeof(InventoryPaneList).GetMethod("OnClosingInventory", AnyInstance);
+        internal static readonly PropertyInfo? PaneListCloseBlocked = typeof(InventoryPaneList).GetProperty("CloseBlocked", AnyInstance);
+        internal static readonly PropertyInfo? PaneListCanSwitchPanes = typeof(InventoryPaneList).GetProperty("CanSwitchPanes", AnyInstance);
+        internal static readonly PropertyInfo? PaneListInSubMenu = typeof(InventoryPaneList).GetProperty("InSubMenu", AnyInstance);
         internal static readonly MethodInfo? PaneInputPressCancel = typeof(InventoryPaneInput).GetMethod("PressCancel", AnyInstance);
+        internal static readonly FieldInfo? InvControlFsm = typeof(InventoryMapManager).GetField("controlFSM", AnyInstance);
+        internal static readonly MethodInfo? InvLockedZoomUndo = typeof(InventoryMapManager).GetMethod("LockedZoomUndo", AnyInstance);
+        internal static readonly FieldInfo? InvZoomRoutine = typeof(InventoryMapManager).GetField("zoomRoutine", AnyInstance);
+        internal static readonly PropertyInfo? InvItemMgrActionsBlocked = typeof(InventoryItemManager).GetProperty("IsActionsBlocked", AnyInstance);
 
         // --- GameMap / GameMapScene ---
         internal static readonly MethodInfo? GameMapTryOpenQuick = typeof(GameMap).GetMethod("TryOpenQuickMap", AnyInstance);
         internal static readonly MethodInfo? GameMapCloseQuick = typeof(GameMap).GetMethod("CloseQuickMap", AnyInstance);
+        internal static readonly MethodInfo? GameMapSetIsZoomed = typeof(GameMap).GetMethod("SetIsZoomed", AnyInstance, null, new[] { typeof(bool) }, null);
         internal static readonly FieldInfo? GameMapCompassIcon = typeof(GameMap).GetField("compassIcon", AnyInstance);
         internal static readonly FieldInfo? GameMapFleaPinParents = typeof(GameMap).GetField("fleaPinParents", AnyInstance);
         internal static readonly FieldInfo? GameMapMarkerTemplates = typeof(GameMap).GetField("mapMarkerTemplates", AnyInstance);
@@ -79,6 +87,7 @@ namespace SilksongCollectibleMap
         internal static readonly FieldInfo? MapPinParentScene = typeof(MapPin).GetField("parentScene", AnyInstance);
 
         // --- HeroController ---
+        internal static readonly FieldInfo? HeroAcceptingInput = typeof(HeroController).GetField("acceptingInput", AnyInstance);
         internal static readonly MethodInfo? HeroStartInvulnerable = typeof(HeroController).GetMethod(
             "StartInvulnerable",
             AnyInstance,
@@ -131,9 +140,17 @@ namespace SilksongCollectibleMap
                 ("InventoryMapManager.SuperButtonSelected", InvSuperButtonSelected, false),
                 ("InventoryPaneList.OnOpeningInventory", PaneListOnOpening, true),
                 ("InventoryPaneList.OnClosingInventory", PaneListOnClosing, true),
+                ("InventoryPaneList.CloseBlocked", PaneListCloseBlocked, false),
+                ("InventoryPaneList.CanSwitchPanes", PaneListCanSwitchPanes, false),
+                ("InventoryPaneList.InSubMenu", PaneListInSubMenu, false),
                 ("InventoryPaneInput.PressCancel", PaneInputPressCancel, false),
+                ("InventoryMapManager.controlFSM", InvControlFsm, false),
+                ("InventoryMapManager.LockedZoomUndo", InvLockedZoomUndo, false),
+                ("InventoryMapManager.zoomRoutine", InvZoomRoutine, false),
+                ("InventoryItemManager.IsActionsBlocked", InvItemMgrActionsBlocked, false),
                 ("GameMap.TryOpenQuickMap", GameMapTryOpenQuick, true),
                 ("GameMap.CloseQuickMap", GameMapCloseQuick, true),
+                ("GameMap.SetIsZoomed(bool)", GameMapSetIsZoomed, false),
                 ("GameMap.compassIcon", GameMapCompassIcon, false),
                 ("GameMap.fleaPinParents", GameMapFleaPinParents, false),
                 ("GameMap.mapMarkerTemplates", GameMapMarkerTemplates, false),
@@ -146,6 +163,7 @@ namespace SilksongCollectibleMap
                 ("MapMarkerArrow.initialPos", MapMarkerInitialPos, true),
                 ("DeactivatePlayerDataTest.test", DeactPdTest, false),
                 ("MapPin.parentScene", MapPinParentScene, false),
+                ("HeroController.acceptingInput", HeroAcceptingInput, false),
                 ("HeroController.StartInvulnerable(float)", HeroStartInvulnerable, false),
                 ("GeoRock.hitsInt", GeoRockHitsInt, false),
                 ("RosaryCache.IsCompleted", RosaryCacheIsCompleted, false),

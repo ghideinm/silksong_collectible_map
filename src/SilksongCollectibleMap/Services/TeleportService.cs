@@ -7,13 +7,15 @@ using UnityEngine;
 namespace SilksongCollectibleMap
 {
     /// <summary>
-    /// Executes safe same-scene and cross-scene teleports to any bench or collectible pin,
-    /// using precomputed tilemap-safe landing positions, hazard respawn sync, and brief invulnerability.
+    /// Executes safe same-scene and cross-scene teleports to any bench, collectible, quest, or landmark pin,
+    /// cleanly tearing down zoomed inventory menus before warping, calibrating dynamic Physics2D landing spots,
+    /// syncing hazard respawn, and applying brief invulnerability without ever hijacking newly opened menus.
     /// </summary>
     public class TeleportService
     {
         private readonly MonoBehaviour _host;
         private readonly ManualLogSource _log;
+        private readonly Func<bool> _isUiOpen;
         private readonly MethodInfo _startInvulnMethod;
         private readonly MethodInfo _pressCancelMethod;
 
@@ -24,10 +26,11 @@ namespace SilksongCollectibleMap
         public bool IsChineseUi { get; set; }
         public bool EnableArrivalFlash { get; set; } = true;
 
-        public TeleportService(MonoBehaviour host, ManualLogSource log)
+        public TeleportService(MonoBehaviour host, ManualLogSource log, Func<bool> isUiOpen = null)
         {
             _host = host;
             _log = log;
+            _isUiOpen = isUiOpen;
             _startInvulnMethod = GameReflection.HeroStartInvulnerable;
             _pressCancelMethod = GameReflection.PaneInputPressCancel;
         }
@@ -57,17 +60,55 @@ namespace SilksongCollectibleMap
             _host.StartCoroutine(TeleportRoutine(target, invulnSeconds, onBeforeTransition));
         }
 
+        private static PlayMakerFSM FindInventoryControlFsm()
+        {
+            var paneLists = UnityEngine.Object.FindObjectsByType<InventoryPaneList>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < paneLists.Length; i++)
+            {
+                var pl = paneLists[i];
+                if (pl == null) continue;
+                var fsms = pl.GetComponents<PlayMakerFSM>();
+                for (int j = 0; j < fsms.Length; j++)
+                {
+                    if (fsms[j] != null && string.Equals(fsms[j].FsmName, "Inventory Control", StringComparison.Ordinal))
+                        return fsms[j];
+                }
+            }
+            return null;
+        }
+
+        private static bool IsInventoryFsmOpen(PlayMakerFSM invControlFsm)
+        {
+            if (invControlFsm == null || !invControlFsm.gameObject.activeInHierarchy)
+                return false;
+            string st = invControlFsm.ActiveStateName ?? "";
+            return st.Length > 0 &&
+                   !string.Equals(st, "Closed", StringComparison.Ordinal) &&
+                   !string.Equals(st, "No Inv", StringComparison.Ordinal) &&
+                   !string.Equals(st, "Init", StringComparison.Ordinal);
+        }
+
+        private bool IsAnyMenuOrPauseOpen(GameManager gm)
+        {
+            if (gm != null && gm.IsGamePaused()) return true;
+            if (_isUiOpen != null && _isUiOpen()) return true;
+            if (IsInventoryFsmOpen(FindInventoryControlFsm())) return true;
+            var invMaps = UnityEngine.Object.FindObjectsByType<InventoryMapManager>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            for (int i = 0; i < invMaps.Length; i++)
+            {
+                if (invMaps[i] != null && invMaps[i].isActiveAndEnabled && invMaps[i].gameObject.activeInHierarchy)
+                    return true;
+            }
+            return false;
+        }
+
         private IEnumerator TeleportRoutine(MapPinTarget target, float invulnSeconds, Action onBeforeTransition)
         {
             IsTeleporting = true;
             try
             {
                 onBeforeTransition?.Invoke();
-                CloseMenusCleanly();
-
-                // Wait a couple of unscaled frames for inventory/map close transition & unpause
-                yield return null;
-                yield return null;
+                yield return CloseMenusAndWaitCleanly();
 
                 var gm = GameManager.instance;
                 var hc = HeroController.instance;
@@ -87,14 +128,15 @@ namespace SilksongCollectibleMap
 
                 if (sameScene)
                 {
-                    PlaceHeroSafely(hc, target.SafeX, target.SafeY, invulnSeconds);
+                    Vector2 landPos = ResolveRuntimeSafeLanding(target.SafeX, target.SafeY, target.HasPrecomputedSafeSpot);
+                    PlaceHeroSafely(hc, landPos.x, landPos.y, invulnSeconds);
                     if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
                     ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
-                    _log.LogInfo($"[真实地形地图] 同房间传送 -> {target.RawScene} ({target.SafeX:F1}, {target.SafeY:F1}) [{target.Title}]");
+                    _log.LogInfo($"[真实地形地图] 同房间传送 -> {target.RawScene} ({landPos.x:F1}, {landPos.y:F1}) [{target.Title}]");
                     yield break;
                 }
 
-                // Ensure any previous SceneLoad (e.g. background asset/boss unload in Greymoor_15b) finishes cleanly before starting a new transition
+                // Ensure any previous SceneLoad (e.g. background asset/boss unload) finishes cleanly before starting a new transition
                 float preWaitEnd = Time.unscaledTime + 4f;
                 while (Time.unscaledTime < preWaitEnd)
                 {
@@ -143,34 +185,53 @@ namespace SilksongCollectibleMap
 
                 if (arrived)
                 {
-                    // Hold safe landing across 0.30s so any delayed gate walk-in coroutine cannot overwrite position
-                    float holdUntil = Time.unscaledTime + 0.30f;
+                    // Calibrate dynamic landing targets (quests, markers, cocoons, free-drop) against live Physics2D terrain
+                    Vector2 landPos = ResolveRuntimeSafeLanding(target.SafeX, target.SafeY, target.HasPrecomputedSafeSpot);
+
+                    // Always place Hornet at landPos on frame 0 so she never lands at the room entry gate,
+                    // then hold across 0.25s while aborting immediately if the player opens a menu/map on arrival!
+                    hc = HeroController.instance;
+                    if (hc != null)
+                        PlaceHeroSafely(hc, landPos.x, landPos.y, invulnSeconds);
+
+                    float holdUntil = Time.unscaledTime + 0.25f;
                     while (Time.unscaledTime < holdUntil)
                     {
-                        hc = HeroController.instance;
-                        if (hc != null)
-                            PlaceHeroSafely(hc, target.SafeX, target.SafeY, invulnSeconds);
                         yield return null;
+                        gm = GameManager.instance;
+                        hc = HeroController.instance;
+                        if (hc == null || IsAnyMenuOrPauseOpen(gm))
+                            break;
+                        PlaceHeroSafely(hc, landPos.x, landPos.y, invulnSeconds);
                     }
 
-                    // Wait briefly for SceneLoad.IsFinished so back-to-back teleports never race the unloader
-                    float postEnd = Time.unscaledTime + 2.5f;
-                    while (Time.unscaledTime < postEnd && GameManager.instance?.LastSceneLoad != null && !GameManager.instance.LastSceneLoad.IsFinished)
-                        yield return null;
-
-                    if (HeroController.instance != null)
+                    // Restore hero control ONLY when still in normal gameplay, control is actually relinquished,
+                    // and the player has NOT already started opening the map/inventory or paused!
+                    // Calling RegainControl() while Inventory Control FSM is opening/open steals UI focus and softlocks the map pane.
+                    gm = GameManager.instance;
+                    hc = HeroController.instance;
+                    bool heroNeedsControl = hc != null &&
+                        (!(GameReflection.HeroAcceptingInput?.GetValue(hc) is bool acc) || !acc);
+                    if (heroNeedsControl && gm != null && gm.GameState == GlobalEnums.GameState.PLAYING &&
+                        !gm.IsInSceneTransition && !IsAnyMenuOrPauseOpen(gm))
                     {
                         try
                         {
-                            HeroController.instance.RegainControl();
+                            hc.RegainControl();
                         }
                         catch (Exception ex)
                         {
                             _log.LogWarning($"[真实地形地图] 传送后恢复控制异常: {ex.Message}");
                         }
                     }
+
                     if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
                     ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
+
+                    // Keep IsTeleporting locked briefly until LastSceneLoad finishes unloading, WITHOUT touching hero/UI control again
+                    float postEnd = Time.unscaledTime + 2.5f;
+                    while (Time.unscaledTime < postEnd && GameManager.instance?.LastSceneLoad != null && !GameManager.instance.LastSceneLoad.IsFinished)
+                        yield return null;
                 }
                 else
                 {
@@ -185,8 +246,68 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private void CloseMenusCleanly()
+        private void ResetInventoryMapAndPaneFlags(bool sendWideMapEvent)
         {
+            try
+            {
+                var invMaps = UnityEngine.Object.FindObjectsByType<InventoryMapManager>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < invMaps.Length; i++)
+                {
+                    var mgr = invMaps[i];
+                    if (mgr == null) continue;
+
+                    if (GameReflection.InvZoomRoutine?.GetValue(mgr) is Coroutine cr && cr != null)
+                    {
+                        mgr.StopCoroutine(cr);
+                        GameReflection.InvZoomRoutine.SetValue(mgr, null);
+                    }
+
+                    bool wasZoomed = GameReflection.InvIsZoomed?.GetValue(mgr) is bool z && z;
+                    if (wasZoomed || mgr.gameObject.activeInHierarchy)
+                    {
+                        GameReflection.InvIsZoomed?.SetValue(mgr, false);
+                        if (GameReflection.InvGameMap?.GetValue(mgr) is GameMap gmap && gmap != null)
+                            GameReflection.GameMapSetIsZoomed?.Invoke(gmap, new object[] { false });
+                        if (mgr.gameObject.activeInHierarchy)
+                            GameReflection.InvLockedZoomUndo?.Invoke(mgr, null);
+                        GameReflection.InvItemMgrActionsBlocked?.SetValue(mgr, false);
+
+                        if (sendWideMapEvent && mgr.gameObject.activeInHierarchy &&
+                            GameReflection.InvControlFsm?.GetValue(mgr) is PlayMakerFSM ctrl && ctrl != null)
+                        {
+                            // Transition Map's UI Control out of "Zoomed In" -> "Wide Map" BEFORE closing inventory,
+                            // preventing R Lock Close from spawning an orphaned ZoomOutRoutine mid-teardown.
+                            ctrl.SendEvent("WIDE MAP");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug($"[真实地形地图] 清理地图缩放锁跳过: {ex.Message}");
+            }
+
+            try
+            {
+                var paneLists = UnityEngine.Object.FindObjectsByType<InventoryPaneList>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < paneLists.Length; i++)
+                {
+                    var pl = paneLists[i];
+                    if (pl == null) continue;
+                    GameReflection.PaneListCloseBlocked?.SetValue(pl, false);
+                    GameReflection.PaneListCanSwitchPanes?.SetValue(pl, true);
+                    GameReflection.PaneListInSubMenu?.SetValue(pl, false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug($"[真实地形地图] 解除背包关闭锁跳过: {ex.Message}");
+            }
+        }
+
+        private IEnumerator CloseMenusAndWaitCleanly()
+        {
+            // 1. Close Quick Map if open
             try
             {
                 var gm = GameManager.instance;
@@ -201,6 +322,34 @@ namespace SilksongCollectibleMap
                 _log.LogDebug($"[真实地形地图] 关闭预览地图跳过: {ex.Message}");
             }
 
+            // 2. Only tear down Inventory if Inventory Control FSM or InventoryMapManager is actually open!
+            //    (InventoryPaneList.gameObject stays activeInHierarchy even while Inventory Control is "Closed".)
+            var invControlFsm = FindInventoryControlFsm();
+            bool hadActiveInventory = IsInventoryFsmOpen(invControlFsm);
+            if (!hadActiveInventory)
+            {
+                var activeMaps = UnityEngine.Object.FindObjectsByType<InventoryMapManager>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+                for (int i = 0; i < activeMaps.Length; i++)
+                {
+                    if (activeMaps[i] != null && activeMaps[i].gameObject.activeInHierarchy)
+                    {
+                        hadActiveInventory = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hadActiveInventory)
+            {
+                yield return null;
+                yield break;
+            }
+
+            // 3. Exit Zoomed-In state cleanly (reset zoomRoutine, LockedZoomUndo, UI Control -> WIDE MAP,
+            //    CloseBlocked=false, CanSwitchPanes=true, InSubMenu=false) BEFORE sending INVENTORY CANCEL.
+            ResetInventoryMapAndPaneFlags(sendWideMapEvent: true);
+
+            // 4. Send a single clean INVENTORY CANCEL event (transitions Inventory Control -> R Lock Close -> Regain Control 2 -> Closed)
             try
             {
                 EventRegister.SendEvent("INVENTORY CANCEL", null);
@@ -210,6 +359,42 @@ namespace SilksongCollectibleMap
                 _log.LogDebug($"[真实地形地图] 发送 INVENTORY CANCEL 跳过: {ex.Message}");
             }
 
+            // 5. Wait until Inventory Control FSM actually reaches "Closed" AND InventoryMapManager is inactive (max 0.85s)
+            float waitStart = Time.unscaledTime;
+            bool sentFallbackCancel = false;
+            while (Time.unscaledTime - waitStart < 0.85f)
+            {
+                yield return null;
+                invControlFsm = FindInventoryControlFsm();
+                bool fsmStillOpen = IsInventoryFsmOpen(invControlFsm);
+                bool mapStillActive = false;
+                var invMaps = UnityEngine.Object.FindObjectsByType<InventoryMapManager>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+                for (int i = 0; i < invMaps.Length; i++)
+                {
+                    if (invMaps[i] != null && invMaps[i].isActiveAndEnabled && invMaps[i].gameObject.activeInHierarchy)
+                    {
+                        mapStillActive = true;
+                        break;
+                    }
+                }
+
+                if (!fsmStillOpen && !mapStillActive)
+                    break;
+
+                if (!sentFallbackCancel && Time.unscaledTime - waitStart >= 0.35f)
+                {
+                    sentFallbackCancel = true;
+                    TrySendFallbackPaneCancel();
+                }
+            }
+
+            // 6. Post-close sweep: guarantee zero orphaned zoomRoutine & CanSwitchPanes=true before warping or landing
+            ResetInventoryMapAndPaneFlags(sendWideMapEvent: false);
+            yield return null;
+        }
+
+        private void TrySendFallbackPaneCancel()
+        {
             try
             {
                 if (_pressCancelMethod != null)
@@ -226,8 +411,67 @@ namespace SilksongCollectibleMap
             }
             catch (Exception ex)
             {
-                _log.LogDebug($"[真实地形地图] 调用 InventoryPaneInput.PressCancel 跳过: {ex.Message}");
+                _log.LogDebug($"[真实地形地图] 兜底调用 InventoryPaneInput.PressCancel 跳过: {ex.Message}");
             }
+        }
+
+        private static Vector2 ResolveRuntimeSafeLanding(float rawX, float rawY, bool hasPrecomputedSafeSpot)
+        {
+            if (hasPrecomputedSafeSpot)
+                return new Vector2(rawX, rawY);
+
+            int terrainMask = LayerMask.GetMask("Terrain");
+            if (terrainMask == 0) terrainMask = 1 << 8;
+
+            Vector2 boxSize = new Vector2(0.75f, 1.45f);
+            Vector2 probe = new Vector2(rawX, rawY);
+
+            bool IsSpotClear(Vector2 pt)
+            {
+                if (Physics2D.OverlapBox(pt, boxSize, 0f, terrainMask) != null)
+                    return false;
+                var cols = Physics2D.OverlapBoxAll(pt, boxSize, 0f);
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (cols[i] != null && cols[i].GetComponentInParent<DamageHero>() != null)
+                        return false;
+                }
+                return true;
+            }
+
+            // 1. If target overlaps solid terrain or a hazard, spiral outward to find the nearest clear air pocket
+            if (!IsSpotClear(probe))
+            {
+                float[] radii = { 1.0f, 2.0f, 3.0f, 4.5f, 6.5f, 9.0f };
+                float[] dx = { 0f, 1f, -1f, 0f, 0.71f, -0.71f, 0.71f, -0.71f };
+                float[] dy = { 1f, 0f, 0f, -1f, 0.71f, 0.71f, -0.71f, -0.71f };
+                bool found = false;
+                for (int ri = 0; ri < radii.Length && !found; ri++)
+                {
+                    float r = radii[ri];
+                    for (int d = 0; d < 8; d++)
+                    {
+                        Vector2 cand = new Vector2(rawX + dx[d] * r, rawY + dy[d] * r);
+                        if (IsSpotClear(cand))
+                        {
+                            probe = cand;
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // 2. Gently snap down to nearby solid ground (within 14 tiles) so floating pins never freefall
+            RaycastHit2D hit = Physics2D.Raycast(probe, Vector2.down, 14f, terrainMask);
+            if (hit.collider != null && hit.distance > 1.05f)
+            {
+                Vector2 grounded = new Vector2(probe.x, hit.point.y + 0.95f);
+                if (IsSpotClear(grounded))
+                    return grounded;
+            }
+
+            return probe;
         }
 
         private void PlaceHeroSafely(HeroController hc, float x, float y, float invulnSeconds)
