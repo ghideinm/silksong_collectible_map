@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-16
+
+### Fixed
+- **Native `MapMarkerMenu` Reuse on Real-Terrain Full Map (#1)**: Directly integrated Silksong's native 5-color `MapMarkerMenu` UI, diamond reticle, color switching, stock counters, and bidirectional `PlayerData.placedMarkers` / `GameMap.SetupMapMarkers()` sync on top of the 1:1 real-terrain map; automatically hides mod crosshair and hover cards while placing markers, preserves `InventoryPaneList` state for clean layer-by-layer `A`/`B` exit (`MapMarkerMenu -> FullMap -> WideMap`), and adds sub-room nearest-neighbor projection fallback.
+- **Weaver Ability & Crest Get Shrines (#2, #5)**: Added FSM enum parsing for all 7 Weaver Ability Shrines (e.g. Silkspear, Swift Step, Cling Grip) and 9 Crest Get Shrines (e.g. Reaper, Wanderer, Beast) with bilingual localization, live collected/unlocked (`✓`) tracking, and `ShowCollectedItems` filtering; added `PlayerDataTestResponse` and `Activate/DeactivateIfPlayerdata` conditional gate parsing (fixing `Bone_02` false positives) and bumped `CurrentSchemaVersion` to `8` (automatic one-time background cache rebuild on upgrade: `684 -> 700` collectibles).
+- **Phantom DLC Corner Custom Markers (#3)**: Filtered `(0, 0)` sentinel coordinates, far out-of-bounds projections (`maxBoxDistSq`), and unvisited-room custom markers so invalid markers no longer snap into unexplored DLC corners.
+- **Input, Fade & Flash Fixes**: Paused full-map controls while F1 ConfigurationManager is open, removed hardcoded `W/A/S/D` conflict with Silksong's default `A` (Cancel/Zoom Out), restored `WideMap` fade after same-room teleports, and suppressed 1-frame vanilla map flashes on open and QuickMap.
+
+### Added
+- **Refined Room Connectors for Slightly Offset Rooms (#4)**: Adjusted room connector display range to `(4, 256)` map units so slightly offset adjacent rooms (such as Bonetown ↔ Marrow and Marrow shafts) show clean connecting lines without cluttering touching borders.
+- Expanded `Interop/GameReflection.cs` health check to `83/83` verified bindings, expanded xUnit tests to `76` passing tests, and added the comprehensive 9-suite E2E master test plan (`docs/e2e-test-plan.md`).
+
+### Changed
+- Removed the obsolete `EnableRealTerrainMap` full-map toggle and temporary `P`/`1-5` custom marker shortcuts now that native `MapMarkerMenu` is seamlessly reused.
+
 ## [2.3.0] - 2026-12-14
 
 ### Fixed
