@@ -464,8 +464,8 @@ namespace SilksongCollectibleMap
                                     }
                                 }
                                 float dSq = (bx - tr.Mx) * (bx - tr.Mx) + (by - tr.My) * (by - tr.My);
-                                // Only draw connectors for actual doorways or non-touching room gaps (avoid cluttering touching borders)
-                                if ((tr.IsDoor && dSq >= 36f && dSq <= 550f * 550f) || (dSq >= 256f && dSq <= 550f * 550f))
+                                // Draw connectors for visible room gaps/offsets (> 4 and < 256 map units)
+                                if (dSq > 4f * 4f && dSq < 256f * 256f)
                                 {
                                     RoomConnectors.Add(new RoomConnectorEdge { Ax = tr.Mx, Ay = tr.My, Bx = bx, By = by });
                                 }
