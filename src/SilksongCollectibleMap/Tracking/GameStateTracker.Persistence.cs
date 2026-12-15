@@ -461,12 +461,12 @@ namespace SilksongCollectibleMap
             if (!_pdMemberCache.TryGetValue(name, out var mem))
             {
                 var t = typeof(PlayerData);
-                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
                 mem = (MemberInfo)t.GetField(name, BF) ?? t.GetProperty(name, BF);
                 _pdMemberCache[name] = mem;
             }
-            if (mem is FieldInfo fi) return fi.GetValue(pd);
-            if (mem is PropertyInfo pi) return pi.GetValue(pd);
+            if (mem is FieldInfo fi) return fi.GetValue(fi.IsStatic ? null : pd);
+            if (mem is PropertyInfo pi) return pi.GetValue(pi.GetGetMethod(true)?.IsStatic == true ? null : pd);
             return null;
         }
 

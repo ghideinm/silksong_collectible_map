@@ -52,5 +52,37 @@ namespace SilksongCollectibleMap.Tests
             Assert.Equal("骸底镇", MapLocale.RoomDisplayName(true, knownRoom, false));
             Assert.Equal("Bone Bottom", MapLocale.RoomDisplayName(false, knownRoom, false));
         }
+
+        [Theory]
+        [InlineData(0, "hasNeedleThrow")]
+        [InlineData(1, "hasDash")]
+        [InlineData(2, "hasThreadSphere")]
+        [InlineData(3, "hasWalljump")]
+        [InlineData(4, "hasSilkCharge")]
+        [InlineData(5, "hasHarpoonDash")]
+        [InlineData(6, "hasNeedolin")]
+        [InlineData(7, "hasSuperJump")]
+        [InlineData(8, "hasSilkBomb")]
+        public void TryMapWeaverSpireAbilityMapsAllKnownEnumValues(int enumVal, string expectedPdField)
+        {
+            Assert.True(TerrainCacheBuilder.TryMapWeaverSpireAbility(enumVal, out string pdField));
+            Assert.Equal(expectedPdField, pdField);
+        }
+
+        [Theory]
+        [InlineData(0, "Hunter")]
+        [InlineData(1, "Reaper")]
+        [InlineData(2, "Wanderer")]
+        [InlineData(3, "Warrior")]
+        [InlineData(4, "Witch")]
+        [InlineData(5, "Toolmaster")]
+        [InlineData(6, "Spell")]
+        [InlineData(7, "Cloakless")]
+        [InlineData(8, "Seafarer")]
+        public void TryMapCrestTypeMapsAllKnownEnumValues(int enumVal, string expectedCrest)
+        {
+            Assert.True(TerrainCacheBuilder.TryMapCrestType(enumVal, out string crest));
+            Assert.Equal(expectedCrest, crest);
+        }
     }
 }

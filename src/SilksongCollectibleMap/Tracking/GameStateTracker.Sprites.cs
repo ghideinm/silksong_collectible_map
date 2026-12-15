@@ -206,6 +206,18 @@ namespace SilksongCollectibleMap
                         if (c == null || string.IsNullOrEmpty(c.name)) continue;
                         Sprite sp = TryGetSprite(() => c.GetPopupIcon()) ?? TryGetSprite(() => c.CrestSprite);
                         if (sp != null && !_nativeByName.ContainsKey(c.name)) _nativeByName[c.name] = sp;
+                        if (!_localizedNameByKey.ContainsKey(c.name))
+                        {
+                            try
+                            {
+                                string disp = c.GetPopupName();
+                                if (!string.IsNullOrEmpty(disp)) _localizedNameByKey[c.name] = disp.Trim();
+                            }
+                            catch
+                            {
+                                // Fall back to TryFormatKnownAbilityOrCrest if popup name is unavailable
+                            }
+                        }
                     }
                 }
             }

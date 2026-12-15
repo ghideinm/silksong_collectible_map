@@ -487,6 +487,8 @@ namespace SilksongCollectibleMap
         {
             if (isChineseUi && !string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var loc) && !string.IsNullOrEmpty(loc))
                 return loc;
+            string knownAbilityOrCrest = TryFormatKnownAbilityOrCrest(it.Name, isChineseUi);
+            if (knownAbilityOrCrest != null) return knownAbilityOrCrest;
             if (it.Cat == "flea") return MapLocale.T(isChineseUi, "Lost Flea", "走失的跳蚤");
             if (it.Cat == "rosary")
             {
@@ -507,6 +509,36 @@ namespace SilksongCollectibleMap
             if (!string.IsNullOrEmpty(it.Name) && _localizedNameByKey.TryGetValue(it.Name, out var anyLoc) && !string.IsNullOrEmpty(anyLoc))
                 return anyLoc;
             return string.IsNullOrEmpty(it.Name) ? MapLocale.T(isChineseUi, "Collectible", "未知收集物") : it.Name;
+        }
+
+        private static string TryFormatKnownAbilityOrCrest(string key, bool zh)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            return key switch
+            {
+                "hasNeedleThrow" => MapLocale.T(zh, "Silkspear", "丝之矛"),
+                "hasDash" => MapLocale.T(zh, "Swift Step", "迅捷步"),
+                "hasThreadSphere" => MapLocale.T(zh, "Thread Storm", "灵丝风暴"),
+                "hasWalljump" => MapLocale.T(zh, "Cling Grip", "蛛攀术"),
+                "hasSilkCharge" => MapLocale.T(zh, "Sharpdart", "丝之冲锋"),
+                "hasHarpoonDash" => MapLocale.T(zh, "Clawline", "飞针冲刺"),
+                "hasNeedolin" => MapLocale.T(zh, "Needolin", "织忆弦针"),
+                "hasSuperJump" => MapLocale.T(zh, "Silk Soar", "灵丝升腾"),
+                "hasSilkBomb" => MapLocale.T(zh, "Rune Rage", "符文之怒"),
+                "hasDoubleJump" => MapLocale.T(zh, "Faydown Cloak", "二段跳"),
+                "hasBrolly" => MapLocale.T(zh, "Drifter's Cloak", "滑翔披风"),
+                "hasChargeSlash" => MapLocale.T(zh, "Needle Strike", "蓄力斩"),
+                "hasParry" => MapLocale.T(zh, "Cross Stitch", "十字绣"),
+                "Hunter" => MapLocale.T(zh, "Hunter Crest", "猎手纹章"),
+                "Reaper" => MapLocale.T(zh, "Reaper Crest", "收割者纹章"),
+                "Wanderer" => MapLocale.T(zh, "Wanderer Crest", "漫游者纹章"),
+                "Warrior" => MapLocale.T(zh, "Beast Crest", "野兽纹章"),
+                "Witch" => MapLocale.T(zh, "Witch Crest", "巫师纹章"),
+                "Toolmaster" => MapLocale.T(zh, "Architect Crest", "建筑师纹章"),
+                "Spell" => MapLocale.T(zh, "Shaman Crest", "萨满纹章"),
+                "Seafarer" => MapLocale.T(zh, "Seafarer Crest", "航海者纹章"),
+                _ => null,
+            };
         }
 
         public bool TryGetHeroMapPos(out float mx, out float my, out RoomRecord curRoom)

@@ -13,14 +13,19 @@ namespace SilksongCollectibleMap
     {
         private static readonly HashSet<string> AbilityPdFields = new HashSet<string>(StringComparer.Ordinal)
         {
+            "hasNeedleThrow",
             "hasDash",
+            "hasThreadSphere",
             "hasWalljump",
+            "hasSilkCharge",
             "hasDoubleJump",
             "hasSuperJump",
             "hasBrolly",
             "hasHarpoonDash",
             "hasNeedolin",
             "hasChargeSlash",
+            "hasSilkBomb",
+            "hasParry",
             "HasMelodyArchitect",
             "HasMelodyConductor",
             "HasMelodyLibrarian",
@@ -28,12 +33,61 @@ namespace SilksongCollectibleMap
             "uncagedGiantFlea",
         };
 
+        /// <summary>
+        /// Maps GlobalEnums.WeaverSpireAbility enum integer values stored on Shrine Weaver Ability FSMs
+        /// to their corresponding PlayerData boolean unlock fields.
+        /// </summary>
+        internal static bool TryMapWeaverSpireAbility(int enumValue, out string pdField)
+        {
+            pdField = enumValue switch
+            {
+                0 => "hasNeedleThrow",
+                1 => "hasDash",
+                2 => "hasThreadSphere",
+                3 => "hasWalljump",
+                4 => "hasSilkCharge",
+                5 => "hasHarpoonDash",
+                6 => "hasNeedolin",
+                7 => "hasSuperJump",
+                8 => "hasSilkBomb",
+                _ => null,
+            };
+            return pdField != null;
+        }
+
+        /// <summary>
+        /// Maps GlobalEnums.CrestType enum integer values stored on Crest Get Shrine FSMs
+        /// to their ToolCrest ScriptableObject asset names (used by ToolItemManager.GetCrestByName).
+        /// </summary>
+        internal static bool TryMapCrestType(int enumValue, out string crestName)
+        {
+            crestName = enumValue switch
+            {
+                0 => "Hunter",
+                1 => "Reaper",
+                2 => "Wanderer",
+                3 => "Warrior",
+                4 => "Witch",
+                5 => "Toolmaster",
+                6 => "Spell",
+                7 => "Cloakless",
+                8 => "Seafarer",
+                _ => null,
+            };
+            return crestName != null;
+        }
+
         private static readonly HashSet<string> CollectibleMonoClasses = new HashSet<string>(StringComparer.Ordinal)
         {
             "PersistentBoolItem",
             "PersistentIntItem",
             "TestGameObjectActivator",
             "DeactivatePlayerDataTest",
+            "PlayerDataTestResponse",
+            "DeactivateIfPlayerdataTrue",
+            "DeactivateIfPlayerdataFalse",
+            "ActivateIfPlayerdataTrue",
+            "ActivateIfPlayerdataFalse",
             "CollectableItemPickup",
             "SavedItemTrackerMarker",
             "TreasureTrackerItemProxy",
@@ -258,6 +312,60 @@ namespace SilksongCollectibleMap
 
             if (cleanGroups.Count == 0) return null;
             return new ConditionRecord { Negate = negate, Groups = cleanGroups };
+        }
+
+        private static ConditionRecord MakeSingleBoolCond(string boolName, bool expectedVal)
+        {
+            if (string.IsNullOrEmpty(boolName)) return null;
+            return new ConditionRecord
+            {
+                Negate = false,
+                Groups = new List<List<PdTestRecord>>
+                {
+                    new List<PdTestRecord>
+                    {
+                        new PdTestRecord { Field = boolName, Type = 0, BoolVal = expectedVal },
+                    },
+                },
+            };
+        }
+
+        private static void ExtractPlayerDataTestResponseConds(
+            AssetTypeValueField bf,
+            Dictionary<long, GoInfo> gos,
+            Action<long, ConditionRecord> addGoCond)
+        {
+            var pd = bf["test"];
+            void ProcessUnityEvent(string eventFieldName, bool isFulfilled)
+            {
+                var calls = bf[eventFieldName]["m_PersistentCalls"]["m_Calls"]["Array"];
+                if (calls.IsDummy) return;
+                for (int i = 0; i < calls.Children.Count; i++)
+                {
+                    var call = calls[i];
+                    if (call["m_CallState"].AsInt == 0) continue;
+                    if (!string.Equals(call["m_MethodName"].AsString, "SetActive", StringComparison.Ordinal))
+                        continue;
+
+                    long targetGo = call["m_Target"]["m_PathID"].AsLong;
+                    if (targetGo == 0) continue;
+
+                    bool setActiveVal = call["m_Arguments"]["m_BoolArgument"].AsBool;
+                    if (!setActiveVal)
+                    {
+                        // Deactivating on IsFullfilled means active only when !test; deactivating on IsNotFulfilled means active only when test.
+                        addGoCond(targetGo, SimplifyPdTest(pd, negate: isFulfilled));
+                    }
+                    else if (gos.TryGetValue(targetGo, out var tgo) && !tgo.Active)
+                    {
+                        // Activating an initially inactive GO gates it on the event's condition.
+                        addGoCond(targetGo, SimplifyPdTest(pd, negate: !isFulfilled));
+                    }
+                }
+            }
+
+            ProcessUnityEvent("IsFullfilled", isFulfilled: true);
+            ProcessUnityEvent("IsNotFulfilled", isFulfilled: false);
         }
 
         internal static string ClassifyCollectible(string itemName, string itemCls, string goName, string sourceKind)
@@ -497,7 +605,7 @@ namespace SilksongCollectibleMap
                 list.Add(rec);
             }
 
-            // Build ancestor conditions from TestGameObjectActivator / DeactivatePlayerDataTest
+            // Build ancestor conditions from TestGameObjectActivator / DeactivatePlayerDataTest / PlayerDataTestResponse / *IfPlayerdata*
             var goConds = new Dictionary<long, List<ConditionRecord>>();
             void AddGoCond(long targetGo, ConditionRecord c)
             {
@@ -523,6 +631,27 @@ namespace SilksongCollectibleMap
                 else if (rec.ClassName == "DeactivatePlayerDataTest")
                 {
                     AddGoCond(rec.GoPid, SimplifyPdTest(rec.BaseField["test"], negate: true));
+                }
+                else if (rec.ClassName == "PlayerDataTestResponse")
+                {
+                    ExtractPlayerDataTestResponseConds(rec.BaseField, gos, AddGoCond);
+                }
+                else if (rec.ClassName == "DeactivateIfPlayerdataTrue" || rec.ClassName == "DeactivateIfPlayerdataFalse")
+                {
+                    long targetGo = rec.BaseField["objectToDeactivate"]["m_PathID"].AsLong;
+                    if (targetGo == 0) targetGo = rec.GoPid;
+                    bool expectedVal = rec.ClassName == "DeactivateIfPlayerdataFalse";
+                    AddGoCond(targetGo, MakeSingleBoolCond(rec.BaseField["boolName"].AsString, expectedVal));
+                }
+                else if (rec.ClassName == "ActivateIfPlayerdataTrue" || rec.ClassName == "ActivateIfPlayerdataFalse")
+                {
+                    long targetGo = rec.BaseField["objectToActivate"]["m_PathID"].AsLong;
+                    if (targetGo == 0) targetGo = rec.GoPid;
+                    if (gos.TryGetValue(targetGo, out var tgo) && !tgo.Active)
+                    {
+                        bool expectedVal = rec.ClassName == "ActivateIfPlayerdataTrue";
+                        AddGoCond(targetGo, MakeSingleBoolCond(rec.BaseField["boolName"].AsString, expectedVal));
+                    }
                 }
             }
 
@@ -713,12 +842,35 @@ namespace SilksongCollectibleMap
                     {
                         var fsmStrs = new HashSet<string>(StringComparer.Ordinal);
                         string crestName = null;
+                        string enumPdField = null;
                         foreach (var finfo in fsmInfos)
                         {
                             var fbf = am.GetBaseField(af, finfo);
                             if (fbf == null) continue;
                             ExtractFsmStrings(fbf, fsmStrs);
-                            var objVars = fbf["fsm"]["variables"]["objectVariables"]["Array"];
+
+                            var vars = fbf["fsm"]["variables"];
+                            var enumVars = vars["enumVariables"]["Array"];
+                            if (!enumVars.IsDummy)
+                            {
+                                for (int k = 0; k < enumVars.Children.Count; k++)
+                                {
+                                    string enumType = enumVars[k]["enumName"].AsString ?? "";
+                                    int intVal = enumVars[k]["intValue"].AsInt;
+                                    if (enumType.Contains("WeaverSpireAbility", StringComparison.OrdinalIgnoreCase)
+                                        && TryMapWeaverSpireAbility(intVal, out var mappedPd))
+                                    {
+                                        enumPdField = mappedPd;
+                                    }
+                                    else if (enumType.Contains("CrestType", StringComparison.OrdinalIgnoreCase)
+                                        && TryMapCrestType(intVal, out var mappedCrest))
+                                    {
+                                        crestName = mappedCrest;
+                                    }
+                                }
+                            }
+
+                            var objVars = vars["objectVariables"]["Array"];
                             if (!objVars.IsDummy)
                             {
                                 for (int k = 0; k < objVars.Children.Count; k++)
@@ -737,6 +889,11 @@ namespace SilksongCollectibleMap
                             label = crestName;
                             track = new TrackRecord { Kind = "savedItem", ItemName = crestName };
                         }
+                        else if (!string.IsNullOrEmpty(enumPdField))
+                        {
+                            label = enumPdField;
+                            track = new TrackRecord { Kind = "pdBool", Field = enumPdField };
+                        }
                         else
                         {
                             string matchedPd = AbilityPdFields.FirstOrDefault(f => fsmStrs.Contains(f));
@@ -749,7 +906,7 @@ namespace SilksongCollectibleMap
                     }
 
                     if (track == null) continue;
-                    string dedup = $"shrine|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}|{label}";
+                    string dedup = $"shrine|{label}";
                     if (!seenKeys.Add(dedup)) continue;
 
                     room.Collectibles.Add(new RawCollectibleItem
