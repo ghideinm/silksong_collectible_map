@@ -28,7 +28,6 @@ namespace SilksongCollectibleMap
         // --- 01. General & Language ---
         private ConfigEntry<UiLanguageMode> _uiLanguage;
         private ConfigEntry<UiLanguageMode> _f1ConfigLanguage;
-        private ConfigEntry<bool> _enableRealTerrain;
         private ConfigEntry<bool> _replaceQuickMap;
         private ConfigEntry<bool> _showMinimap;
         private ConfigEntry<KeyboardShortcut> _toggleMinimapKey;
@@ -121,6 +120,7 @@ namespace SilksongCollectibleMap
         private bool _quickMapOpen;
         private float _mapOpenedTime;
         private float _zoomInSuppressUntil;
+        private float _quickMapSuppressUntil;
         private float _zoomOutFadeEndTime;
         private const float ZoomOutFadeDuration = 0.22f;
         private bool _hasSavedCamera;
@@ -402,11 +402,19 @@ namespace SilksongCollectibleMap
                 _nextRefreshTime = Time.unscaledTime + (_fullMapOpen ? 0.35f : 0.65f);
             }
 
-            // Full Map controller + keyboard navigation
+            // Full Map controller + keyboard navigation (paused while F1 ConfigurationManager is open!)
             if (IsShowingFullRealMap())
             {
                 SyncVanillaSuppression();
-                HandleFullMapControls();
+                if (!MapLocale.IsConfigManagerOpen())
+                {
+                    HandleFullMapControls();
+                }
+                else
+                {
+                    _pendingControlTeleport = false;
+                    _pendingControlWaypoint = false;
+                }
             }
             else
             {
@@ -477,14 +485,14 @@ namespace SilksongCollectibleMap
         }
 
         private bool IsShowingFullRealMap() =>
-            _fullMapOpen && IsVanillaMapZoomedIn() && _enableRealTerrain.Value && _assets != null && _assets.IsLoaded;
+            _fullMapOpen && IsVanillaMapZoomedIn() && _assets != null && _assets.IsLoaded;
 
         private bool IsFadingOutFullRealMap() =>
-            _fullMapOpen && !IsVanillaMapZoomedIn() && _enableRealTerrain.Value
+            _fullMapOpen && !IsVanillaMapZoomedIn()
             && _assets != null && _assets.IsLoaded && Time.unscaledTime < _zoomOutFadeEndTime;
 
         private bool IsShowingQuickRealMap() =>
-            _quickMapOpen && !_fullMapOpen && _enableRealTerrain.Value && _replaceQuickMap.Value && _assets != null && _assets.IsLoaded;
+            _quickMapOpen && !_fullMapOpen && _replaceQuickMap.Value && _assets != null && _assets.IsLoaded;
 
         private bool IsGameplayForMinimap()
         {
@@ -546,7 +554,21 @@ namespace SilksongCollectibleMap
                 // Suppress AFTER ZoomInRoutine coroutines run (Update -> Coroutines -> LateUpdate -> Render) for 0-frame vanilla flash!
                 SyncVanillaSuppression();
                 Rect borderRect = GetNativeInventoryBorderRect();
-                HandleFullMapMousePanAndZoom(borderRect, out Vector2 cursorLocalGui, out bool clickedOnMap, out bool rightClickedOnMap);
+                Vector2 cursorLocalGui;
+                bool clickedOnMap = false;
+                bool rightClickedOnMap = false;
+                if (f1Open)
+                {
+                    _dragging = false;
+                    cursorLocalGui = new Vector2(-9999f, -9999f);
+                }
+                else
+                {
+                    HandleFullMapMousePanAndZoom(borderRect, out cursorLocalGui, out clickedOnMap, out rightClickedOnMap);
+                }
+
+                bool markerMenuActive = IsVanillaMarkerMenuActive();
+                if (markerMenuActive) _usingMouseCursor = false;
 
                 var renderParams = new FullMapRenderParams
                 {
@@ -583,6 +605,7 @@ namespace SilksongCollectibleMap
                     WaypointMy = _waypointMy,
                     FadeMultiplier = 1f,
                     Interactive = true,
+                    MarkerMenuActive = markerMenuActive,
                 };
 
                 _nativeCanvas.RenderFullMap(in renderParams, out FullMapFrameResult frameRes);
@@ -591,6 +614,18 @@ namespace SilksongCollectibleMap
                 _hoveredRoom = frameRes.HoveredRoom;
                 _hoveredWorldMx = frameRes.HoveredWorldMx;
                 _hoveredWorldMy = frameRes.HoveredWorldMy;
+
+                // While vanilla MapMarkerMenu is open on top of our real-terrain map:
+                // sync hover state so vanilla's prompt flips between 放置 / 移除, and pause mod teleport/waypoint!
+                if (markerMenuActive)
+                {
+                    if (GameReflection.InvMapMarkerMenu?.GetValue(_activeInvMgr) is MapMarkerMenu activeMm && activeMm != null)
+                        SyncVanillaMarkerHoverState(activeMm);
+                    _pendingControlTeleport = false;
+                    _pendingControlWaypoint = false;
+                    clickedOnMap = false;
+                    rightClickedOnMap = false;
+                }
 
                 // Right-click OR Controller R3 (Taunt) / B custom waypoint placement / toggle
                 bool wantWaypoint = rightClickedOnMap || _pendingControlWaypoint;

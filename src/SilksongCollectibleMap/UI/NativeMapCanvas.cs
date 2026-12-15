@@ -43,6 +43,7 @@ namespace SilksongCollectibleMap
         public float WaypointMy;
         public float FadeMultiplier; // 1.0 normally; 1..0 during smooth ZoomOut cross-fade
         public bool Interactive;     // false during ZoomOut fade-out (hides hover card)
+        public bool MarkerMenuActive; // true while vanilla MapMarkerMenu is open (hides mod crosshair & hover card)
     }
 
     public struct MinimapRenderParams

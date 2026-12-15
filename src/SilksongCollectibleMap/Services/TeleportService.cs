@@ -268,6 +268,14 @@ namespace SilksongCollectibleMap
                         GameReflection.InvIsZoomed?.SetValue(mgr, false);
                         if (GameReflection.InvGameMap?.GetValue(mgr) is GameMap gmap && gmap != null)
                             GameReflection.GameMapSetIsZoomed?.Invoke(gmap, new object[] { false });
+                        if (GameReflection.InvWideMap?.GetValue(mgr) is InventoryWideMap wm && wm != null)
+                        {
+                            if (!wm.gameObject.activeSelf) wm.gameObject.SetActive(true);
+                            if (GameReflection.WideMapFadeGroup?.GetValue(wm) is TeamCherry.NestedFadeGroup.NestedFadeGroupBase wfg && wfg != null)
+                                wfg.AlphaSelf = 1f;
+                        }
+                        if (GameReflection.InvSceneMapFade?.GetValue(mgr) is TeamCherry.NestedFadeGroup.NestedFadeGroupBase sfg && sfg != null)
+                            sfg.AlphaSelf = 0f;
                         if (mgr.gameObject.activeInHierarchy)
                             GameReflection.InvLockedZoomUndo?.Invoke(mgr, null);
                         GameReflection.InvItemMgrActionsBlocked?.SetValue(mgr, false);

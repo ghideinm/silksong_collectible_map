@@ -264,7 +264,8 @@ namespace SilksongCollectibleMap
                     sz *= (1f + pulseWave * 0.14f);
 
                 float dist = Vector2.Distance(cursorVp, new Vector2(vx, vy));
-                if (dist < bestDist)
+                bool eligibleForHover = !p.MarkerMenuActive || pin.IsPlayerMarker;
+                if (eligibleForHover && dist < bestDist)
                 {
                     bestDist = dist;
                     result.HoveredPin = pin;
@@ -323,7 +324,7 @@ namespace SilksongCollectibleMap
 
             // Check hover hit-testing against Death Cocoon (so player can inspect rosaries inside cocoon & warp if enabled!)
             bool hasCocoon = p.Tracker.TryGetCocoonTarget(p.IsChineseUi, p.ShowTechnicalSceneIds, out var cocoonPin);
-            if (p.Interactive && hasCocoon)
+            if (p.Interactive && !p.MarkerMenuActive && hasCocoon)
             {
                 float cvx = (cocoonPin.Mx - p.CamX) * effZoom;
                 float cvy = (p.CamY - cocoonPin.My) * effZoom;
@@ -374,8 +375,8 @@ namespace SilksongCollectibleMap
             }
             HideUnusedEdgeIndicators(_fullViewport, edgeUsed);
 
-            // Hover ring
-            if (p.Interactive && result.HasHoveredPin)
+            // Hover ring (hidden while vanilla MapMarkerMenu is active so only native diamond reticle shows)
+            if (p.Interactive && !p.MarkerMenuActive && result.HasHoveredPin)
             {
                 float hs = iconBase * 1.54f;
                 bool canTp = result.HoveredPin.IsBench ? p.AllowBenchTp : p.AllowIconTp;
@@ -393,7 +394,7 @@ namespace SilksongCollectibleMap
             UpdateWaypointMarker(_fullViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.CamX, p.CamY, effZoom, 18f * s, 1f, clampEdgeArrow: true, animatePulse: true);
             UpdateHeroAndCocoon(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, 18f * s, 1f, pulseHornet: false);
 
-            bool showCross = p.Interactive && !p.UsingMouseCursor;
+            bool showCross = p.Interactive && !p.UsingMouseCursor && !p.MarkerMenuActive;
             if (_fullViewport.CrosshairH.gameObject.activeSelf != showCross) _fullViewport.CrosshairH.gameObject.SetActive(showCross);
             if (_fullViewport.CrosshairV.gameObject.activeSelf != showCross) _fullViewport.CrosshairV.gameObject.SetActive(showCross);
             if (showCross)
@@ -434,8 +435,8 @@ namespace SilksongCollectibleMap
                 _hoveredRoomText.gameObject.SetActive(false);
             }
 
-            // 6. Real-Render Hover Preview Card (Full / Compact / Off)
-            if (p.Interactive && result.HasHoveredPin && p.HoverMode != HoverPreviewMode.Off)
+            // 6. Real-Render Hover Preview Card (Full / Compact / Off; hidden while vanilla MapMarkerMenu is open)
+            if (p.Interactive && !p.MarkerMenuActive && result.HasHoveredPin && p.HoverMode != HoverPreviewMode.Off)
             {
                 UpdateHoverCard(vpCanvasPos, vpW, vpH, s, result.HoveredPin, in p);
             }

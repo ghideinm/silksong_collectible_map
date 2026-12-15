@@ -25,7 +25,12 @@ namespace SilksongCollectibleMap
             try
             {
                 if (GameReflection.GameMapTryOpenQuick != null)
-                    _harmony.Patch(GameReflection.GameMapTryOpenQuick, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_TryOpenQuickMap)));
+                {
+                    _harmony.Patch(
+                        GameReflection.GameMapTryOpenQuick,
+                        prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_PrepareQuickMap)),
+                        postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_TryOpenQuickMap)));
+                }
 
                 if (GameReflection.GameMapCloseQuick != null)
                     _harmony.Patch(GameReflection.GameMapCloseQuick, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_CloseQuickMap)));
@@ -56,6 +61,9 @@ namespace SilksongCollectibleMap
                 if (GameReflection.InvZoomOut != null)
                     _harmony.Patch(GameReflection.InvZoomOut, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ZoomOut)));
 
+                if (GameReflection.InvSetMarkerZoom != null)
+                    _harmony.Patch(GameReflection.InvSetMarkerZoom, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_SkipVanillaMarkerZoom)));
+
                 // Block directional nav ONLY when zoomed into our real-terrain map (WideMap overview keeps full vanilla navigation!)
                 if (GameReflection.InvMoveSelection != null)
                     _harmony.Patch(GameReflection.InvMoveSelection, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
@@ -65,6 +73,27 @@ namespace SilksongCollectibleMap
 
                 if (GameReflection.InvSuperButtonSelected != null)
                     _harmony.Patch(GameReflection.InvSuperButtonSelected, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
+
+                if (GameReflection.InvItemExtraButtonSelected != null)
+                    _harmony.Patch(GameReflection.InvItemExtraButtonSelected, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapButton)));
+
+                // Reuse vanilla MapMarkerMenu UI natively on top of our real-terrain map!
+                if (GameReflection.MapMarkerMenuOpen != null)
+                {
+                    _harmony.Patch(
+                        GameReflection.MapMarkerMenuOpen,
+                        prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_MapMarkerMenuOpen)),
+                        postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_MapMarkerMenuOpen)));
+                }
+
+                if (GameReflection.MapMarkerMenuPanMap != null)
+                    _harmony.Patch(GameReflection.MapMarkerMenuPanMap, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_MapMarkerMenuPanMap)));
+
+                if (GameReflection.MapMarkerMenuPlaceMarker != null)
+                    _harmony.Patch(GameReflection.MapMarkerMenuPlaceMarker, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_MapMarkerMenuPlaceMarker)));
+
+                if (GameReflection.MapMarkerMenuRemoveMarker != null)
+                    _harmony.Patch(GameReflection.MapMarkerMenuRemoveMarker, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_MapMarkerMenuRemoveMarker)));
 
                 if (GameReflection.PaneListOnOpening != null)
                     _harmony.Patch(GameReflection.PaneListOnOpening, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_OpeningInventory)));
@@ -96,6 +125,180 @@ namespace SilksongCollectibleMap
             return true;
         }
 
+        private static bool Prefix_BlockInvMapButton(InventoryItemManager __instance, ref bool __result)
+        {
+            if (Instance != null && __instance is InventoryMapManager && Instance.IsShowingFullRealMap())
+            {
+                __result = true;
+                return false;
+            }
+            return true;
+        }
+
+        internal bool IsVanillaMarkerMenuActive()
+        {
+            if (_activeInvMgr == null) return false;
+            if (GameReflection.InvMapMarkerMenu?.GetValue(_activeInvMgr) is MapMarkerMenu mm && mm != null)
+            {
+                if (GameReflection.MapMarkerMenuInPlacement?.GetValue(mm) is bool inPlace && inPlace)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool Prefix_SkipVanillaMarkerZoom()
+        {
+            return Instance == null || !Instance.IsShowingFullRealMap();
+        }
+
+        private static bool Prefix_MapMarkerMenuOpen(MapMarkerMenu __instance)
+        {
+            if (Instance != null && Instance.IsShowingFullRealMap())
+            {
+                // If user pressed Z/Submit specifically to teleport to a hovered bench/collectible, skip opening marker menu
+                if (Instance._hasHoveredPin && !Instance._hoveredPin.IsPlayerMarker)
+                {
+                    bool canTp = Instance._hoveredPin.IsBench ? Instance._allowBenchTeleport.Value : Instance._allowIconTeleport.Value;
+                    if (canTp)
+                    {
+                        Instance.ForceExitVanillaMarkerSubmenu(__instance);
+                        return false;
+                    }
+                }
+                // Cancel any pending teleport on this frame since we're opening vanilla MapMarkerMenu
+                Instance._pendingControlTeleport = false;
+            }
+            return true;
+        }
+
+        private static void Postfix_MapMarkerMenuOpen(MapMarkerMenu __instance)
+        {
+            if (Instance == null || !Instance.IsShowingFullRealMap() || __instance == null) return;
+            // Keep vanilla's white diamond placementCursor centered over our real-terrain reticle
+            Instance._usingMouseCursor = false;
+            if (GameReflection.MapMarkerMenuPlacementCursor?.GetValue(__instance) is GameObject pc && pc != null
+                && GameReflection.MapMarkerMenuPlacementCursorOrigin?.GetValue(__instance) is Vector3 orig)
+            {
+                pc.transform.localPosition = orig;
+            }
+            Instance.SyncVanillaMarkerHoverState(__instance);
+        }
+
+        private static bool Prefix_MapMarkerMenuPanMap(ref bool __result)
+        {
+            if (Instance != null && Instance.IsShowingFullRealMap())
+            {
+                // Let our real-terrain camera handle smooth panning while keeping vanilla's diamond reticle centered
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool Prefix_MapMarkerMenuPlaceMarker(MapMarkerMenu __instance)
+        {
+            if (Instance != null && Instance.IsShowingFullRealMap())
+            {
+                Instance.HandleVanillaMarkerPlaceOrRemove(__instance, forceRemove: false);
+                return false;
+            }
+            return true;
+        }
+
+        private static bool Prefix_MapMarkerMenuRemoveMarker(MapMarkerMenu __instance)
+        {
+            if (Instance != null && Instance.IsShowingFullRealMap())
+            {
+                Instance.HandleVanillaMarkerPlaceOrRemove(__instance, forceRemove: true);
+                return false;
+            }
+            return true;
+        }
+
+        internal void SyncVanillaMarkerHoverState(MapMarkerMenu menu)
+        {
+            if (menu == null) return;
+            try
+            {
+                bool hoveringMarker = _hasHoveredPin && _hoveredPin.IsPlayerMarker;
+                if (hoveringMarker)
+                    GameReflection.MapMarkerMenuIsColliding?.Invoke(menu, null);
+                else
+                    GameReflection.MapMarkerMenuIsNotColliding?.Invoke(menu, null);
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogDebug($"[真实地形地图] 同步原版图钉悬停状态异常: {ex.Message}");
+            }
+        }
+
+        private void HandleVanillaMarkerPlaceOrRemove(MapMarkerMenu menu, bool forceRemove)
+        {
+            if (menu == null) return;
+            var pd = PlayerData.instance;
+            GameMap gm = (_activeInvMgr != null ? InvGameMapField?.GetValue(_activeInvMgr) as GameMap : null)
+                ?? (GameManager.instance != null && GameManager.instance.gameMap != null
+                    ? GameManager.instance.gameMap.GetComponent<GameMap>()
+                    : null);
+            if (pd == null || gm == null) return;
+
+            var audio = GameReflection.MapMarkerMenuAudioSource?.GetValue(menu) as AudioSource;
+
+            if (forceRemove || (_hasHoveredPin && _hoveredPin.IsPlayerMarker))
+            {
+                if (_hasHoveredPin && _hoveredPin.IsPlayerMarker
+                    && _tracker.TryRemoveNativeMarker(gm, pd, _hoveredPin.MarkerColorIndex, _hoveredPin.MarkerListIndex))
+                {
+                    Logger?.LogInfo($"[真实地形地图] 原版图钉移除成功: color={_hoveredPin.MarkerColorIndex}, idx={_hoveredPin.MarkerListIndex}");
+                    if (audio != null && GameReflection.MapMarkerMenuRemoveClip?.GetValue(menu) is AudioClip rc && rc != null)
+                        audio.PlayOneShot(rc);
+                    GameReflection.MapMarkerMenuUpdateAmounts?.Invoke(menu, null);
+                    RefreshGameStateNow();
+                    GameReflection.MapMarkerMenuIsNotColliding?.Invoke(menu, null);
+                }
+                else
+                {
+                    Logger?.LogInfo($"[真实地形地图] 原版图钉移除未命中: forceRemove={forceRemove}, hasHoveredPin={_hasHoveredPin}, isPlayerMarker={_hoveredPin.IsPlayerMarker}");
+                }
+                return;
+            }
+
+            int colorIdx = GameReflection.MapMarkerMenuSelectedIndex?.GetValue(menu) is int idx ? idx : 0;
+            if (_hoveredRoom != null && _tracker.TryPlaceNativeMarker(gm, pd, colorIdx, _hoveredRoom, _hoveredWorldMx, _hoveredWorldMy, out int spareLeft))
+            {
+                Logger?.LogInfo($"[真实地形地图] 原版图钉放置成功: color={colorIdx}, room={_hoveredRoom.RawScene}, spare={spareLeft}");
+                if (audio != null && GameReflection.MapMarkerMenuPlaceClip?.GetValue(menu) is AudioClip pc && pc != null)
+                    audio.PlayOneShot(pc);
+                GameReflection.MapMarkerMenuUpdateAmounts?.Invoke(menu, null);
+                RefreshGameStateNow();
+                GameReflection.MapMarkerMenuIsColliding?.Invoke(menu, null);
+            }
+            else
+            {
+                Logger?.LogInfo($"[真实地形地图] 原版图钉放置跳过: color={colorIdx}, hoveredRoom={_hoveredRoom?.RawScene ?? "null"}");
+            }
+        }
+
+        private void ForceExitVanillaMarkerSubmenu(MapMarkerMenu menu)
+        {
+            try
+            {
+                if (menu != null && GameReflection.MapMarkerMenuInPlacement?.GetValue(menu) is bool inPlace && inPlace)
+                    GameReflection.MapMarkerMenuClose?.Invoke(menu, null);
+
+                if (_activeInvMgr != null && GameReflection.InvControlFsm?.GetValue(_activeInvMgr) is PlayMakerFSM fsm && fsm != null)
+                {
+                    string state = fsm.ActiveStateName ?? "";
+                    if (state.Contains("Marker", StringComparison.OrdinalIgnoreCase))
+                        fsm.SendEvent("MARKER MENU CLOSED");
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogDebug($"[真实地形地图] 退出原版图钉子菜单异常: {ex.Message}");
+            }
+        }
+
         private static void Postfix_OpeningInventory()
         {
             if (Instance != null) Instance._anyInventoryOpen = true;
@@ -106,10 +309,17 @@ namespace SilksongCollectibleMap
             if (Instance != null) Instance._anyInventoryOpen = false;
         }
 
+        private static void Prefix_PrepareQuickMap(GameMap __instance)
+        {
+            Instance?.OnBeforeQuickMapOpen(__instance);
+        }
+
         private static void Postfix_TryOpenQuickMap(GameMap __instance, bool __result)
         {
             if (__result && Instance != null)
                 Instance.OnQuickMapOpened(__instance);
+            else if (!__result && Instance != null && !Instance._quickMapOpen)
+                Instance.RestoreVanillaQuickRenderers();
         }
 
         private static void Postfix_CloseQuickMap()
@@ -172,13 +382,32 @@ namespace SilksongCollectibleMap
 
             if (!_rememberMapCamera.Value || !_hasSavedCamera)
                 CenterCameraOnHero(keepZoom: false, defaultZoom: 1.5f);
+            // Close vanilla MapMarkerMenu ONLY if it was genuinely left open in placement mode
+            if (GameReflection.InvMapMarkerMenu?.GetValue(mgr) is MapMarkerMenu mm && mm != null
+                && GameReflection.MapMarkerMenuInPlacement?.GetValue(mm) is bool inPlace && inPlace)
+            {
+                ForceExitVanillaMarkerSubmenu(mm);
+            }
+
+            // Safety net: if opening onto WideMap after a teleport interrupted ZoomOutRoutine, ensure WideMap fadeGroup is visible.
+            if (!IsVanillaMapZoomedIn() && InvWideMapField?.GetValue(mgr) is InventoryWideMap wm && wm != null)
+            {
+                if (!wm.gameObject.activeSelf) wm.gameObject.SetActive(true);
+                if (GameReflection.WideMapFadeGroup?.GetValue(wm) is TeamCherry.NestedFadeGroup.NestedFadeGroupBase wfg && wfg != null && wfg.AlphaSelf < 0.05f)
+                    wfg.AlphaSelf = 1f;
+            }
+            else if (IsShowingFullRealMap() && InvGameMapField?.GetValue(mgr) is Component gmComp && gmComp != null)
+            {
+                HideActiveSubtree(gmComp);
+            }
+
             RefreshGameStateNow();
             SyncVanillaSuppression();
         }
 
         private void OnBeforeVanillaMapZoomIn(InventoryMapManager mgr)
         {
-            if (!_enableRealTerrain.Value || _assets == null || !_assets.IsLoaded) return;
+            if (_assets == null || !_assets.IsLoaded) return;
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
@@ -186,13 +415,16 @@ namespace SilksongCollectibleMap
             _vanillaRootsCollected = false;
             _cachedVanillaMapRoots.Clear();
 
-            // Immediately silence mapCamera & Game Map Quads BEFORE ZoomIn / ZoomInRoutine renders frame 0!
+            // Immediately silence mapCamera, GameMap & Game Map Quads BEFORE ZoomIn / ZoomInRoutine renders frame 0!
+            // NOTE: Do NOT zero sceneMapFade.AlphaSelf here because NativeMapCanvas reads sceneMapFade.AlphaSelf to drive its own smooth fade-in!
             var cam = InvMapCameraField?.GetValue(mgr) as Camera;
             if (cam != null && cam.enabled)
             {
                 _hiddenMapCamera = cam;
                 cam.enabled = false;
             }
+            if (InvGameMapField?.GetValue(mgr) is Component gmComp && gmComp != null)
+                HideActiveSubtree(gmComp);
             var hudCam = GameCameras.instance != null ? GameCameras.instance.hudCamera : null;
             var quads = hudCam != null ? hudCam.transform.Find("In-game/Game Map Quads") : null;
             if (quads != null) HideActiveSubtree(quads);
@@ -226,6 +458,13 @@ namespace SilksongCollectibleMap
                 CenterCameraOnHero(keepZoom: false, defaultZoom: 1.55f);
             }
 
+            // Close vanilla MapMarkerMenu ONLY if it was genuinely left open in placement mode
+            if (GameReflection.InvMapMarkerMenu?.GetValue(mgr) is MapMarkerMenu mm && mm != null
+                && GameReflection.MapMarkerMenuInPlacement?.GetValue(mm) is bool inPlace && inPlace)
+            {
+                ForceExitVanillaMarkerSubmenu(mm);
+            }
+
             RefreshGameStateNow();
             SyncVanillaSuppression();
         }
@@ -235,7 +474,7 @@ namespace SilksongCollectibleMap
             if (_activeInvMgr == mgr || mgr == null)
             {
                 _dragging = false;
-                if (_enableRealTerrain.Value && _assets != null && _assets.IsLoaded)
+                if (_assets != null && _assets.IsLoaded)
                 {
                     // Restore vanilla WideMap immediately so it fades in cleanly beneath our smooth 0.22s real-terrain fade-out!
                     RestoreWideMapVisualsOnly();
@@ -325,15 +564,49 @@ namespace SilksongCollectibleMap
             }
         }
 
+        private void OnBeforeQuickMapOpen(GameMap gm)
+        {
+            if (!_replaceQuickMap.Value || _assets == null || !_assets.IsLoaded || gm == null)
+                return;
+            SuppressQuickMapRenderers(gm);
+        }
+
         private void OnQuickMapOpened(GameMap gm)
         {
             _activeQuickGameMap = gm;
             _quickMapOpen = true;
             _mapOpenedTime = Time.unscaledTime;
+            _quickMapSuppressUntil = Time.unscaledTime + 0.55f;
             _nextRefreshTime = 0f;
 
             RefreshGameStateNow();
             SyncVanillaSuppression();
+        }
+
+        private void SuppressQuickMapRenderers(GameMap gm)
+        {
+            if (gm == null) return;
+            foreach (var r in gm.GetComponentsInChildren<Renderer>(false))
+            {
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy)
+                {
+                    r.enabled = false;
+                    _hiddenQuickRenderers.Add(r);
+                }
+            }
+            var hudCam = GameCameras.instance != null ? GameCameras.instance.hudCamera : null;
+            var quads = hudCam != null ? hudCam.transform.Find("In-game/Game Map Quads") : null;
+            if (quads != null)
+            {
+                foreach (var r in quads.GetComponentsInChildren<Renderer>(false))
+                {
+                    if (r != null && r.enabled && r.gameObject.activeInHierarchy)
+                    {
+                        r.enabled = false;
+                        _hiddenQuickRenderers.Add(r);
+                    }
+                }
+            }
         }
 
         private void OnQuickMapClosed()
@@ -470,29 +743,10 @@ namespace SilksongCollectibleMap
                 foreach (var r in _hiddenQuickRenderers)
                     if (r != null && r.enabled) r.enabled = false;
 
-                if (_hiddenQuickRenderers.Count == 0 || Time.frameCount % 20 == 0)
+                bool inQuickTransition = Time.unscaledTime < _quickMapSuppressUntil;
+                if (_hiddenQuickRenderers.Count == 0 || inQuickTransition || Time.frameCount % 20 == 0)
                 {
-                    foreach (var r in _activeQuickGameMap.GetComponentsInChildren<Renderer>(false))
-                    {
-                        if (r != null && r.enabled && r.gameObject.activeInHierarchy)
-                        {
-                            r.enabled = false;
-                            _hiddenQuickRenderers.Add(r);
-                        }
-                    }
-                    var hudCam = GameCameras.instance != null ? GameCameras.instance.hudCamera : null;
-                    var quads = hudCam != null ? hudCam.transform.Find("In-game/Game Map Quads") : null;
-                    if (quads != null)
-                    {
-                        foreach (var r in quads.GetComponentsInChildren<Renderer>(false))
-                        {
-                            if (r != null && r.enabled && r.gameObject.activeInHierarchy)
-                            {
-                                r.enabled = false;
-                                _hiddenQuickRenderers.Add(r);
-                            }
-                        }
-                    }
+                    SuppressQuickMapRenderers(_activeQuickGameMap);
                 }
             }
             else

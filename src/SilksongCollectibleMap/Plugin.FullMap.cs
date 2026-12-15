@@ -9,7 +9,8 @@ namespace SilksongCollectibleMap
             float dt = Mathf.Min(0.05f, Time.unscaledDeltaTime);
             var actions = InputHandler.Instance?.inputActions;
 
-            // Pan with Left Stick / D-Pad / WASD / Arrow Keys
+            // Pan with Left Stick / D-Pad / player-bound movement keys (MoveVector) + Arrow Keys fallback.
+            // Note: do NOT hardcode KeyCode.A/S/D/W here because default Silksong binds A=Cast/Cancel (Zoom Out) and S/D to skills.
             Vector2 move = Vector2.zero;
             if (actions != null)
             {
@@ -20,10 +21,13 @@ namespace SilksongCollectibleMap
                     _usingMouseCursor = false;
                 }
             }
-            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) move.x -= 1f;
-            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) move.x += 1f;
-            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) move.y += 1f;
-            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) move.y -= 1f;
+            if (move.sqrMagnitude <= 0.04f)
+            {
+                if (Input.GetKey(KeyCode.LeftArrow)) move.x -= 1f;
+                if (Input.GetKey(KeyCode.RightArrow)) move.x += 1f;
+                if (Input.GetKey(KeyCode.UpArrow)) move.y += 1f;
+                if (Input.GetKey(KeyCode.DownArrow)) move.y -= 1f;
+            }
 
             if (move.sqrMagnitude > 0.01f)
             {
@@ -55,8 +59,10 @@ namespace SilksongCollectibleMap
                 CenterCameraOnHero(keepZoom: true);
             }
 
-            // Full Controller + Keyboard quick toggles (zero conflict with Inventory FSM!)
-            if (Time.unscaledTime - _mapOpenedTime > 0.25f)
+            bool markerMenuActive = IsVanillaMarkerMenuActive();
+
+            // Full Controller + Keyboard quick toggles (paused while vanilla MapMarkerMenu is active so C/Dash switches marker color!)
+            if (!markerMenuActive && Time.unscaledTime - _mapOpenedTime > 0.25f)
             {
                 // Fog / Reveal Mode: G or Controller Attack (X / Square)
                 if (Input.GetKeyDown(KeyCode.G) || (actions != null && actions.Attack.WasPressed))
@@ -82,7 +88,7 @@ namespace SilksongCollectibleMap
             _camY = Mathf.Clamp(_camY, 0f, _assets.Index.ImgH);
 
             // Defer teleport trigger to LateUpdate right after same-frame hover hit-testing
-            if (Time.unscaledTime - _mapOpenedTime > 0.28f)
+            if (!markerMenuActive && Time.unscaledTime - _mapOpenedTime > 0.28f)
             {
                 bool wantTp = Input.GetKeyDown(KeyCode.T) || Input.GetKeyDown(KeyCode.Return);
                 if (!wantTp && actions != null && (actions.MenuSubmit.WasPressed || actions.Jump.WasPressed))

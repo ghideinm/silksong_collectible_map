@@ -21,6 +21,8 @@ namespace SilksongCollectibleMap
         internal static readonly FieldInfo? InvMapCamera = typeof(InventoryMapManager).GetField("mapCamera", AnyInstance);
         internal static readonly FieldInfo? InvGameMap = typeof(InventoryMapManager).GetField("gameMap", AnyInstance);
         internal static readonly FieldInfo? InvWideMap = typeof(InventoryMapManager).GetField("wideMap", AnyInstance);
+        internal static readonly FieldInfo? InvSceneMapFade = typeof(InventoryMapManager).GetField("sceneMapFade", AnyInstance);
+        internal static readonly FieldInfo? WideMapFadeGroup = typeof(InventoryWideMap).GetField("fadeGroup", AnyInstance);
         internal static readonly FieldInfo? InvSceneMap = typeof(InventoryMapManager).GetField("sceneMap", AnyInstance);
         internal static readonly FieldInfo? InvGameMapParent = typeof(InventoryMapManager).GetField("gameMapParent", AnyInstance);
         internal static readonly FieldInfo? InvWideMapParent = typeof(InventoryMapManager).GetField("wideMapParent", AnyInstance);
@@ -31,8 +33,9 @@ namespace SilksongCollectibleMap
         internal static readonly FieldInfo? InvPanArrowDown = typeof(InventoryMapManager).GetField("panArrowDown", AnyInstance);
         internal static readonly FieldInfo? InvPanArrowLeft = typeof(InventoryMapManager).GetField("panArrowLeft", AnyInstance);
         internal static readonly FieldInfo? InvPanArrowRight = typeof(InventoryMapManager).GetField("panArrowRight", AnyInstance);
+        internal static readonly FieldInfo? InvMapMarkerMenu = typeof(InventoryMapManager).GetField("mapMarkerMenu", AnyInstance);
 
-        // --- InventoryMapManager / InventoryPaneList / InventoryPaneInput methods ---
+        // --- InventoryMapManager / InventoryPaneList / InventoryPaneInput / MapMarkerMenu methods ---
         internal static readonly MethodInfo? InvOnPaneStart = typeof(InventoryMapManager).GetMethod("OnPaneStart", AnyInstance);
         internal static readonly MethodInfo? InvOnDisable = typeof(InventoryMapManager).GetMethod("OnDisable", AnyInstance);
         internal static readonly MethodInfo? InvZoomIn = typeof(InventoryMapManager).GetMethod(
@@ -43,9 +46,27 @@ namespace SilksongCollectibleMap
             null);
         internal static readonly MethodInfo? InvAutoZoomIn = typeof(InventoryMapManager).GetMethod("AutoZoomIn", AnyInstance);
         internal static readonly MethodInfo? InvZoomOut = typeof(InventoryMapManager).GetMethod("ZoomOut", AnyInstance);
+        internal static readonly MethodInfo? InvSetMarkerZoom = typeof(InventoryMapManager).GetMethod("SetMarkerZoom", AnyInstance);
         internal static readonly MethodInfo? InvMoveSelection = typeof(InventoryMapManager).GetMethod("MoveSelection", AnyInstance);
         internal static readonly MethodInfo? InvMoveSelectionPage = typeof(InventoryMapManager).GetMethod("MoveSelectionPage", AnyInstance);
         internal static readonly MethodInfo? InvSuperButtonSelected = typeof(InventoryMapManager).GetMethod("SuperButtonSelected", AnyInstance);
+        internal static readonly MethodInfo? InvItemSubmitButtonSelected = typeof(InventoryItemManager).GetMethod("SubmitButtonSelected", AnyInstance);
+        internal static readonly MethodInfo? InvItemExtraButtonSelected = typeof(InventoryItemManager).GetMethod("ExtraButtonSelected", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuOpen = typeof(MapMarkerMenu).GetMethod("Open", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuClose = typeof(MapMarkerMenu).GetMethod("Close", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuPanMap = typeof(MapMarkerMenu).GetMethod("PanMap", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuPlaceMarker = typeof(MapMarkerMenu).GetMethod("PlaceMarker", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuRemoveMarker = typeof(MapMarkerMenu).GetMethod("RemoveMarker", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuUpdateAmounts = typeof(MapMarkerMenu).GetMethod("UpdateAmounts", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuIsColliding = typeof(MapMarkerMenu).GetMethod("IsColliding", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuIsNotColliding = typeof(MapMarkerMenu).GetMethod("IsNotColliding", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerMenuInPlacement = typeof(MapMarkerMenu).GetField("inPlacementMode", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerMenuSelectedIndex = typeof(MapMarkerMenu).GetField("selectedIndex", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerMenuAudioSource = typeof(MapMarkerMenu).GetField("audioSource", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerMenuPlaceClip = typeof(MapMarkerMenu).GetField("placeClip", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerMenuRemoveClip = typeof(MapMarkerMenu).GetField("removeClip", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerMenuPlacementCursor = typeof(MapMarkerMenu).GetField("placementCursor", AnyInstance);
+        internal static readonly FieldInfo? MapMarkerMenuPlacementCursorOrigin = typeof(MapMarkerMenu).GetField("placementCursorOrigin", AnyInstance);
         internal static readonly MethodInfo? PaneListOnOpening = typeof(InventoryPaneList).GetMethod("OnOpeningInventory", AnyInstance);
         internal static readonly MethodInfo? PaneListOnClosing = typeof(InventoryPaneList).GetMethod("OnClosingInventory", AnyInstance);
         internal static readonly PropertyInfo? PaneListCloseBlocked = typeof(InventoryPaneList).GetProperty("CloseBlocked", AnyInstance);
@@ -61,6 +82,7 @@ namespace SilksongCollectibleMap
         internal static readonly MethodInfo? GameMapTryOpenQuick = typeof(GameMap).GetMethod("TryOpenQuickMap", AnyInstance);
         internal static readonly MethodInfo? GameMapCloseQuick = typeof(GameMap).GetMethod("CloseQuickMap", AnyInstance);
         internal static readonly MethodInfo? GameMapSetIsZoomed = typeof(GameMap).GetMethod("SetIsZoomed", AnyInstance, null, new[] { typeof(bool) }, null);
+        internal static readonly MethodInfo? GameMapSetupMapMarkers = typeof(GameMap).GetMethod("SetupMapMarkers", AnyInstance);
         internal static readonly FieldInfo? GameMapCompassIcon = typeof(GameMap).GetField("compassIcon", AnyInstance);
         internal static readonly FieldInfo? GameMapFleaPinParents = typeof(GameMap).GetField("fleaPinParents", AnyInstance);
         internal static readonly FieldInfo? GameMapMarkerTemplates = typeof(GameMap).GetField("mapMarkerTemplates", AnyInstance);
@@ -120,6 +142,8 @@ namespace SilksongCollectibleMap
                 ("InventoryMapManager.mapCamera", InvMapCamera, true),
                 ("InventoryMapManager.gameMap", InvGameMap, true),
                 ("InventoryMapManager.wideMap", InvWideMap, true),
+                ("InventoryMapManager.sceneMapFade", InvSceneMapFade, false),
+                ("InventoryWideMap.fadeGroup", WideMapFadeGroup, false),
                 ("InventoryMapManager.sceneMap", InvSceneMap, false),
                 ("InventoryMapManager.gameMapParent", InvGameMapParent, false),
                 ("InventoryMapManager.wideMapParent", InvWideMapParent, false),
@@ -135,9 +159,28 @@ namespace SilksongCollectibleMap
                 ("InventoryMapManager.ZoomIn(MapZone,bool)", InvZoomIn, true),
                 ("InventoryMapManager.AutoZoomIn", InvAutoZoomIn, true),
                 ("InventoryMapManager.ZoomOut", InvZoomOut, true),
+                ("InventoryMapManager.SetMarkerZoom", InvSetMarkerZoom, false),
                 ("InventoryMapManager.MoveSelection", InvMoveSelection, false),
                 ("InventoryMapManager.MoveSelectionPage", InvMoveSelectionPage, false),
                 ("InventoryMapManager.SuperButtonSelected", InvSuperButtonSelected, false),
+                ("InventoryMapManager.mapMarkerMenu", InvMapMarkerMenu, false),
+                ("InventoryItemManager.SubmitButtonSelected", InvItemSubmitButtonSelected, false),
+                ("InventoryItemManager.ExtraButtonSelected", InvItemExtraButtonSelected, false),
+                ("MapMarkerMenu.Open", MapMarkerMenuOpen, false),
+                ("MapMarkerMenu.Close", MapMarkerMenuClose, false),
+                ("MapMarkerMenu.PanMap", MapMarkerMenuPanMap, false),
+                ("MapMarkerMenu.PlaceMarker", MapMarkerMenuPlaceMarker, false),
+                ("MapMarkerMenu.RemoveMarker", MapMarkerMenuRemoveMarker, false),
+                ("MapMarkerMenu.UpdateAmounts", MapMarkerMenuUpdateAmounts, false),
+                ("MapMarkerMenu.IsColliding", MapMarkerMenuIsColliding, false),
+                ("MapMarkerMenu.IsNotColliding", MapMarkerMenuIsNotColliding, false),
+                ("MapMarkerMenu.inPlacementMode", MapMarkerMenuInPlacement, false),
+                ("MapMarkerMenu.selectedIndex", MapMarkerMenuSelectedIndex, false),
+                ("MapMarkerMenu.audioSource", MapMarkerMenuAudioSource, false),
+                ("MapMarkerMenu.placeClip", MapMarkerMenuPlaceClip, false),
+                ("MapMarkerMenu.removeClip", MapMarkerMenuRemoveClip, false),
+                ("MapMarkerMenu.placementCursor", MapMarkerMenuPlacementCursor, false),
+                ("MapMarkerMenu.placementCursorOrigin", MapMarkerMenuPlacementCursorOrigin, false),
                 ("InventoryPaneList.OnOpeningInventory", PaneListOnOpening, true),
                 ("InventoryPaneList.OnClosingInventory", PaneListOnClosing, true),
                 ("InventoryPaneList.CloseBlocked", PaneListCloseBlocked, false),
@@ -151,6 +194,7 @@ namespace SilksongCollectibleMap
                 ("GameMap.TryOpenQuickMap", GameMapTryOpenQuick, true),
                 ("GameMap.CloseQuickMap", GameMapCloseQuick, true),
                 ("GameMap.SetIsZoomed(bool)", GameMapSetIsZoomed, false),
+                ("GameMap.SetupMapMarkers", GameMapSetupMapMarkers, false),
                 ("GameMap.compassIcon", GameMapCompassIcon, false),
                 ("GameMap.fleaPinParents", GameMapFleaPinParents, false),
                 ("GameMap.mapMarkerTemplates", GameMapMarkerTemplates, false),

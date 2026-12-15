@@ -81,10 +81,6 @@ namespace SilksongCollectibleMap
                 "F1 Menu Language", "F1 配置面板语言",
                 "Independent language for this F1 config window (set English when using English ConfigurationManager in Linux Steam containers).",
                 "独立控制本 F1 配置面板的显示语言（Linux/Steam 容器下若使用原版英文 F1 面板，可单独设为 English 避免方块，不影响地图中文）。");
-            _enableRealTerrain = BindOpt(S1, S1Z, "EnableRealTerrainMap", true, 90,
-                "Enable Real-Terrain Full Map", "启用真实地形大地图",
-                "Use stitched real terrain when zoomed into the Full Map (keeps vanilla Wide Map overview when zoomed out).",
-                "放大进入详细地图时使用拼接真实地形（缩小时保留原版区域方块总览）。");
             _replaceQuickMap = BindOpt(S1, S1Z, "ReplaceQuickMap", true, 80,
                 "Replace Quick Map", "替换快捷预览地图",
                 "Replace the hold-to-view Quick Map overlay with the real-terrain view.",
