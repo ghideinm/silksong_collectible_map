@@ -104,6 +104,25 @@ jobs:
           sed -i "s/^versionNumber = .*/versionNumber = \"$MOD_VERSION\"/" thunderstore/thunderstore.toml
           tcli publish --config-path thunderstore/thunderstore.toml --token "$TCLI_AUTH_TOKEN"
 
+      - name: Extract changelog for Nexus Mods
+        if: ${{ vars.NEXUSMODS_MOD_ID != '' && vars.NEXUSMODS_FILE_ID != '' }}
+        id: nexus_changelog
+        env:
+          MOD_VERSION: ${{ needs.github-release.outputs.version }}
+        shell: bash
+        run: |
+          python3 - << 'PY'
+          import os, re
+          ver = os.environ["MOD_VERSION"]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          body = m.group(1).strip() if m else f"Release v{ver}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("body<<EOF_CHANGELOG\n")
+              out.write(body + "\n")
+              out.write("EOF_CHANGELOG\n")
+          PY
+
       - name: Publish to Nexus Mods
         if: ${{ vars.NEXUSMODS_MOD_ID != '' && vars.NEXUSMODS_FILE_ID != '' }}
         uses: Nexus-Mods/upload-action@v1.0.0-beta.11
@@ -116,4 +135,7 @@ jobs:
           display_name: Silksong Real-Terrain Collectible Map v${{ needs.github-release.outputs.version }}
           category: main
           archive_existing_version: 'true'
+          primary_mod_manager_download: 'true'
+          show_requirements_pop_up: 'true'
           update_mod_version: 'true'
+          changelog: ${{ steps.nexus_changelog.outputs.body }}

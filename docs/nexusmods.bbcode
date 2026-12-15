@@ -25,13 +25,13 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [*]Launch the game—the terrain cache builds automatically in the background on first startup.
 [/list]
 
-[spoiler=Controls (Keyboard, Mouse & Controller)]
+[size=3][b]Controls (Keyboard, Mouse & Controller)[/b][/size]
+[spoiler]
 [list]
 [*][b]Pan:[/b] Left-drag / [b]WASD[/b] / Arrow keys / Left Stick / D-Pad
 [*][b]Zoom:[/b] Mouse wheel / [b]+ -[/b] / Right Stick Up & Down
 [*][b]Center on Hornet:[/b] [b]Space[/b] / [b]MenuSuper[/b]
 [*][b]Teleport to Hovered Target / Free-Drop:[/b] Left-click / [b]Enter[/b] / [b]T[/b] / Controller [b]A[/b]
-[*][b]Toggle Vanilla / Real Terrain:[/b] [b]M[/b] / Controller [b]Y[/b]
 [*][b]Toggle Fog / Reveal All:[/b] [b]G[/b] / Controller [b]X[/b]
 [*][b]Cycle Teleport Mode:[/b] [b]V[/b] / Controller [b]RT[/b]
 [*][b]Place / Clear Custom Waypoint:[/b] Right-click / [b]B[/b] / Controller [b]R3[/b]
@@ -40,10 +40,13 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [/list]
 [/spoiler]
 
-[spoiler=FAQ & Linux / Steam Deck Tips]
+[size=3][b]FAQ & Linux / Steam Deck Tips[/b][/size]
+[spoiler]
 [list]
 [*][b]Chinese labels show as boxes in F1 menu on Linux / Steam Deck?[/b] Set [b]Map UI Language = Chinese[/b] and [b]F1 Menu Language = English[/b] with the original English ConfigurationManager—the map stays full Chinese while F1 stays crisp.
 [*][b]Game updated or new DLC installed?[/b] [b]Auto Rebuild On Update[/b] detects [i]catalog.hash[/i] changes automatically, or trigger [b]Manual Rebuild Now[/b] under [i]Cache & Performance[/i] in F1.
+[*][b]Why are some connected rooms slightly offset?[/b] Silksong's world is non-Euclidean at 1:1 physical scale, so the layout stitcher offsets overlapping rooms to keep every room readable without overlapping terrain.
+[*][b]Found a bug?[/b] Please check the [b]BUGS[/b] tab or open an issue on [url=https://github.com/ghideinm/silksong_collectible_map/issues]GitHub Issues[/url] with your mod version and [i]BepInEx/LogOutput.log[/i].
 [/list]
 [/spoiler]
 
@@ -69,18 +72,27 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [*]启动游戏即可，首次进入会自动在后台建包（带实时进度条）。
 [/list]
 
-[spoiler=完整键鼠与手柄快捷键（点击展开）]
+[size=3][b]完整键鼠与手柄快捷键[/b][/size]
+[spoiler]
 [list]
 [*][b]平移地图：[/b]鼠标左键拖拽 / [b]WASD[/b] / 方向键 / 手柄左摇杆或十字键
 [*][b]缩放地图：[/b]鼠标滚轮 / [b]+ -[/b] / 手柄右摇杆上下
 [*][b]居中大黄蜂：[/b][b]Space[/b] / 手柄 [b]MenuSuper[/b]
 [*][b]传送到悬停目标 / 任意空降：[/b]左键点击 / [b]Enter[/b] / [b]T[/b] / 手柄 [b]A[/b]
-[*][b]切换原版手绘 / 真实地形：[/b][b]M[/b] / 手柄 [b]Y[/b]
 [*][b]切换迷雾 / 全图透视：[/b][b]G[/b] / 手柄 [b]X[/b]
 [*][b]切换传送权限档位：[/b][b]V[/b] / 手柄 [b]RT[/b]
 [*][b]插 / 清除自定义信标：[/b]鼠标右键 / [b]B[/b] / 手柄 [b]R3[/b]
 [*][b]缩回原版区域总览：[/b][b]Esc[/b] / 手柄 [b]B[/b]
 [*][b]开关角落小地图 / 打开 F1 配置：[/b][b]F9[/b] / [b]F1[/b]
+[/list]
+[/spoiler]
+
+[size=3][b]常见问题（FAQ）[/b][/size]
+[spoiler]
+[list]
+[*][b]Linux / Steam Deck 下 F1 菜单中文显示方块？[/b]在 F1 里把「地图 UI 语言」设为中文、「F1 面板语言」设为英文即可，地图全中文同时 F1 清晰无方块。
+[*][b]为什么部分连通的房间在地图上看起来有错位？[/b]丝之歌原版房间属于非欧几何结构，按 1:1 真实物理尺寸拼图时会发生重叠，布局算法会自动微调错开相邻房间以避免地形互遮。
+[*][b]遇到问题如何反馈？[/b]欢迎先查看本页 [b]BUGS[/b] 栏，或在 [url=https://github.com/ghideinm/silksong_collectible_map/issues]GitHub Issues[/url] 提交版本号与 [i]BepInEx/LogOutput.log[/i]。
 [/list]
 [/spoiler]
 
