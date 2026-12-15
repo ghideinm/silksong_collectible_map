@@ -393,7 +393,7 @@ namespace SilksongCollectibleMap
             if (showPoiAndMarkers && gameMap != null)
             {
                 AppendNativePoiPins(gameMap, pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
-                AppendPlayerCustomMarkers(gameMap, pd, isChineseUi, showTechnicalSceneIds);
+                AppendPlayerCustomMarkers(gameMap, pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
             }
 
             // Build Unexplored Exits (strictly frontier doors of ACTUALLY VISITED rooms!) & Room Connectors

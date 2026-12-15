@@ -183,6 +183,8 @@ namespace SilksongCollectibleMap
         public bool IsQuest;
         public bool IsPoi;
         public bool IsPlayerMarker;
+        public int MarkerColorIndex;
+        public int MarkerListIndex;
         public bool IsCocoon;
         public bool IsCollected;
         public bool HasPrecomputedSafeSpot;

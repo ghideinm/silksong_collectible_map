@@ -71,12 +71,12 @@ namespace SilksongCollectibleMap
 
                 if (!gotBounds)
                 {
-                    var sr = gms.GetComponent<SpriteRenderer>();
+                    var sr = gms.GetComponent<SpriteRenderer>() ?? gms.GetComponentInChildren<SpriteRenderer>(true);
                     if (sr != null && sr.sprite != null)
                     {
                         Bounds sb = sr.sprite.bounds;
-                        Vector3 wMin = gms.transform.TransformPoint(sb.min);
-                        Vector3 wMax = gms.transform.TransformPoint(sb.max);
+                        Vector3 wMin = sr.transform.TransformPoint(sb.min);
+                        Vector3 wMax = sr.transform.TransformPoint(sb.max);
                         Vector3 lMin = gmTf.InverseTransformPoint(wMin);
                         Vector3 lMax = gmTf.InverseTransformPoint(wMax);
                         minX = Mathf.Min(lMin.x, lMax.x);
@@ -142,7 +142,8 @@ namespace SilksongCollectibleMap
             MapZone preferredZone,
             out float mx,
             out float my,
-            out RoomRecord mappedRoom)
+            out RoomRecord mappedRoom,
+            float maxBoxDistSq = float.MaxValue)
         {
             mx = 0f; my = 0f; mappedRoom = null;
             if (_assets == null || !_assets.IsLoaded || _assets.Index == null) return false;
@@ -202,7 +203,7 @@ namespace SilksongCollectibleMap
                         bestIdx = i;
                     }
                 }
-                return bestIdx;
+                return bestBoxDistSq <= maxBoxDistSq ? bestIdx : -1;
             }
 
             int idx = preferredZone != MapZone.NONE ? FindBest(requireZone: true) : -1;
@@ -626,11 +627,12 @@ namespace SilksongCollectibleMap
             return null;
         }
 
-        private void AppendPlayerCustomMarkers(GameMap gameMap, PlayerData pd, bool isChineseUi, bool showTechnicalSceneIds)
+        private void AppendPlayerCustomMarkers(GameMap gameMap, PlayerData pd, bool revealAllTerrain, bool isChineseUi, bool showTechnicalSceneIds)
         {
             if (pd == null || pd.placedMarkers == null || pd.placedMarkers.Length == 0) return;
             EnsureGameMapSpatialCache(gameMap);
             var templates = GameMapMarkerTemplatesField?.GetValue(gameMap) as GameObject[];
+            int rCount = _assets?.Index?.Rooms?.Count ?? 0;
 
             for (int c = 0; c < pd.placedMarkers.Length; c++)
             {
@@ -648,7 +650,13 @@ namespace SilksongCollectibleMap
                 for (int k = 0; k < list.Count; k++)
                 {
                     Vector2 mpPos = list[k];
-                    if (!TryProjectGameMapLocalPos(gameMap, new Vector3(mpPos.x, mpPos.y, 0f), null, MapZone.NONE, out float mx, out float my, out var room) || room == null)
+                    // Reject uninitialized (0, 0) sentinel coordinates and far out-of-bounds coordinates
+                    // so invalid markers never snap into an unrelated room (e.g. unexplored DLC corner).
+                    if (mpPos.sqrMagnitude < 1e-4f) continue;
+                    if (!TryProjectGameMapLocalPos(gameMap, new Vector3(mpPos.x, mpPos.y, 0f), null, MapZone.NONE, out float mx, out float my, out var room, maxBoxDistSq: 4.0f) || room == null)
+                        continue;
+
+                    if (!revealAllTerrain && room.Id >= 0 && room.Id < rCount && !RoomHasZoneMap[room.Id] && !RoomVisited[room.Id])
                         continue;
 
                     string roomLabel = MapLocale.RoomDisplayName(isChineseUi, room, showTechnicalSceneIds);
@@ -659,12 +667,14 @@ namespace SilksongCollectibleMap
                     {
                         IsBench = false,
                         IsPlayerMarker = true,
+                        MarkerColorIndex = c,
+                        MarkerListIndex = k,
                         IsCollected = false,
                         Key = $"marker_{c}_{k}_{room.SceneLower}",
                         RawScene = room.RawScene,
                         SceneLower = room.SceneLower,
                         EntryGate = room.EntryGate,
-                        Title = MapLocale.T(isChineseUi, "Custom Map Marker", "原版自插图钉"),
+                        Title = MapLocale.T(isChineseUi, $"Custom Marker #{c + 1}", $"原版自插图钉 #{c + 1}"),
                         Subtitle = roomLabel,
                         Cat = "marker",
                         Lx = lx,
@@ -677,6 +687,123 @@ namespace SilksongCollectibleMap
                         Tint = Color.white,
                     });
                 }
+            }
+        }
+
+        private const int MaxNativeMarkersPerColor = 9;
+
+        public bool TryProjectRealMapToGameMapLocalPos(GameMap gameMap, RoomRecord room, float mx, float my, out Vector2 gmLocalPos)
+        {
+            gmLocalPos = Vector2.zero;
+            if (gameMap == null || room == null || _assets == null || !_assets.IsLoaded || _assets.Index == null)
+                return false;
+
+            EnsureGameMapSpatialCache(gameMap);
+            for (int i = 0; i < _vanillaSceneBounds.Count; i++)
+            {
+                var sb = _vanillaSceneBounds[i];
+                if (sb.Room == null || sb.Room.Id != room.Id) continue;
+
+                float u = room.Tw > 0.05f ? Mathf.Clamp01(((mx + _assets.Index.Ox) - room.Rx) / room.Tw) : 0.5f;
+                float v = room.Th > 0.05f ? Mathf.Clamp01((((_assets.Index.ImgH - my) + _assets.Index.Oy) - room.Ry) / room.Th) : 0.5f;
+                gmLocalPos = new Vector2(Mathf.Lerp(sb.MinX, sb.MaxX, u), Mathf.Lerp(sb.MinY, sb.MaxY, v));
+                return true;
+            }
+
+            // Fallback for sub-rooms without a dedicated vanilla GameMapScene sprite:
+            // anchor to the nearest vanilla room in the same zone (within 150 map units).
+            int bestIdx = -1;
+            float bestDistSq = 150f * 150f;
+            for (int i = 0; i < _vanillaSceneBounds.Count; i++)
+            {
+                var sb = _vanillaSceneBounds[i];
+                var r = sb.Room;
+                if (r == null) continue;
+                if (!string.IsNullOrEmpty(room.En) && !string.Equals(r.En, room.En, StringComparison.Ordinal))
+                    continue;
+                float rcx = (r.Rx + r.Tw * 0.5f) - _assets.Index.Ox;
+                float rcy = _assets.Index.ImgH - ((r.Ry + r.Th * 0.5f) - _assets.Index.Oy);
+                float dx = mx - rcx;
+                float dy = my - rcy;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < bestDistSq)
+                {
+                    bestDistSq = d2;
+                    bestIdx = i;
+                }
+            }
+            if (bestIdx >= 0)
+            {
+                var sb = _vanillaSceneBounds[bestIdx];
+                var r = sb.Room;
+                float u = r.Tw > 0.05f ? Mathf.Clamp01(((mx + _assets.Index.Ox) - r.Rx) / r.Tw) : 0.5f;
+                float v = r.Th > 0.05f ? Mathf.Clamp01((((_assets.Index.ImgH - my) + _assets.Index.Oy) - r.Ry) / r.Th) : 0.5f;
+                gmLocalPos = new Vector2(Mathf.Lerp(sb.MinX, sb.MaxX, u), Mathf.Lerp(sb.MinY, sb.MaxY, v));
+                return true;
+            }
+            return false;
+        }
+
+        public bool TryPlaceNativeMarker(
+            GameMap gameMap,
+            PlayerData pd,
+            int colorIdx,
+            RoomRecord room,
+            float mx,
+            float my,
+            out int remainingSpare)
+        {
+            remainingSpare = 0;
+            if (gameMap == null || pd == null || room == null) return false;
+            if (colorIdx < 0 || colorIdx >= 5) return false;
+
+            if (pd.placedMarkers == null)
+                pd.placedMarkers = new WrappedVector2List[5];
+            else if (pd.placedMarkers.Length <= colorIdx)
+                Array.Resize(ref pd.placedMarkers, Math.Max(5, colorIdx + 1));
+
+            var wrapped = pd.placedMarkers[colorIdx];
+            if (wrapped == null)
+            {
+                wrapped = new WrappedVector2List();
+                pd.placedMarkers[colorIdx] = wrapped;
+            }
+            var list = wrapped.List;
+            if (list == null) return false;
+            if (list.Count >= MaxNativeMarkersPerColor) return false;
+
+            if (!TryProjectRealMapToGameMapLocalPos(gameMap, room, mx, my, out Vector2 gmPos))
+                return false;
+
+            list.Add(gmPos);
+            remainingSpare = Math.Max(0, MaxNativeMarkersPerColor - list.Count);
+            TrySyncVanillaMapMarkers(gameMap);
+            return true;
+        }
+
+        public bool TryRemoveNativeMarker(GameMap gameMap, PlayerData pd, int colorIdx, int listIdx)
+        {
+            if (pd?.placedMarkers == null || colorIdx < 0 || colorIdx >= pd.placedMarkers.Length)
+                return false;
+            var list = pd.placedMarkers[colorIdx]?.List;
+            if (list == null || listIdx < 0 || listIdx >= list.Count)
+                return false;
+
+            list.RemoveAt(listIdx);
+            TrySyncVanillaMapMarkers(gameMap);
+            return true;
+        }
+
+        private void TrySyncVanillaMapMarkers(GameMap gameMap)
+        {
+            if (gameMap == null) return;
+            try
+            {
+                GameReflection.GameMapSetupMapMarkers?.Invoke(gameMap, null);
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("同步原版地图图钉", ex);
             }
         }
 
