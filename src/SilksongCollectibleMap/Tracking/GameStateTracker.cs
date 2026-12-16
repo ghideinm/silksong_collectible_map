@@ -431,12 +431,24 @@ namespace SilksongCollectibleMap
                             }
                             if (!tooClose)
                             {
+                                PreviewCaptureService.TransitionToLocal(_assets.Index, r, tr, out float lx, out float ly);
+                                float safeX = r.Tw > 8f ? Mathf.Clamp(lx, 4f, r.Tw - 4f) : lx;
+                                float safeY = r.Th > 6f ? Mathf.Clamp(ly, 3f, r.Th - 3f) : ly;
                                 UnexploredExits.Add(new UnexploredExitMarker
                                 {
                                     Mx = tr.Mx,
                                     My = tr.My,
+                                    Lx = lx,
+                                    Ly = ly,
+                                    SafeX = safeX,
+                                    SafeY = safeY,
                                     IsDoor = tr.IsDoor,
+                                    RawScene = r.RawScene,
+                                    SceneLower = r.SceneLower,
+                                    EntryGate = r.EntryGate,
+                                    PreviewKey = PreviewCaptureService.MakeExitKey(r.RawScene, tr.TargetLower, lx, ly),
                                     TargetScene = targetRoom.RawScene,
+                                    TargetLabel = MapLocale.RoomDisplayName(isChineseUi, targetRoom, showTechnicalSceneIds),
                                 });
                             }
                         }

@@ -342,6 +342,49 @@ namespace SilksongCollectibleMap
                 }
             }
 
+            // Check hover hit-testing against Unexplored Exit diamonds (cyan diamonds -> shows real-game exit preview!)
+            if (p.Interactive && !p.MarkerMenuActive && p.HighlightUnexploredExits && p.Tracker.UnexploredExits.Count > 0)
+            {
+                var exits = p.Tracker.UnexploredExits;
+                for (int i = 0; i < exits.Count; i++)
+                {
+                    var ex = exits[i];
+                    float evx = (ex.Mx - p.CamX) * effZoom;
+                    float evy = (p.CamY - ex.My) * effZoom;
+                    if (Mathf.Abs(evx) > cullXPin || Mathf.Abs(evy) > cullYPin) continue;
+
+                    float edist = Vector2.Distance(cursorVp, new Vector2(evx, evy));
+                    if (edist < bestDist)
+                    {
+                        bestDist = edist;
+                        result.HoveredPin = new MapPinTarget
+                        {
+                            IsExit = true,
+                            Key = ex.PreviewKey,
+                            RawScene = ex.RawScene,
+                            SceneLower = ex.SceneLower,
+                            EntryGate = ex.EntryGate,
+                            Title = ex.IsDoor
+                                ? MapLocale.T(p.IsChineseUi, "Unexplored Doorway", "未探索门洞")
+                                : MapLocale.T(p.IsChineseUi, "Unexplored Exit", "未探索出口"),
+                            Subtitle = $"→ {ex.TargetLabel}",
+                            Cat = "exit",
+                            Lx = ex.Lx,
+                            Ly = ex.Ly,
+                            Mx = ex.Mx,
+                            My = ex.My,
+                            SafeX = ex.SafeX,
+                            SafeY = ex.SafeY,
+                            Sprite = _diamondSprite,
+                            Tint = new Color(0.32f, 0.90f, 1.0f, 1.0f),
+                            ScreenX = evx,
+                            ScreenY = evy,
+                        };
+                        result.HasHoveredPin = true;
+                    }
+                }
+            }
+
             // Off-screen Edge Directional Arrows for Death Cocoon & Active Quest Pins (vanilla MapMarkerArrow parity!)
             int edgeUsed = 0;
             if (hasCocoon && p.Tracker.CocoonSprite != null)
@@ -495,7 +538,9 @@ namespace SilksongCollectibleMap
 
             Color borderCol = pin.IsCollected
                 ? new Color(0.32f, 0.88f, 0.62f, 0.82f)
-                : (canTp ? new Color(0.95f, 0.82f, 0.45f, 0.88f) : new Color(0.88f, 0.85f, 0.78f, 0.55f));
+                : (pin.IsExit
+                    ? new Color(0.32f, 0.90f, 1.0f, 0.88f)
+                    : (canTp ? new Color(0.95f, 0.82f, 0.45f, 0.88f) : new Color(0.88f, 0.85f, 0.78f, 0.55f)));
             _hoverCardBorder.SetStyle(1.4f * s, borderCol);
 
             if (_hoverMediaBox.gameObject.activeSelf != fullCard)
@@ -522,7 +567,7 @@ namespace SilksongCollectibleMap
                     if (_hoverSnapshotImg.gameObject.activeSelf) _hoverSnapshotImg.gameObject.SetActive(false);
                     if (!_hoverArtworkImg.gameObject.activeSelf) _hoverArtworkImg.gameObject.SetActive(true);
                     if (_hoverArtworkImg.sprite != pin.Sprite) _hoverArtworkImg.sprite = pin.Sprite;
-                    SetColorIfChanged(_hoverArtworkImg, Color.white);
+                    SetColorIfChanged(_hoverArtworkImg, pin.IsExit ? pin.Tint : Color.white);
                     float artSz = Mathf.Round(68f * s);
                     SetRectIfChanged(_hoverArtworkImg.rectTransform, Vector2.zero, new Vector2(artSz, artSz));
                 }
@@ -533,7 +578,7 @@ namespace SilksongCollectibleMap
             float iconSz = Mathf.Round(30f * s);
 
             if (_hoverSmallIcon.sprite != pin.Sprite) _hoverSmallIcon.sprite = pin.Sprite;
-            SetColorIfChanged(_hoverSmallIcon, Color.white);
+            SetColorIfChanged(_hoverSmallIcon, pin.IsExit ? pin.Tint : Color.white);
             SetRectIfChanged(_hoverSmallIcon.rectTransform, new Vector2(rightLeft + iconSz * 0.5f, topY - iconSz * 0.5f), new Vector2(iconSz, iconSz));
 
             float txtX = rightLeft + iconSz + 6f * s;

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using BepInEx.Logging;
@@ -101,6 +102,30 @@ namespace SilksongCollectibleMap
                 }
             }
             return deleted;
+        }
+
+        public static void TransitionToLocal(TerrainIndex index, RoomRecord room, TransitionRecord tr, out float lx, out float ly)
+        {
+            if (index == null || room == null || tr == null)
+            {
+                lx = 0f;
+                ly = 0f;
+                return;
+            }
+            lx = Mathf.Clamp((tr.Mx + index.Ox) - room.Rx, 0f, room.Tw);
+            ly = Mathf.Clamp(((index.ImgH - tr.My) + index.Oy) - room.Ry, 0f, room.Th);
+        }
+
+        public static string MakeExitKey(string rawScene, string targetLower, float lx, float ly)
+        {
+            string raw = $"{rawScene}|e|{targetLower}|{(int)Math.Round(lx * 10f, MidpointRounding.ToEven)}|{(int)Math.Round(ly * 10f, MidpointRounding.ToEven)}";
+            ulong h = 14695981039346656037UL;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                h ^= raw[i];
+                h *= 1099511628211UL;
+            }
+            return $"e_{h:x16}";
         }
 
         public static string MakeKey(string rawScene, bool isBench, string nameOrGo, float lx, float ly)
@@ -321,6 +346,145 @@ namespace SilksongCollectibleMap
             }
         }
 
+        private static readonly FieldInfo HeroVignetteField =
+            typeof(HeroController).GetField("vignette", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        private static readonly byte[] DimGammaLut = BuildGammaLut(0.72f);
+
+        private static byte[] BuildGammaLut(float gamma)
+        {
+            var lut = new byte[256];
+            for (int i = 0; i < 256; i++)
+            {
+                lut[i] = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Pow(i / 255f, gamma) * 255f), 0, 255);
+            }
+            return lut;
+        }
+
+        private static bool IsFrameTooDark(float meanLuma, float litFrac)
+        {
+            // Silksong's solid terrain/walls are pure black, so corner items/exits naturally have
+            // meanLuma ~3-14 and litFrac ~4-30%. Only reject genuinely occluded/blackout frames.
+            return meanLuma < 1.5f || litFrac < 0.012f;
+        }
+
+        /// <summary>
+        /// Collects all currently-enabled Hero renderers (Hornet sprite, effects, Vignette + black_solid skirts)
+        /// and any Camera Vignette renderers. Hiding them strictly around the synchronous off-screen Render()
+        /// causes zero main-screen flicker, keeps the player character out of preview thumbnails, and lets
+        /// faraway items and exits capture cleanly on room entry.
+        /// </summary>
+        private static void CollectHiddenRenderers(Camera mainCam, List<Renderer> output, HashSet<Renderer> seen)
+        {
+            output.Clear();
+            seen.Clear();
+
+            void AddTreeRenderers(Transform root)
+            {
+                if (root == null) return;
+                var renderers = root.GetComponentsInChildren<Renderer>(false);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    var r = renderers[i];
+                    if (r != null && r.enabled && seen.Add(r))
+                        output.Add(r);
+                }
+            }
+
+            void ScanVignetteByName(Transform root)
+            {
+                if (root == null) return;
+                var all = root.GetComponentsInChildren<Transform>(false);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    var t = all[i];
+                    if (t != null && t.name.Contains("vignette", StringComparison.OrdinalIgnoreCase))
+                        AddTreeRenderers(t);
+                }
+            }
+
+            var hc = HeroController.instance;
+            if (hc != null)
+            {
+                if (HeroVignetteField != null)
+                {
+                    try
+                    {
+                        object v = HeroVignetteField.GetValue(hc);
+                        if (v is Renderer vr && vr != null && vr.enabled && seen.Add(vr))
+                            output.Add(vr);
+                        else if (v is Component vc && vc != null)
+                            AddTreeRenderers(vc.transform);
+                        else if (v is GameObject vgo && vgo != null)
+                            AddTreeRenderers(vgo.transform);
+                    }
+                    catch (Exception) { }
+                }
+                // Hide the entire Hero hierarchy (character, needle, particles, Vignette + black_solid) during off-screen render.
+                // Cast to Component so Silksong.GameLibs' publicized private HeroController.transform field is never bound.
+                AddTreeRenderers(((Component)hc).transform);
+            }
+
+            if (mainCam != null)
+            {
+                ScanVignetteByName(mainCam.transform);
+                if (mainCam.transform.parent != null)
+                    ScanVignetteByName(mainCam.transform.parent);
+            }
+        }
+
+        private void RenderAndMeasure(Camera mainCam, List<Renderer> hiddenRenderers, HashSet<Renderer> hiddenSeen, out float meanLuma, out float litFrac)
+        {
+            CollectHiddenRenderers(mainCam, hiddenRenderers, hiddenSeen);
+            for (int i = 0; i < hiddenRenderers.Count; i++)
+            {
+                if (hiddenRenderers[i] != null) hiddenRenderers[i].enabled = false;
+            }
+            try
+            {
+                _activeOffCam.Render();
+            }
+            finally
+            {
+                for (int i = 0; i < hiddenRenderers.Count; i++)
+                {
+                    if (hiddenRenderers[i] != null) hiddenRenderers[i].enabled = true;
+                }
+            }
+
+            RenderTexture prevActive = RenderTexture.active;
+            RenderTexture.active = _activeRt;
+            _activeReadTex.ReadPixels(new Rect(0, 0, PreviewW, PreviewH), 0, 0, false);
+            _activeReadTex.Apply(false, false);
+            RenderTexture.active = prevActive;
+
+            Color32[] px = _activeReadTex.GetPixels32();
+            long lumaSum = 0;
+            int litCnt = 0;
+            for (int pi = 0; pi < px.Length; pi += 4)
+            {
+                int luma = (px[pi].r * 77 + px[pi].g * 150 + px[pi].b * 29) >> 8;
+                lumaSum += luma;
+                if (luma >= 18) litCnt++;
+            }
+            int samples = (px.Length + 3) / 4;
+            meanLuma = samples > 0 ? (float)lumaSum / samples : 0f;
+            litFrac = samples > 0 ? (float)litCnt / samples : 0f;
+        }
+
+        private void ApplyDimGammaLift()
+        {
+            Color32[] px = _activeReadTex.GetPixels32();
+            for (int i = 0; i < px.Length; i++)
+            {
+                px[i].r = DimGammaLut[px[i].r];
+                px[i].g = DimGammaLut[px[i].g];
+                px[i].b = DimGammaLut[px[i].b];
+            }
+            _activeReadTex.SetPixels32(px);
+            _activeReadTex.Apply(false, false);
+        }
+
         private struct CaptureJob
         {
             public string FilePath;
@@ -404,6 +568,45 @@ namespace SilksongCollectibleMap
                 }
             }
 
+            if (room.Transitions != null && assets.Index != null)
+            {
+                var seenExitMap = new List<Vector2>(room.Transitions.Count);
+                for (int i = 0; i < room.Transitions.Count; i++)
+                {
+                    var tr = room.Transitions[i];
+                    if (string.IsNullOrEmpty(tr.TargetLower)) continue;
+                    bool tooClose = false;
+                    for (int e = 0; e < seenExitMap.Count; e++)
+                    {
+                        float dx = seenExitMap[e].x - tr.Mx;
+                        float dy = seenExitMap[e].y - tr.My;
+                        if (dx * dx + dy * dy < 12f * 12f) { tooClose = true; break; }
+                    }
+                    if (tooClose) continue;
+                    seenExitMap.Add(new Vector2(tr.Mx, tr.My));
+
+                    TransitionToLocal(assets.Index, room, tr, out float lx, out float ly);
+                    string key = MakeExitKey(room.RawScene, tr.TargetLower, lx, ly);
+                    string cacheId = room.RawScene + "/" + key;
+                    if (proximityOnly && (!_darkRetryPending.Contains(cacheId) || (new Vector2(lx, ly) - heroPos).sqrMagnitude > nearSq))
+                        continue;
+                    string path = GetFilePath(room.RawScene, key);
+                    if (!string.IsNullOrEmpty(path) && !IsWriteInFlight(path) && !File.Exists(path))
+                    {
+                        // Nudge camera slightly inward from room edges so 16:9 snapshot frames the gate/wall/ledge clearly
+                        float cx = room.Tw > 12f ? Mathf.Clamp(lx, 6f, room.Tw - 6f) : lx;
+                        float cy = room.Th > 8f ? Mathf.Clamp(ly, 4f, room.Th - 4f) : ly;
+                        jobs.Add(new CaptureJob
+                        {
+                            FilePath = path,
+                            CacheId = cacheId,
+                            X = cx,
+                            Y = cy,
+                        });
+                    }
+                }
+            }
+
             if (jobs.Count == 0)
             {
                 _activeRoutine = null;
@@ -441,6 +644,10 @@ namespace SilksongCollectibleMap
 
             float camZ = mainCam.transform.position.z;
             int captured = 0;
+            int liftedCount = 0;
+            int darkSkipped = 0;
+            var hiddenRenderers = new List<Renderer>(32);
+            var hiddenSeen = new HashSet<Renderer>();
 
             try
             {
@@ -461,32 +668,22 @@ namespace SilksongCollectibleMap
                     _activeCamGo.transform.position = new Vector3(job.X, job.Y, camZ);
                     _activeCamGo.transform.rotation = Quaternion.identity;
 
-                    _activeOffCam.Render();
-                    RenderTexture prevActive = RenderTexture.active;
-                    RenderTexture.active = _activeRt;
-                    _activeReadTex.ReadPixels(new Rect(0, 0, PreviewW, PreviewH), 0, 0, false);
-                    _activeReadTex.Apply(false, false);
-                    RenderTexture.active = prevActive;
-
                     try
                     {
-                        Color32[] px = _activeReadTex.GetPixels32();
-                        long lumaSum = 0;
-                        int litCnt = 0;
-                        for (int pi = 0; pi < px.Length; pi += 4)
-                        {
-                            int luma = (px[pi].r * 77 + px[pi].g * 150 + px[pi].b * 29) >> 8;
-                            lumaSum += luma;
-                            if (luma >= 22) litCnt++;
-                        }
-                        int samples = (px.Length + 3) / 4;
-                        float meanLuma = samples > 0 ? (float)lumaSum / samples : 0f;
-                        float litFrac = samples > 0 ? (float)litCnt / samples : 0f;
+                        RenderAndMeasure(mainCam, hiddenRenderers, hiddenSeen, out float meanLuma, out float litFrac);
 
-                        if (meanLuma < 14f || litFrac < 0.08f)
+                        if (IsFrameTooDark(meanLuma, litFrac))
                         {
                             _darkRetryPending.Add(job.CacheId);
+                            darkSkipped++;
                             continue;
+                        }
+
+                        // Gently lift midtones on dim corner/cave captures while preserving pure-black terrain silhouettes
+                        if (meanLuma < 12f)
+                        {
+                            ApplyDimGammaLift();
+                            liftedCount++;
                         }
 
                         byte[] jpg = ImageConversion.EncodeToJPG(_activeReadTex, 84);
@@ -536,9 +733,12 @@ namespace SilksongCollectibleMap
                 _activeRoutine = null;
             }
 
-            if (captured > 0)
+            if (captured > 0 || darkSkipped > 0)
             {
-                _log.LogInfo(string.Format(CultureInfo.InvariantCulture, "[实景预览] 已无感抓拍房间 {0} 的 {1} 张实景缩略图。", liveScene, captured));
+                _log.LogInfo(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "[实景预览] 房间 {0} 抓拍完成: 成功 {1} 张 (其中暗部提亮 {2} 张), 仍被黑幕遮挡待靠近补拍 {3} 张。",
+                    liveScene, captured, liftedCount, darkSkipped));
             }
         }
 

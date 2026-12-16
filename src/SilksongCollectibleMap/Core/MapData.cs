@@ -186,6 +186,7 @@ namespace SilksongCollectibleMap
         public int MarkerColorIndex;
         public int MarkerListIndex;
         public bool IsCocoon;
+        public bool IsExit;
         public bool IsCollected;
         public bool HasPrecomputedSafeSpot;
         public string Key; // Unique stable key for preview snapshot caching (e.g. "bench_0" or item Go/Id)
@@ -211,8 +212,17 @@ namespace SilksongCollectibleMap
     {
         public float Mx;
         public float My;
+        public float Lx;
+        public float Ly;
+        public float SafeX;
+        public float SafeY;
         public bool IsDoor;
+        public string RawScene;
+        public string SceneLower;
+        public string EntryGate;
+        public string PreviewKey;
         public string TargetScene;
+        public string TargetLabel;
     }
 
     public struct RoomConnectorEdge
