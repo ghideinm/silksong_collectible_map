@@ -132,7 +132,7 @@ jobs:
           file_id: ${{ vars.NEXUSMODS_FILE_ID }}
           filename: dist/SilksongCollectibleMap-v${{ needs.github-release.outputs.version }}.zip
           version: ${{ needs.github-release.outputs.version }}
-          display_name: Silksong Real-Terrain Collectible Map v${{ needs.github-release.outputs.version }}
+          display_name: Silksong Real-Terrain Collectible Map
           category: main
           archive_existing_version: 'true'
           primary_mod_manager_download: 'true'
