@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-16
+
+### Added
+- **Unexplored Exit Preview Snapshots & Hover Cards**: Automatically captures 16:9 real-scene thumbnails for room exits/doorways (`UnexploredExits`) upon entering a room (with inward edge framing so locked gates, breakable walls, and high ledges are clearly visible), and displays a cyan-bordered hover preview card (`未探索出口 / 未探索门洞` + `→ Target Room`) when hovering cyan exit diamonds on the full map.
+
+### Fixed
+- **Gamepad `A` / Keyboard `Z` Direct Warp to Placed Custom Markers**: Pressing `A` (gamepad) or `Z` (keyboard) while hovering a placed custom marker now teleports directly to that marker when icon teleportation is enabled, instead of reopening `MapMarkerMenu` to remove it.
+- **Faraway Preview Capture & Character-Free Snapshots**: Temporarily hides the `HeroController` renderer hierarchy (character, needle, particles, `Vignette` + `black_solid` skirts) and camera vignette strictly around synchronous off-screen `Camera.Render()` (zero main-screen flicker), calibrates dark-frame filtering for Silksong's pure-black terrain silhouettes (`meanLuma < 1.5 || litFrac < 0.012`), and applies gentle midtone gamma lift (`0.72`) on dim corner captures so faraway items and exits capture cleanly on room entry without the player character blocking the shot.
+
+### Changed
+- Removed redundant `vX.Y.Z` suffix from the Nexus Mods `Main files` display name in `.github/workflows/release.yml` (the version is already shown in the Version column).
+
 ## [2.3.1] - 2026-12-16
 
 ### Fixed
