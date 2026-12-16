@@ -155,8 +155,8 @@ namespace SilksongCollectibleMap
         {
             if (Instance != null && Instance.IsShowingFullRealMap())
             {
-                // If user pressed Z/Submit specifically to teleport to a hovered bench/collectible, skip opening marker menu
-                if (Instance._hasHoveredPin && !Instance._hoveredPin.IsPlayerMarker)
+                // If user pressed Z/A specifically to teleport to any hovered teleportable pin (bench, collectible, or custom marker), skip opening marker menu
+                if (Instance._hasHoveredPin)
                 {
                     bool canTp = Instance._hoveredPin.IsBench ? Instance._allowBenchTeleport.Value : Instance._allowIconTeleport.Value;
                     if (canTp)
