@@ -128,7 +128,7 @@ namespace SilksongCollectibleMap
 
                 if (sameScene)
                 {
-                    Vector2 landPos = ResolveRuntimeSafeLanding(target.SafeX, target.SafeY, target.HasPrecomputedSafeSpot);
+                    Vector2 landPos = ResolveRuntimeSafeLanding(target);
                     PlaceHeroSafely(hc, landPos.x, landPos.y, invulnSeconds);
                     if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
                     ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
@@ -185,8 +185,8 @@ namespace SilksongCollectibleMap
 
                 if (arrived)
                 {
-                    // Calibrate dynamic landing targets (quests, markers, cocoons, free-drop) against live Physics2D terrain
-                    Vector2 landPos = ResolveRuntimeSafeLanding(target.SafeX, target.SafeY, target.HasPrecomputedSafeSpot);
+                    // Always validate landing against live Physics2D terrain (catches non-tilemap platforms/floors like Diving Bell)
+                    Vector2 landPos = ResolveRuntimeSafeLanding(target);
 
                     // Always place Hornet at landPos on frame 0 so she never lands at the room entry gate,
                     // then hold across 0.25s while aborting immediately if the player opens a menu/map on arrival!
@@ -423,16 +423,18 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private static Vector2 ResolveRuntimeSafeLanding(float rawX, float rawY, bool hasPrecomputedSafeSpot)
+        private static Vector2 ResolveRuntimeSafeLanding(MapPinTarget target)
         {
-            if (hasPrecomputedSafeSpot)
-                return new Vector2(rawX, rawY);
-
             int terrainMask = LayerMask.GetMask("Terrain");
             if (terrainMask == 0) terrainMask = 1 << 8;
 
             Vector2 boxSize = new Vector2(0.75f, 1.45f);
-            Vector2 probe = new Vector2(rawX, rawY);
+            // Benches always sit directly on the real walkable floor (including non-tilemap BoxCollider2D/PolygonCollider2D
+            // platforms like Room_Diving_Bell and Bellshrine_Enclave), so probe right above the bench's own (Lx, Ly)
+            // instead of blindly trusting offline tilemap-only SafeY which can fall beneath custom floor colliders.
+            Vector2 probe = target.IsBench
+                ? new Vector2(target.Lx, target.Ly + 0.6f)
+                : new Vector2(target.SafeX, target.SafeY);
 
             bool IsSpotClear(Vector2 pt)
             {
@@ -447,6 +449,9 @@ namespace SilksongCollectibleMap
                 return true;
             }
 
+            if (!target.IsBench && target.HasPrecomputedSafeSpot && IsSpotClear(probe))
+                return probe;
+
             // 1. If target overlaps solid terrain or a hazard, spiral outward to find the nearest clear air pocket
             if (!IsSpotClear(probe))
             {
@@ -459,7 +464,7 @@ namespace SilksongCollectibleMap
                     float r = radii[ri];
                     for (int d = 0; d < 8; d++)
                     {
-                        Vector2 cand = new Vector2(rawX + dx[d] * r, rawY + dy[d] * r);
+                        Vector2 cand = new Vector2(probe.x + dx[d] * r, probe.y + dy[d] * r);
                         if (IsSpotClear(cand))
                         {
                             probe = cand;
