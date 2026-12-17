@@ -38,6 +38,7 @@ namespace SilksongCollectibleMap
         private ConfigEntry<bool> _showUnvisitedCollectibles;
         private ConfigEntry<bool> _ignoreZoneMapForCollectibles;
         private ConfigEntry<bool> _ignoreVanillaBenchPin;
+        private ConfigEntry<bool> _showIndoorBenchesOnMainMap;
         private ConfigEntry<bool> _showAllActs;
         private ConfigEntry<bool> _showCollectedItems;
         private ConfigEntry<bool> _highlightUnexploredExits;
@@ -320,6 +321,7 @@ namespace SilksongCollectibleMap
                 _showUnvisitedCollectibles.Value,
                 _ignoreZoneMapForCollectibles.Value,
                 _ignoreVanillaBenchPin.Value,
+                _showIndoorBenchesOnMainMap.Value,
                 _showAllActs.Value,
                 _showCollectedItems.Value,
                 _highlightUnexploredExits.Value,

@@ -87,6 +87,9 @@ namespace SilksongCollectibleMap
         private readonly List<VanillaSceneBounds> _vanillaSceneBounds = new List<VanillaSceneBounds>(256);
         private readonly List<QuestMapMarker> _cachedQuestMarkers = new List<QuestMapMarker>(64);
         private readonly List<MapPin> _cachedPoiPins = new List<MapPin>(64);
+        private readonly List<MapPin> _cachedBenchPins = new List<MapPin>(64);
+        private TerrainIndex _indoorBenchLinksFor;
+        private List<IndoorBenchLink> _indoorBenchLinks = new List<IndoorBenchLink>();
         private static readonly MethodInfo QuestMarkerIsActiveMethod = GameReflection.QuestMarkerIsActive;
         private static readonly FieldInfo QuestMarkerQuestField = GameReflection.QuestMarkerQuest;
         private static readonly FieldInfo QuestMarkerTargetSceneField = GameReflection.QuestMarkerTargetScene;
@@ -157,6 +160,7 @@ namespace SilksongCollectibleMap
             bool showUnvisitedCollectibles,
             bool ignoreZoneMapForCollectibles,
             bool ignoreVanillaBenchPin,
+            bool showIndoorBenchesOnMainMap,
             bool showAllActs,
             bool showCollectedItems,
             bool highlightUnexploredExits,
@@ -284,6 +288,96 @@ namespace SilksongCollectibleMap
                         Tint = Color.white
                     });
                     benchesShown++;
+                }
+            }
+
+            if (showIndoorBenchesOnMainMap)
+            {
+                if (!ReferenceEquals(_indoorBenchLinksFor, _assets.Index))
+                {
+                    _indoorBenchLinksFor = _assets.Index;
+                    _indoorBenchLinks = IndoorBenchResolver.BuildLinks(_assets.Index);
+                }
+
+                if (_indoorBenchLinks.Count > 0)
+                {
+                    var hostBenchPts = new Dictionary<int, List<(float Mx, float My)>>();
+                    for (int li = 0; li < _indoorBenchLinks.Count; li++)
+                    {
+                        var link = _indoorBenchLinks[li];
+                        var sub = link.SubRoom;
+                        var host = link.HostRoom;
+                        if (sub == null || host == null || sub.Benches == null || sub.Benches.Count == 0) continue;
+
+                        bool showProxy;
+                        if (ignoreVanillaBenchPin || revealAllTerrain)
+                        {
+                            showProxy = true;
+                        }
+                        else
+                        {
+                            // Scheme A (vanilla-aligned): inherit host room's zone map + Bench Pin + visited/encountered indoor room
+                            bool enc = _benchEncSet.Contains(sub.RawScene) || _benchEncSet.Contains(sub.SceneLower) || RoomVisited[link.SubRoomIndex];
+                            showProxy = RoomHasZoneMap[link.HostRoomIndex] && hasBenchPin && enc;
+                        }
+                        if (!showProxy) continue;
+
+                        float baseMx, baseMy;
+                        if (link.HasExactDoorPos)
+                        {
+                            baseMx = link.DoorMx;
+                            baseMy = link.DoorMy;
+                        }
+                        else if (!TryFindVanillaBenchPosInRoom(gameMap, host, out baseMx, out baseMy))
+                        {
+                            GetHostFallbackBenchPos(host, out baseMx, out baseMy);
+                        }
+
+                        if (!hostBenchPts.TryGetValue(link.HostRoomIndex, out var pts))
+                        {
+                            pts = new List<(float Mx, float My)>();
+                            if (host.Benches != null)
+                            {
+                                for (int hb = 0; hb < host.Benches.Count; hb++)
+                                    pts.Add((host.Benches[hb].Mx, host.Benches[hb].My));
+                            }
+                            hostBenchPts[link.HostRoomIndex] = pts;
+                        }
+
+                        // Keep title concise (1 line) without repeating rawScene ID already shown on the coordinate line
+                        string subShortName = MapLocale.RoomDisplayName(isChineseUi, sub, false);
+                        string hostName = MapLocale.RoomDisplayName(isChineseUi, host, showTechnicalSceneIds);
+
+                        for (int b = 0; b < sub.Benches.Count; b++)
+                        {
+                            var bench = sub.Benches[b];
+                            var pos = IndoorBenchResolver.ResolveAntiOverlap(baseMx, baseMy, host, pts, 14f);
+                            pts.Add(pos);
+
+                            VisiblePins.Add(new MapPinTarget
+                            {
+                                IsBench = true,
+                                IsCollected = false,
+                                HasPrecomputedSafeSpot = true,
+                                Key = bench.PreviewKey ?? PreviewCaptureService.MakeKey(sub.RawScene, true, bench.Name, bench.Lx, bench.Ly),
+                                RawScene = sub.RawScene,
+                                SceneLower = sub.SceneLower,
+                                EntryGate = sub.EntryGate,
+                                Title = MapLocale.T(isChineseUi, $"Indoor Bench · {subShortName}", $"室内长椅 · {subShortName}"),
+                                Subtitle = MapLocale.T(isChineseUi, $"Entrance: {hostName}", $"入口：{hostName}"),
+                                Cat = "bench",
+                                Lx = bench.Lx,
+                                Ly = bench.Ly,
+                                Mx = pos.Mx,
+                                My = pos.My,
+                                SafeX = bench.SafeX,
+                                SafeY = bench.SafeY,
+                                Sprite = BenchSprite,
+                                Tint = Color.white
+                            });
+                            benchesShown++;
+                        }
+                    }
                 }
             }
             VisibleBenchCount = benchesShown;

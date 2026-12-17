@@ -119,6 +119,11 @@ namespace SilksongCollectibleMap
                 "Ignore Vanilla Bench Pin", "无视原版图钉显示全部长椅",
                 "Show every Rest Bench on the map without needing the vanilla Bench Pin or visiting the room.",
                 "无需购买原版长椅图钉、无需进房，直接显示全图所有长椅。");
+            _showIndoorBenchesOnMainMap = BindOpt(S2, S2Z, "ShowIndoorBenchesOnMainMap", true, 65,
+                "Show Indoor Benches on Main Map", "在主地图门口显示室内长椅",
+                "Project indoor sub-room benches (e.g. Bellshrine Enclave, Belltown Spare Room) onto their main-map entrance for quick lookup and direct warp.",
+                "在主地图对应门口投射室内子房间长椅（如圣歌盟地始源钟殿、钟心镇室内房等），支持直接定位与一步传送。");
+            _showIndoorBenchesOnMainMap.SettingChanged += (_, _) => _nextRefreshTime = 0f;
             _showAllActs = BindOpt(S2, S2Z, "ShowAllActs", false, 60,
                 "Show All Acts Collectibles", "无视幕数显示全阶段收集物",
                 "Display collectibles from Act 1, 2, and 3 simultaneously instead of filtering by current story progression.",

@@ -29,6 +29,7 @@ namespace SilksongCollectibleMap
             _vanillaSceneBounds.Clear();
             _cachedQuestMarkers.Clear();
             _cachedPoiPins.Clear();
+            _cachedBenchPins.Clear();
 
             Transform gmTf = gameMap.transform;
             foreach (var gms in gameMap.GetComponentsInChildren<GameMapScene>(true))
@@ -128,10 +129,93 @@ namespace SilksongCollectibleMap
                 if (mp == null) continue;
                 var sr = mp.GetComponent<SpriteRenderer>() ?? mp.GetComponentInChildren<SpriteRenderer>(true);
                 string nm = (mp.gameObject.name + "_" + (sr?.sprite?.name ?? "")).ToLowerInvariant();
-                // Skip benches (tracked directly with safe coords), flea tracker pins (we show all Lost Fleas), and shade/cocoon
-                if (nm.Contains("bench") || nm.Contains("flea") || nm.Contains("shade") || nm.Contains("cocoon"))
+                // Cache bench pins separately for indoor bench entrance projection; skip flea tracker & shade/cocoon
+                if (nm.Contains("bench"))
+                {
+                    _cachedBenchPins.Add(mp);
+                    continue;
+                }
+                if (nm.Contains("flea") || nm.Contains("shade") || nm.Contains("cocoon"))
                     continue;
                 _cachedPoiPins.Add(mp);
+            }
+        }
+
+        private bool TryFindVanillaBenchPosInRoom(GameMap gameMap, RoomRecord hostRoom, out float mx, out float my)
+        {
+            mx = 0f;
+            my = 0f;
+            if (gameMap == null || hostRoom == null) return false;
+            EnsureGameMapSpatialCache(gameMap);
+            if (_cachedBenchPins.Count == 0) return false;
+
+            Transform gmTf = gameMap.transform;
+            for (int i = 0; i < _cachedBenchPins.Count; i++)
+            {
+                var mp = _cachedBenchPins[i];
+                if (mp == null) continue;
+
+                string parentSceneName = null;
+                if (MapPinParentSceneField != null)
+                {
+                    try
+                    {
+                        if (MapPinParentSceneField.GetValue(mp) is GameMapScene gms && gms != null)
+                            parentSceneName = !string.IsNullOrEmpty(gms.Name) ? gms.Name : gms.gameObject.name;
+                    }
+                    catch { }
+                }
+                if (string.IsNullOrEmpty(parentSceneName))
+                {
+                    var anc = mp.GetComponentInParent<GameMapScene>(true);
+                    if (anc != null)
+                        parentSceneName = !string.IsNullOrEmpty(anc.Name) ? anc.Name : anc.gameObject.name;
+                }
+                if (string.IsNullOrEmpty(parentSceneName)) continue;
+
+                if (!string.Equals(parentSceneName, hostRoom.RawScene, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(parentSceneName, hostRoom.SceneLower, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                Vector3 gmLocal = gmTf.InverseTransformPoint(mp.transform.position);
+                if (TryProjectIntoKnownRoom(gmLocal, hostRoom, out mx, out my))
+                {
+                    if (hostRoom.Th >= 35)
+                    {
+                        float curLy = ((_assets.Index.ImgH - my) + _assets.Index.Oy) - hostRoom.Ry;
+                        if (TryEstimateRoomFloorBand(hostRoom, out float floorMinLy, out float floorMaxLy) && curLy > floorMaxLy + 8f)
+                        {
+                            float clampedLy = Mathf.Clamp(floorMinLy + (floorMaxLy - floorMinLy) * 0.5f, 3f, hostRoom.Th - 3f);
+                            my = _assets.Index.ImgH - ((hostRoom.Ry + clampedLy) - _assets.Index.Oy);
+                        }
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void GetHostFallbackBenchPos(RoomRecord hostRoom, out float mx, out float my)
+        {
+            mx = hostRoom.X + hostRoom.W * 0.5f;
+            if (TryEstimateRoomFloorBand(hostRoom, out float floorMinLy, out float floorMaxLy))
+            {
+                float midLy = Mathf.Clamp(floorMinLy + (floorMaxLy - floorMinLy) * 0.5f, 3f, hostRoom.Th - 3f);
+                my = _assets.Index.ImgH - ((hostRoom.Ry + midLy) - _assets.Index.Oy);
+            }
+            else
+            {
+                my = hostRoom.Y + hostRoom.H * 0.72f;
+            }
+
+            if (hostRoom.Facilities != null && hostRoom.Facilities.Count > 0)
+            {
+                var facPts = new List<(float Mx, float My)>(hostRoom.Facilities.Count);
+                for (int i = 0; i < hostRoom.Facilities.Count; i++)
+                    facPts.Add((hostRoom.Facilities[i].Mx, hostRoom.Facilities[i].My));
+                var resolved = IndoorBenchResolver.ResolveAntiOverlap(mx, my, hostRoom, facPts, 14f);
+                mx = resolved.Mx;
+                my = resolved.My;
             }
         }
 
