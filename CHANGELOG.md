@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.3] - 2026-12-17
+
+### Added
+- **Main-Map Indoor Bench Proxy Pins (`ShowIndoorBenchesOnMainMap`, #6)**: Projects all 11 directly connected indoor sub-room benches (`Bellshrine_Enclave -> Song_Enclave`, `Belltown_Room_Spare -> Belltown`, `Room_Diving_Bell -> Dock_12`, etc.) onto their main-map host entrances via forward doors or reverse match + vanilla `Bench` `MapPin` projection, keeping vanilla bench visuals, anti-overlap nudging, Scheme A visibility (inheriting host `RoomHasZoneMap`), indoor 16:9 preview snapshots, and direct Benches-Only teleportation; added pure-logic `IndoorBenchResolver` and 5 unit tests (`81/81` passing).
+
+### Fixed
+- **Live `Physics2D` Bench & Safe-Spot Landing Calibration**: Validated bench landings (probing from `(Lx, Ly + 0.6)`) and precomputed safe spots against live `Physics2D` colliders in `TeleportService.ResolveRuntimeSafeLanding` so teleporting onto non-tilemap `BoxCollider2D`/`PolygonCollider2D` floors (e.g. `Room_Diving_Bell`, `Bellshrine_Enclave`) never clips into the floor.
+
 ## [2.3.2] - 2026-12-16
 
 ### Added
