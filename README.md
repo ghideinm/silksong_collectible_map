@@ -150,6 +150,12 @@ dotnet build src/SilksongCollectibleMap/SilksongCollectibleMap.csproj -c Release
 
 ---
 
+## 排错与反馈
+
+遇到启动建包失败、地图异常或 Mod 冲突时，请参阅 [SUPPORT.md](SUPPORT.md) 的 30 秒自助排查清单；如果你本机装有 AI 编程助手（Claude Code / Codex / Cursor / Antigravity 等），也可以直接复制其中的 **AI Agent 一键诊断提示词**，让 Agent 自动脱敏采集 BepInEx / Unity 日志并提交 GitHub Issue。
+
+---
+
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。

@@ -100,6 +100,12 @@ To build against a local Steam installation instead, pass `-p:UseLocalGameLibs=t
 
 ---
 
+## Troubleshooting & Bug Reports
+
+For a 30-second setup checklist and common fixes, see [SUPPORT.md](SUPPORT.md). If you use a local AI coding agent (Claude Code, Codex, Cursor, Antigravity, etc.), you can also copy the **AI Agent Auto-Report Prompt** in `SUPPORT.md` to automatically gather redacted BepInEx/Unity logs and submit a GitHub Issue.
+
+---
+
 ## License
 
 Released under the [MIT License](LICENSE).
