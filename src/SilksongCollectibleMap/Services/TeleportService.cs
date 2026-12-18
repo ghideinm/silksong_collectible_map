@@ -129,6 +129,7 @@ namespace SilksongCollectibleMap
                 if (sameScene)
                 {
                     Vector2 landPos = ResolveRuntimeSafeLanding(target);
+                    _log.LogInfo($"[真实地形地图] 落地校准 -> {target.RawScene} ({landPos.x:F2}, {landPos.y:F2}) (rawSafe={target.SafeX:F1},{target.SafeY:F1}, item={target.Lx:F1},{target.Ly:F1})");
                     PlaceHeroSafely(hc, landPos.x, landPos.y, invulnSeconds);
                     if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
                     ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
@@ -187,6 +188,7 @@ namespace SilksongCollectibleMap
                 {
                     // Always validate landing against live Physics2D terrain (catches non-tilemap platforms/floors like Diving Bell)
                     Vector2 landPos = ResolveRuntimeSafeLanding(target);
+                    _log.LogInfo($"[真实地形地图] 落地校准 -> {target.RawScene} ({landPos.x:F2}, {landPos.y:F2}) (rawSafe={target.SafeX:F1},{target.SafeY:F1}, item={target.Lx:F1},{target.Ly:F1})");
 
                     // Always place Hornet at landPos on frame 0 so she never lands at the room entry gate,
                     // then hold across 0.25s while aborting immediately if the player opens a menu/map on arrival!
@@ -428,58 +430,103 @@ namespace SilksongCollectibleMap
             int terrainMask = LayerMask.GetMask("Terrain");
             if (terrainMask == 0) terrainMask = 1 << 8;
 
-            Vector2 boxSize = new Vector2(0.75f, 1.45f);
-            // Benches always sit directly on the real walkable floor (including non-tilemap BoxCollider2D/PolygonCollider2D
-            // platforms like Room_Diving_Bell and Bellshrine_Enclave), so probe right above the bench's own (Lx, Ly)
-            // instead of blindly trusting offline tilemap-only SafeY which can fall beneath custom floor colliders.
-            Vector2 probe = target.IsBench
-                ? new Vector2(target.Lx, target.Ly + 0.6f)
-                : new Vector2(target.SafeX, target.SafeY);
+            Vector2 colOffset = Vector2.zero;
+            Vector2 colSize = new Vector2(0.75f, 1.65f);
+            var heroCol = HeroController.instance != null ? HeroController.instance.GetComponent<BoxCollider2D>() : null;
+            if (heroCol != null)
+            {
+                colOffset = heroCol.offset;
+                colSize = new Vector2(Mathf.Max(0.6f, heroCol.size.x + 0.1f), Mathf.Max(1.4f, heroCol.size.y + 0.1f));
+            }
+            float feetDist = Mathf.Max(1.05f, -colOffset.y + colSize.y * 0.5f + 0.12f);
+
+            // Probe above grounded benches and grounded collectibles/chests instead of trusting raw tilemap SafeY,
+            // which can fall below thin EdgeCollider2D or non-tilemap floor colliders.
+            Vector2 probe;
+            if (target.IsBench)
+                probe = new Vector2(target.Lx, target.Ly + 0.6f);
+            else if (target.HasPrecomputedSafeSpot && target.Ly > target.SafeY && (target.Ly - target.SafeY) <= 2.5f)
+                probe = new Vector2(target.Lx, target.Ly + 0.4f);
+            else if (target.HasPrecomputedSafeSpot)
+                probe = new Vector2(target.SafeX, target.SafeY + 0.55f);
+            else
+                probe = new Vector2(target.SafeX, target.SafeY);
 
             bool IsSpotClear(Vector2 pt)
             {
-                if (Physics2D.OverlapBox(pt, boxSize, 0f, terrainMask) != null)
-                    return false;
-                var cols = Physics2D.OverlapBoxAll(pt, boxSize, 0f);
+                Vector2 boxCenter = pt + colOffset;
+                var terrainCols = Physics2D.OverlapBoxAll(boxCenter, colSize, 0f, terrainMask);
+                for (int i = 0; i < terrainCols.Length; i++)
+                {
+                    if (terrainCols[i] != null && !terrainCols[i].isTrigger)
+                        return false;
+                }
+                var cols = Physics2D.OverlapBoxAll(boxCenter, colSize, 0f);
                 for (int i = 0; i < cols.Length; i++)
                 {
-                    if (cols[i] != null && cols[i].GetComponentInParent<DamageHero>() != null)
+                    // Reject direct environmental hazards (spikes/acid/lava), not enemy Alert Range triggers or roaming enemies.
+                    if (cols[i] != null && cols[i].GetComponent<DamageHero>() != null && cols[i].GetComponentInParent<HealthManager>() == null)
                         return false;
                 }
                 return true;
             }
 
-            if (!target.IsBench && target.HasPrecomputedSafeSpot && IsSpotClear(probe))
-                return probe;
+            bool HasSolidLineOfSight(Vector2 from, Vector2 to)
+            {
+                var hits = Physics2D.LinecastAll(from, to, terrainMask);
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    if (hits[i].collider != null && !hits[i].collider.isTrigger)
+                        return false;
+                }
+                return true;
+            }
 
-            // 1. If target overlaps solid terrain or a hazard, spiral outward to find the nearest clear air pocket
+            // 1. If target overlaps solid terrain or a hazard, spiral outward (preferring unblocked LOS to stay in the same chamber)
             if (!IsSpotClear(probe))
             {
                 float[] radii = { 1.0f, 2.0f, 3.0f, 4.5f, 6.5f, 9.0f };
                 float[] dx = { 0f, 1f, -1f, 0f, 0.71f, -0.71f, 0.71f, -0.71f };
                 float[] dy = { 1f, 0f, 0f, -1f, 0.71f, 0.71f, -0.71f, -0.71f };
                 bool found = false;
+                Vector2? fallbackCand = null;
                 for (int ri = 0; ri < radii.Length && !found; ri++)
                 {
                     float r = radii[ri];
                     for (int d = 0; d < 8; d++)
                     {
                         Vector2 cand = new Vector2(probe.x + dx[d] * r, probe.y + dy[d] * r);
-                        if (IsSpotClear(cand))
+                        if (!IsSpotClear(cand)) continue;
+                        if (HasSolidLineOfSight(probe, cand))
                         {
                             probe = cand;
                             found = true;
                             break;
                         }
+                        if (!fallbackCand.HasValue)
+                            fallbackCand = cand;
                     }
                 }
+                if (!found && fallbackCand.HasValue)
+                    probe = fallbackCand.Value;
             }
 
-            // 2. Gently snap down to nearby solid ground (within 14 tiles) so floating pins never freefall
-            RaycastHit2D hit = Physics2D.Raycast(probe, Vector2.down, 14f, terrainMask);
-            if (hit.collider != null && hit.distance > 1.05f)
+            // 2. Gently snap to nearby non-trigger solid ground (within 14 tiles) using true hero feet clearance
+            var downHits = Physics2D.RaycastAll(probe, Vector2.down, 14f, terrainMask);
+            RaycastHit2D bestHit = default;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < downHits.Length; i++)
             {
-                Vector2 grounded = new Vector2(probe.x, hit.point.y + 0.95f);
+                var h = downHits[i];
+                if (h.collider != null && !h.collider.isTrigger && h.distance > 0.01f && h.distance < bestDist)
+                {
+                    bestDist = h.distance;
+                    bestHit = h;
+                }
+            }
+            if (bestHit.collider != null)
+            {
+                Vector2 grounded = new Vector2(probe.x, bestHit.point.y + feetDist);
                 if (IsSpotClear(grounded))
                     return grounded;
             }
