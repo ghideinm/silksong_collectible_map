@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.4] - 2026-12-18
+
+### Added
+- **FSM Behavior-Primitive Collectible Extraction (Schema v9, `700 -> 728` items)**: Added Branch J in `TerrainCacheBuilder.Collectibles.cs` to extract persistent currency/shard chests (`Chest Control` + `Geo*`/`Shard*` vars, such as `Dock_06_Church` `City Shard Chest` / `甲壳碎片宝箱`), shard deposits (`SpawnAndFlingShellShards`), and interactive `SavedItemGet*` pickups / Citadel Map Machines; added real-time in-room chest & shard fossil completion tracking (`PersistentBoolItem` + `Chest Control` `Activated`) so opening a chest marks `✓` before leaving the room.
+- **Complete Physical Entity Anchoring for All Native Station & Shop POIs**: Added scene scanning for `door_fastTravelExit` (`bellway`), `door_tubeEnter` (`ventrica`), `door_arriveByBoat` (`boat`), `SimpleQuestsShopOwner`, `BayBoatbugShop`, and `Librarian`, plus split sub-scene suffix normalization (`NativePinHelpers.NormalizeVanillaMapSceneName`, stripping `_right`/`_left`/`_top`/`_bot`/`_main`/`_destroyed`), anchoring all `39/39` active vanilla POIs (including `Bellway_03`, previously skewed to the right cliff) to their true world coordinates and safe landing spots.
+
+### Fixed
+- **Legacy Build NRE Isolation, Compact FFD Layout & Old-GPU Memory Guards (#7)**:
+  - Added `SafeGetBaseField` fault isolation across all bundle/FSM/collectible reads plus `scriptTypes` fast-skip for unmapped Unity/third-party scripts, preventing single bad components in older Silksong builds from discarding room terrain & doorway topology; logged full stack traces for the first 3 scene/collectible errors and prevented Mono background rebuild threads from starving Unity startup.
+  - Unified sub-area & atlas panel packing into a height-descending First-Fit (FFD) layout with an old-GPU-safe width cap (`<= 8192px`, packing official Silksong cleanly into `7621x3186` / `8` tiles — smaller area and zero bottom void), added empty terrain tile culling, enforced scale-aware `MaxScaledTilePixels` & `SystemInfo.maxTextureSize` guards during rebuild and `FogMaskTexture` creation.
+- **Teleport Floor Clearance & Enemy Alert Range Fix**: Measured live `BoxCollider2D` hero feet offset, filtered out `isTrigger` colliders and roaming enemy `Alert Range` triggers (`HealthManager`) from static hazard checks, and enforced terrain line-of-sight during spiral pocket search so landings next to guarded chests never clip through thin floors.
+
 ## [2.3.3] - 2026-12-17
 
 ### Added
