@@ -32,7 +32,7 @@ namespace SilksongCollectibleMap
                     var af = am.LoadAssetsFileFromBundle(bun, i, false);
                     foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoScript))
                     {
-                        var bf = am.GetBaseField(af, info);
+                        var bf = SafeGetBaseField(am, af, info);
                         if (bf != null)
                         {
                             var nameField = bf["m_ClassName"];
@@ -62,7 +62,7 @@ namespace SilksongCollectibleMap
                     var af = am.LoadAssetsFileFromBundle(bun, i, false);
                     foreach (var info in af.file.GetAssetsOfType(AssetClassID.GameObject))
                     {
-                        var bf = am.GetBaseField(af, info);
+                        var bf = SafeGetBaseField(am, af, info);
                         if (bf == null) continue;
                         string n = bf["m_Name"].AsString;
                         if (!string.IsNullOrEmpty(n) && !outNames.ContainsKey(n))
@@ -77,6 +77,18 @@ namespace SilksongCollectibleMap
             finally
             {
                 SafeUnload(am);
+            }
+        }
+
+        private static AssetTypeValueField SafeGetBaseField(AssetsManager am, AssetsFileInstance af, AssetFileInfo info)
+        {
+            try
+            {
+                return am.GetBaseField(af, info);
+            }
+            catch (Exception)
+            {
+                return null;
             }
         }
 
@@ -97,21 +109,25 @@ namespace SilksongCollectibleMap
             string bpath,
             string sceneKey,
             Dictionary<long, string> msMap,
-            Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex)
+            Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex,
+            Action<string> logInfo = null,
+            Func<bool> shouldLogCollectibleStack = null)
         {
             var bun = am.LoadBundleFile(bpath, true);
-            var dirs = bun.file.BlockAndDirInfo.DirectoryInfos;
+            var dirs = bun?.file?.BlockAndDirInfo?.DirectoryInfos;
             var room = new ExtractedRoom { SceneKey = sceneKey };
+            if (dirs == null) return room;
 
             for (int di = 0; di < dirs.Count; di++)
             {
                 if ((dirs[di].Flags & 4) == 0) continue;
                 var af = am.LoadAssetsFileFromBundle(bun, di, false);
+                if (af?.file?.Metadata == null) continue;
 
                 // Extract exact scene name from AssetBundle container
                 foreach (var info in af.file.GetAssetsOfType(AssetClassID.AssetBundle))
                 {
-                    var bf = am.GetBaseField(af, info);
+                    var bf = SafeGetBaseField(am, af, info);
                     if (bf == null) continue;
                     var arr = bf["m_Container"]["Array"];
                     if (!arr.IsDummy)
@@ -135,7 +151,7 @@ namespace SilksongCollectibleMap
                 var gos = new Dictionary<long, GoInfo>(goInfos.Count);
                 foreach (var info in goInfos)
                 {
-                    var bf = am.GetBaseField(af, info);
+                    var bf = SafeGetBaseField(am, af, info);
                     if (bf == null) continue;
                     gos[info.PathId] = new GoInfo
                     {
@@ -150,7 +166,7 @@ namespace SilksongCollectibleMap
                 var goToTr = new Dictionary<long, long>(trInfos.Count);
                 foreach (var info in trInfos)
                 {
-                    var bf = am.GetBaseField(af, info);
+                    var bf = SafeGetBaseField(am, af, info);
                     if (bf == null) continue;
                     long goPid = bf["m_GameObject"]["m_PathID"].AsLong;
                     long fatherPid = bf["m_Father"]["m_PathID"].AsLong;
@@ -217,11 +233,14 @@ namespace SilksongCollectibleMap
                 var hazardGoPids = new HashSet<long>();
                 var colMbs = new List<CachedMono>();
                 var fsmInfosByGo = new Dictionary<long, List<AssetFileInfo>>();
+                var healthManagerGoPids = new HashSet<long>();
                 var scriptTypes = af.file.Metadata.ScriptTypes;
+                int scriptTypeCount = scriptTypes != null ? scriptTypes.Count : 0;
 
                 var extMeta = af.file.Metadata.Externals;
-                string[] externals = new string[extMeta.Count];
-                for (int ei = 0; ei < extMeta.Count; ei++)
+                int extCount = extMeta != null ? extMeta.Count : 0;
+                string[] externals = new string[extCount];
+                for (int ei = 0; ei < extCount; ei++)
                     externals[ei] = Path.GetFileName(extMeta[ei].PathName ?? "").ToLowerInvariant();
 
                 foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
@@ -229,16 +248,21 @@ namespace SilksongCollectibleMap
                     // Fast class check via ScriptTypes (avoids decoding ~98% of MonoBehaviours!)
                     string cls = null;
                     ushort scriptIdx = info.GetScriptIndex(af.file);
-                    if (scriptIdx != ushort.MaxValue && scriptIdx < scriptTypes.Count)
+                    if (scriptIdx != ushort.MaxValue && scriptIdx < scriptTypeCount)
                     {
-                        long fastPid = scriptTypes[scriptIdx].PathId;
-                        msMap.TryGetValue(fastPid, out cls);
+                        var st = scriptTypes[scriptIdx];
+                        long fastPid = st != null ? st.PathId : 0;
+                        if (fastPid != 0)
+                        {
+                            if (!msMap.TryGetValue(fastPid, out cls))
+                                continue;
+                        }
                     }
 
                     AssetTypeValueField bf = null;
                     if (cls == null)
                     {
-                        bf = am.GetBaseField(af, info);
+                        bf = SafeGetBaseField(am, af, info);
                         if (bf == null) continue;
                         long scrPid = bf["m_Script"]["m_PathID"].AsLong;
                         if (!msMap.TryGetValue(scrPid, out cls)) continue;
@@ -269,13 +293,61 @@ namespace SilksongCollectibleMap
                         continue;
                     }
 
+                    if (cls == "HealthManager")
+                    {
+                        long hmGoPid;
+                        if (bf != null)
+                        {
+                            hmGoPid = bf["m_GameObject"]["m_PathID"].AsLong;
+                        }
+                        else
+                        {
+                            af.file.Reader.Position = info.GetAbsoluteByteOffset(af.file) + 4;
+                            hmGoPid = af.file.Reader.ReadInt64();
+                        }
+                        if (hmGoPid != 0)
+                            healthManagerGoPids.Add(hmGoPid);
+                        continue;
+                    }
+
+                    if (cls == "PlayMakerNPC")
+                    {
+                        long npcGoPid;
+                        if (bf != null)
+                        {
+                            npcGoPid = bf["m_GameObject"]["m_PathID"].AsLong;
+                        }
+                        else
+                        {
+                            af.file.Reader.Position = info.GetAbsoluteByteOffset(af.file) + 4;
+                            npcGoPid = af.file.Reader.ReadInt64();
+                        }
+                        if (npcGoPid != 0 && gos.TryGetValue(npcGoPid, out var npcGo)
+                            && string.Equals(npcGo.Name, "Librarian", StringComparison.Ordinal)
+                            && goToTr.TryGetValue(npcGoPid, out long npcTr))
+                        {
+                            var npcWt = GetWorld(npcTr);
+                            if (npcWt.Active)
+                            {
+                                room.Facilities.Add(new RawFacilityData
+                                {
+                                    Kind = "shop",
+                                    Name = "Librarian",
+                                    X = Round2(npcWt.Wx),
+                                    Y = Round2(npcWt.Wy),
+                                });
+                            }
+                        }
+                        continue;
+                    }
+
                     bool isTerrain = TargetMonoClasses.Contains(cls);
                     bool isCollectible = IsCollectibleClass(cls);
                     if (!isTerrain && !isCollectible) continue;
 
                     if (bf == null)
                     {
-                        bf = am.GetBaseField(af, info);
+                        bf = SafeGetBaseField(am, af, info);
                         if (bf == null) continue;
                     }
 
@@ -357,11 +429,12 @@ namespace SilksongCollectibleMap
                         string target = (bf["targetScene"].AsString ?? "").Trim();
                         string entry = (bf["entryPoint"].AsString ?? "").Trim();
                         bool isDoor = bf["isADoor"].AsBool;
+                        string tpName = (goi.Name ?? "").Trim();
                         if (!string.IsNullOrEmpty(target))
                         {
                             room.Transitions.Add(new TransitionData
                             {
-                                Name = goi.Name ?? "",
+                                Name = tpName,
                                 X = Round2(wt.Wx),
                                 Y = Round2(wt.Wy),
                                 TargetLower = target.ToLowerInvariant(),
@@ -369,6 +442,37 @@ namespace SilksongCollectibleMap
                                 Entry = entry,
                                 IsDoor = isDoor,
                                 Active = wt.Active,
+                            });
+                        }
+
+                        if (string.Equals(tpName, "door_fastTravelExit", StringComparison.OrdinalIgnoreCase))
+                        {
+                            room.Facilities.Add(new RawFacilityData
+                            {
+                                Kind = "bellway",
+                                Name = tpName,
+                                X = Round2(wt.Wx),
+                                Y = Round2(wt.Wy),
+                            });
+                        }
+                        else if (string.Equals(tpName, "door_tubeEnter", StringComparison.OrdinalIgnoreCase))
+                        {
+                            room.Facilities.Add(new RawFacilityData
+                            {
+                                Kind = "ventrica",
+                                Name = tpName,
+                                X = Round2(wt.Wx),
+                                Y = Round2(wt.Wy),
+                            });
+                        }
+                        else if (string.Equals(tpName, "door_arriveByBoat", StringComparison.OrdinalIgnoreCase))
+                        {
+                            room.Facilities.Add(new RawFacilityData
+                            {
+                                Kind = "boat",
+                                Name = tpName,
+                                X = Round2(wt.Wx),
+                                Y = Round2(wt.Wy),
                             });
                         }
                     }
@@ -395,7 +499,7 @@ namespace SilksongCollectibleMap
                     int W = room.TmW, H = room.TmH;
                     foreach (var info in af.file.GetAssetsOfType(AssetClassID.BoxCollider2D))
                     {
-                        var bf = am.GetBaseField(af, info);
+                        var bf = SafeGetBaseField(am, af, info);
                         if (bf == null || !bf["m_Enabled"].AsBool) continue;
                         long goPid = bf["m_GameObject"]["m_PathID"].AsLong;
                         if (!goToTr.TryGetValue(goPid, out long trPid)) continue;
@@ -433,7 +537,18 @@ namespace SilksongCollectibleMap
                 }
 
                 // Pass 3: Extract collectibles & Lost Flea anchors in the same scene pass
-                ExtractSceneCollectibles(am, af, room, sceneKey, externals, gos, trs, goToTr, GetWorld, colMbs, fsmInfosByGo, assetIndex);
+                // Isolate collectible/FSM parsing faults so older/modified game builds never discard room terrain & doorway topology.
+                try
+                {
+                    ExtractSceneCollectibles(am, af, room, sceneKey, externals, gos, trs, goToTr, GetWorld, colMbs, fsmInfosByGo, healthManagerGoPids, assetIndex);
+                }
+                catch (Exception ex)
+                {
+                    bool withStack = shouldLogCollectibleStack != null && shouldLogCollectibleStack();
+                    logInfo?.Invoke(withStack
+                        ? $"[真实地形重建] 场景 {sceneKey} 收集物解析异常（已保留地形与门连接）: {ex}"
+                        : $"[真实地形重建] 场景 {sceneKey} 收集物解析异常（已保留地形与门连接）: {ex.Message}");
+                }
             }
 
             return room;

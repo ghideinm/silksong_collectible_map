@@ -121,6 +121,34 @@ namespace SilksongCollectibleMap
 
             try { _liveCurrencyObjs = UnityEngine.Object.FindObjectsByType<CurrencyObjectBase>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
             catch (Exception ex) { _liveCurrencyObjs = Array.Empty<CurrencyObjectBase>(); LogProbeDebug("缓存当前房间 CurrencyObjectBase", ex); }
+
+            _liveChestBools.Clear();
+            try
+            {
+                _livePersistentBools = UnityEngine.Object.FindObjectsByType<PersistentBoolItem>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < _livePersistentBools.Length; i++)
+                {
+                    var pi = _livePersistentBools[i];
+                    if (pi == null) continue;
+                    var fsms = pi.GetComponents<PlayMakerFSM>();
+                    for (int fi = 0; fi < fsms.Length; fi++)
+                    {
+                        var fsm = fsms[fi];
+                        if (fsm != null && fsm.FsmName == "Chest Control")
+                        {
+                            var actBool = fsm.FsmVariables?.GetFsmBool("Activated");
+                            if (actBool != null)
+                                _liveChestBools.Add((pi, actBool));
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _livePersistentBools = Array.Empty<PersistentBoolItem>();
+                _liveChestBools.Clear();
+                LogProbeDebug("缓存当前房间 PersistentBoolItem", ex);
+            }
         }
 
         private void OverlayLiveActiveSceneState()
@@ -257,6 +285,30 @@ namespace SilksongCollectibleMap
                 }
             }
             catch (Exception ex) { LogProbeDebug("实时同步当前房间 CurrencyObjectBase", ex); }
+
+            // 6. Live PersistentBoolItem & Chest Control FSM ("Activated")
+            try
+            {
+                var pbs = _livePersistentBools;
+                for (int i = 0; i < pbs.Length; i++)
+                {
+                    var pi = pbs[i];
+                    if (pi == null || pi.ItemData == null || !pi.ItemData.Value) continue;
+                    ResolvePersistentKey(pi, activeScene, pi.name, out string sc, out string id);
+                    if (!string.IsNullOrEmpty(id))
+                        _pBoolSnap[(sc, id)] = true;
+                }
+
+                for (int i = 0; i < _liveChestBools.Count; i++)
+                {
+                    var (pi, actBool) = _liveChestBools[i];
+                    if (pi == null || actBool == null || !actBool.Value) continue;
+                    ResolvePersistentKey(pi, activeScene, pi.name, out string sc, out string id);
+                    if (!string.IsNullOrEmpty(id))
+                        _pBoolSnap[(sc, id)] = true;
+                }
+            }
+            catch (Exception ex) { LogProbeDebug("实时同步当前房间 PersistentBoolItem / Chest", ex); }
         }
 
         private void FillPersistentSnapshot(object collection, Action<string, string, object> onItem)

@@ -45,6 +45,8 @@ namespace SilksongCollectibleMap
         private BreakableHolder[] _liveBreakableHolders = Array.Empty<BreakableHolder>();
         private CollectableItemPickup[] _liveItemPickups = Array.Empty<CollectableItemPickup>();
         private CurrencyObjectBase[] _liveCurrencyObjs = Array.Empty<CurrencyObjectBase>();
+        private PersistentBoolItem[] _livePersistentBools = Array.Empty<PersistentBoolItem>();
+        private readonly List<(PersistentBoolItem Pi, HutongGames.PlayMaker.FsmBool Activated)> _liveChestBools = new List<(PersistentBoolItem, HutongGames.PlayMaker.FsmBool)>();
 
         // Reflection caches
         private readonly Dictionary<string, MemberInfo> _pdMemberCache = new Dictionary<string, MemberInfo>(StringComparer.OrdinalIgnoreCase);
@@ -600,13 +602,15 @@ namespace SilksongCollectibleMap
             {
                 string n = (it.Name ?? "").ToLowerInvariant();
                 if (n.Contains("string") || n.Contains("hang")) return MapLocale.T(isChineseUi, "Rosary String", "悬挂念珠串");
-                if (n.Contains("chest") || n.Contains("cache") || n.Contains("shrine")) return MapLocale.T(isChineseUi, "Rosary Cache / Shrine", "念珠堆 / 祭坛");
+                if (n.Contains("chest")) return MapLocale.T(isChineseUi, "Rosary Chest", "念珠宝箱");
+                if (n.Contains("cache") || n.Contains("shrine")) return MapLocale.T(isChineseUi, "Rosary Cache / Shrine", "念珠堆 / 祭坛");
                 if (n.Contains("rock") || n.Contains("deposit")) return MapLocale.T(isChineseUi, "Rosary Deposit", "念珠矿堆");
                 return MapLocale.T(isChineseUi, "Rosary Beads", "一次性念珠");
             }
             if (it.Cat == "shards")
             {
                 string n = (it.Name ?? "").ToLowerInvariant();
+                if (n.Contains("chest")) return MapLocale.T(isChineseUi, "Shell Shard Chest", "甲壳碎片宝箱");
                 if (n.Contains("fossil") || n.Contains("deposit") || n.Contains("rock")) return MapLocale.T(isChineseUi, "Shell Shard Deposit", "甲壳碎片矿");
                 return MapLocale.T(isChineseUi, "Shell Shard Bundle", "甲壳碎片包");
             }

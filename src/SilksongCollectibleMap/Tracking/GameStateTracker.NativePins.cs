@@ -537,7 +537,7 @@ namespace SilksongCollectibleMap
                 if (parentScene == null) continue;
 
                 string hintScene = !string.IsNullOrEmpty(parentScene.Name) ? parentScene.Name : parentScene.gameObject.name;
-                if (string.IsNullOrEmpty(hintScene) || !_assets.RoomByScene.TryGetValue(hintScene, out var room) || room == null)
+                if (string.IsNullOrEmpty(hintScene) || !TryResolveRoomByHintScene(hintScene, out var room) || room == null)
                     continue;
 
                 // Honor fog/discovery rule on the parent room unless RevealAllTerrain is ON
@@ -546,82 +546,92 @@ namespace SilksongCollectibleMap
 
                 Vector3 pinLocal = gmTf.InverseTransformPoint(mp.transform.position);
                 string pinNameLower = ((mp.gameObject.name ?? "") + "_" + (sp != null ? sp.name : "")).ToLowerInvariant();
+                string wantedKind = NativePinHelpers.ResolveFacilityKindForPin(pinNameLower);
                 float mx = 0f, my = 0f;
                 bool positioned = false;
                 bool hasExactPhysicalAnchor = false;
                 bool hasCustomSafeSpot = false;
                 float safeX = 0f, safeY = 0f;
 
-                // 1. Fast-travel stations (Bellway / Ventrica): snap directly to the exact physical transition door in this room when present
-                if (room.Transitions != null && room.Transitions.Count > 0)
+                // 1. Scanned physical functional facilities (Bellway / Ventrica / Boat / ShopOwner* / Mapper / Spa water / Librarian):
+                //    Combines vanilla MapPin visibility & icon with exact scanned world coordinates & tilemap-verified SafeX/SafeY.
+                if (!string.IsNullOrEmpty(wantedKind) && room.Facilities != null && room.Facilities.Count > 0)
                 {
-                    bool isBellwayPin = pinNameLower.Contains("bellway") || pinNameLower.Contains("stag");
-                    bool isVentricaPin = pinNameLower.Contains("tube") || pinNameLower.Contains("ventrica");
-                    if (isBellwayPin || isVentricaPin)
+                    bool hasProj = TryProjectIntoKnownRoom(pinLocal, room, out float projMx, out float projMy);
+                    int bestIdx = -1;
+                    bool bestCondOk = false;
+                    float bestDistSq = float.MaxValue;
+
+                    for (int f = 0; f < room.Facilities.Count; f++)
                     {
-                        TransitionRecord bestDoor = null;
-                        for (int t = 0; t < room.Transitions.Count; t++)
+                        var fac = room.Facilities[f];
+                        if (!string.Equals(fac.Kind, wantedKind, StringComparison.Ordinal)) continue;
+                        if (claimedFacilities.Contains((room.Id, f))) continue;
+
+                        bool condOk = EvaluateConditions(fac.Conds, pd);
+                        float distSq = hasProj
+                            ? ((fac.Mx - projMx) * (fac.Mx - projMx) + (fac.My - projMy) * (fac.My - projMy))
+                            : fac.Ly * fac.Ly;
+
+                        if (bestIdx < 0 || (condOk && !bestCondOk) || (condOk == bestCondOk && distSq < bestDistSq))
                         {
-                            var tr = room.Transitions[t];
-                            string tgt = (tr.TargetLower ?? "").ToLowerInvariant();
-                            bool match = isBellwayPin ? tgt.Contains("bellway") : (tgt.Contains("tube") || tgt.Contains("ventrica"));
-                            if (!match) continue;
-                            if (bestDoor == null || (tr.IsDoor && !bestDoor.IsDoor))
-                                bestDoor = tr;
+                            bestIdx = f;
+                            bestCondOk = condOk;
+                            bestDistSq = distSq;
                         }
-                        if (bestDoor != null)
-                        {
-                            mx = bestDoor.Mx;
-                            my = bestDoor.My;
-                            positioned = true;
-                            hasExactPhysicalAnchor = true;
-                        }
+                    }
+
+                    if (bestIdx >= 0)
+                    {
+                        var chosen = room.Facilities[bestIdx];
+                        claimedFacilities.Add((room.Id, bestIdx));
+                        mx = chosen.Mx;
+                        my = chosen.My;
+                        safeX = chosen.SafeX;
+                        safeY = chosen.SafeY;
+                        positioned = true;
+                        hasExactPhysicalAnchor = true;
+                        hasCustomSafeSpot = true;
                     }
                 }
 
-                // 2. Scanned physical functional facilities (ShopOwner / SimpleShopMenuOwner / BayBoatbugShop / Spa water):
-                //    Combines vanilla MapPin visibility & icon with exact scanned world coordinates & tilemap-verified SafeX/SafeY.
-                if (!positioned && room.Facilities != null && room.Facilities.Count > 0)
+                // 2. Adjacent-room fast-travel/dock transition door fallback (e.g. Bonetown -> bellway_01, Bay_Cave_01 -> bay_submersible)
+                if (!positioned && (wantedKind == "bellway" || wantedKind == "ventrica" || wantedKind == "boat")
+                    && room.Transitions != null && room.Transitions.Count > 0)
                 {
-                    string wantedKind = ResolveFacilityKindForPin(pinNameLower);
-                    if (!string.IsNullOrEmpty(wantedKind))
+                    TransitionRecord bestDoor = null;
+                    for (int t = 0; t < room.Transitions.Count; t++)
                     {
-                        bool hasProj = TryProjectIntoKnownRoom(pinLocal, room, out float projMx, out float projMy);
-                        int bestIdx = -1;
-                        bool bestCondOk = false;
-                        float bestDistSq = float.MaxValue;
-
-                        for (int f = 0; f < room.Facilities.Count; f++)
+                        var tr = room.Transitions[t];
+                        string tgt = (tr.TargetLower ?? "").ToLowerInvariant();
+                        bool match = wantedKind == "bellway"
+                            ? tgt.Contains("bellway")
+                            : (wantedKind == "ventrica"
+                                ? (tgt.Contains("tube") || tgt.Contains("ventrica"))
+                                : (tgt.Contains("boat") || tgt.Contains("submersible")));
+                        if (!match && !string.IsNullOrEmpty(tr.TargetLower)
+                            && _assets.RoomByScene.TryGetValue(tr.TargetLower, out var dstRoom)
+                            && dstRoom?.Facilities != null)
                         {
-                            var fac = room.Facilities[f];
-                            if (!string.Equals(fac.Kind, wantedKind, StringComparison.Ordinal)) continue;
-                            if (claimedFacilities.Contains((room.Id, f))) continue;
-
-                            bool condOk = EvaluateConditions(fac.Conds, pd);
-                            float distSq = hasProj
-                                ? ((fac.Mx - projMx) * (fac.Mx - projMx) + (fac.My - projMy) * (fac.My - projMy))
-                                : fac.Ly * fac.Ly;
-
-                            if (bestIdx < 0 || (condOk && !bestCondOk) || (condOk == bestCondOk && distSq < bestDistSq))
+                            for (int f = 0; f < dstRoom.Facilities.Count; f++)
                             {
-                                bestIdx = f;
-                                bestCondOk = condOk;
-                                bestDistSq = distSq;
+                                if (string.Equals(dstRoom.Facilities[f].Kind, wantedKind, StringComparison.Ordinal))
+                                {
+                                    match = true;
+                                    break;
+                                }
                             }
                         }
-
-                        if (bestIdx >= 0)
-                        {
-                            var chosen = room.Facilities[bestIdx];
-                            claimedFacilities.Add((room.Id, bestIdx));
-                            mx = chosen.Mx;
-                            my = chosen.My;
-                            safeX = chosen.SafeX;
-                            safeY = chosen.SafeY;
-                            positioned = true;
-                            hasExactPhysicalAnchor = true;
-                            hasCustomSafeSpot = true;
-                        }
+                        if (!match) continue;
+                        if (bestDoor == null || (tr.IsDoor && !bestDoor.IsDoor))
+                            bestDoor = tr;
+                    }
+                    if (bestDoor != null)
+                    {
+                        mx = bestDoor.Mx;
+                        my = bestDoor.My;
+                        positioned = true;
+                        hasExactPhysicalAnchor = true;
                     }
                 }
 
@@ -696,19 +706,25 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private static string ResolveFacilityKindForPin(string pinNameLower)
+        private bool TryResolveRoomByHintScene(string hintScene, out RoomRecord room)
         {
-            if (string.IsNullOrEmpty(pinNameLower)) return null;
-            if (pinNameLower.Contains("mapper") || pinNameLower.Contains("shakra") || pinNameLower.Contains("cartographer"))
-                return "mapper";
-            if (pinNameLower.Contains("shop") || pinNameLower.Contains("merchant") || pinNameLower.Contains("vendor")
-                || pinNameLower.Contains("forge") || pinNameLower.Contains("craft") || pinNameLower.Contains("smith"))
-                return "shop";
-            if (pinNameLower.Contains("spa") || pinNameLower.Contains("spring") || pinNameLower.Contains("bath"))
-                return "spa";
-            if (pinNameLower.Contains("boat") || pinNameLower.Contains("ferry") || pinNameLower.Contains("dock"))
-                return "boat";
-            return null;
+            room = null;
+            if (string.IsNullOrEmpty(hintScene) || _assets?.RoomByScene == null) return false;
+            if (_assets.RoomByScene.TryGetValue(hintScene, out room) && room != null)
+                return true;
+
+            string cur = hintScene;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                string stripped = NativePinHelpers.StripOneVanillaSubSceneSuffix(cur);
+                if (stripped == null) break;
+                cur = stripped;
+                if (_assets.RoomByScene.TryGetValue(cur, out room) && room != null)
+                    return true;
+            }
+
+            room = null;
+            return false;
         }
 
         private void AppendPlayerCustomMarkers(GameMap gameMap, PlayerData pd, bool revealAllTerrain, bool isChineseUi, bool showTechnicalSceneIds)
@@ -972,6 +988,63 @@ namespace SilksongCollectibleMap
 
             return false;
         }
+    }
 
+    internal static class NativePinHelpers
+    {
+        private static readonly string[] VanillaSubSceneSuffixes =
+        {
+            "_right",
+            "_left",
+            "_top",
+            "_bot",
+            "_bottom",
+            "_main",
+            "_destroyed",
+        };
+
+        internal static string NormalizeVanillaMapSceneName(string hintScene)
+        {
+            if (string.IsNullOrEmpty(hintScene)) return hintScene ?? "";
+            string cur = hintScene;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                string stripped = StripOneVanillaSubSceneSuffix(cur);
+                if (stripped == null) break;
+                cur = stripped;
+            }
+            return cur;
+        }
+
+        internal static string StripOneVanillaSubSceneSuffix(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            for (int i = 0; i < VanillaSubSceneSuffixes.Length; i++)
+            {
+                string sfx = VanillaSubSceneSuffixes[i];
+                if (name.Length > sfx.Length && name.EndsWith(sfx, StringComparison.OrdinalIgnoreCase))
+                    return name.Substring(0, name.Length - sfx.Length);
+            }
+            return null;
+        }
+
+        internal static string ResolveFacilityKindForPin(string pinNameLower)
+        {
+            if (string.IsNullOrEmpty(pinNameLower)) return null;
+            if (pinNameLower.Contains("bellway") || pinNameLower.Contains("stag") || pinNameLower.Contains("bellbeast"))
+                return "bellway";
+            if (pinNameLower.Contains("tube") || pinNameLower.Contains("ventrica"))
+                return "ventrica";
+            if (pinNameLower.Contains("mapper") || pinNameLower.Contains("shakra") || pinNameLower.Contains("cartographer"))
+                return "mapper";
+            if (pinNameLower.Contains("shop") || pinNameLower.Contains("merchant") || pinNameLower.Contains("vendor")
+                || pinNameLower.Contains("forge") || pinNameLower.Contains("craft") || pinNameLower.Contains("smith"))
+                return "shop";
+            if (pinNameLower.Contains("spa") || pinNameLower.Contains("spring") || pinNameLower.Contains("bath"))
+                return "spa";
+            if (pinNameLower.Contains("boat") || pinNameLower.Contains("ferry") || pinNameLower.Contains("dock"))
+                return "boat";
+            return null;
+        }
     }
 }

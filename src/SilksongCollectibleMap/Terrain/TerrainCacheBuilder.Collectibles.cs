@@ -98,6 +98,7 @@ namespace SilksongCollectibleMap
             "ShopOwner",
             "ShopOwnerBase",
             "SimpleShopMenuOwner",
+            "SimpleQuestsShopOwner",
             "BayBoatbugShop",
             "SurfaceWaterRegion",
         };
@@ -191,7 +192,7 @@ namespace SilksongCollectibleMap
 
                             foreach (var info in af.file.GetAssetsOfType(AssetClassID.GameObject))
                             {
-                                var bf = am.GetBaseField(af, info);
+                                var bf = SafeGetBaseField(am, af, info);
                                 if (bf == null) continue;
                                 string nm = bf["m_Name"].AsString;
                                 if (!string.IsNullOrEmpty(nm))
@@ -200,7 +201,7 @@ namespace SilksongCollectibleMap
 
                             foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
                             {
-                                var bf = am.GetBaseField(af, info);
+                                var bf = SafeGetBaseField(am, af, info);
                                 if (bf == null) continue;
                                 string nm = bf["m_Name"].AsString;
                                 if (string.IsNullOrEmpty(nm)) continue;
@@ -427,6 +428,58 @@ namespace SilksongCollectibleMap
             return null;
         }
 
+        private static readonly byte[][] BranchJFsmNeedles =
+        {
+            Encoding.ASCII.GetBytes("Chest Control"),
+            Encoding.ASCII.GetBytes("SavedItemGet"),
+            Encoding.ASCII.GetBytes("SpawnAndFlingShellShards"),
+            Encoding.ASCII.GetBytes("FlingObjectsFromGlobalPool"),
+        };
+
+        internal static bool RawBytesContainAnyBranchJNeedle(byte[] buf, int length)
+        {
+            if (buf == null || length <= 0) return false;
+            var span = new ReadOnlySpan<byte>(buf, 0, Math.Min(length, buf.Length));
+            for (int i = 0; i < BranchJFsmNeedles.Length; i++)
+            {
+                if (span.IndexOf(BranchJFsmNeedles[i]) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        internal static string ClassifyChestCurrency(int geoTotal, int shardTotal)
+        {
+            if (geoTotal > 0) return "rosary";
+            if (shardTotal > 0) return "shards";
+            return null;
+        }
+
+        internal static bool IsExcludedNpcOrMechanismFsm(string goName, string fsmName)
+        {
+            if (!string.IsNullOrEmpty(fsmName))
+            {
+                if (fsmName == "Dialogue" || fsmName == "Conversation" || fsmName == "Hand In Sequence"
+                    || fsmName == "Attack Enemies" || fsmName == "NPC Control" || fsmName == "Corpse Splash"
+                    || fsmName == "breakable_wall_v2" || fsmName == "Call Out" || fsmName == "Behaviour")
+                    return true;
+            }
+
+            if (!string.IsNullOrEmpty(goName))
+            {
+                string low = goName.ToLowerInvariant();
+                if (low.Contains("npc") || low.Contains("quest_board") || low.Contains("caretaker")
+                    || low.Contains("runner") || low.Contains("keeper") || low.Contains("leader")
+                    || low.Contains("host") || low.Contains("sentinel") || low.Contains("farmer")
+                    || low.Contains("lech") || low.Contains("flea rescue") || low.Contains("splash")
+                    || low.Contains("breakable wall") || low.Contains("remasker") || low.Contains("secret")
+                    || low.Contains("toll machine") || low.Contains("door_wake"))
+                    return true;
+            }
+
+            return false;
+        }
+
         private static string DetectActHint(List<ConditionRecord> conditions)
         {
             if (conditions == null || conditions.Count == 0) return "All";
@@ -544,6 +597,7 @@ namespace SilksongCollectibleMap
             Func<long, WorldTransform> getWorld,
             List<CachedMono> colMbs,
             Dictionary<long, List<AssetFileInfo>> fsmInfosByGo,
+            HashSet<long> healthManagerGoPids,
             Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex)
         {
             // Determine best scene display name from Persistent*/GeoRock metadata (matches scan_world.py)
@@ -716,6 +770,16 @@ namespace SilksongCollectibleMap
             }
 
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+            var coveredGoPids = healthManagerGoPids != null ? new HashSet<long>(healthManagerGoPids) : new HashSet<long>();
+            foreach (var rec in colMbs)
+            {
+                if (rec.ClassName == "CollectableItemPickup" || rec.ClassName == "SavedItemTrackerMarker"
+                    || rec.ClassName == "BreakableHolder" || rec.ClassName == "GeoRock"
+                    || rec.ClassName.StartsWith("RosaryCache", StringComparison.Ordinal))
+                {
+                    coveredGoPids.Add(rec.GoPid);
+                }
+            }
             var looseGeoBeads = new List<(float x, float y, string sc, string id, List<ConditionRecord> conds)>();
 
             foreach (var rec in colMbs)
@@ -845,7 +909,7 @@ namespace SilksongCollectibleMap
                         string enumPdField = null;
                         foreach (var finfo in fsmInfos)
                         {
-                            var fbf = am.GetBaseField(af, finfo);
+                            var fbf = SafeGetBaseField(am, af, finfo);
                             if (fbf == null) continue;
                             ExtractFsmStrings(fbf, fsmStrs);
 
@@ -1076,9 +1140,10 @@ namespace SilksongCollectibleMap
                     if (TryGetPersistentInfo(null, gp, out var pinfo) && pinfo.IsBool)
                         looseGeoBeads.Add((wx, wy, pinfo.Scene, pinfo.Id, conds));
                 }
-                // I. Physical functional facilities (ShopOwner / SimpleShopMenuOwner / BayBoatbugShop / Spa water)
+                // I. Physical functional facilities (ShopOwner / SimpleShopMenuOwner / SimpleQuestsShopOwner / BayBoatbugShop / Spa water)
                 //    Used to snap native MapPin POIs to their true physical world coordinates & safe landing spots.
-                else if (cls == "ShopOwner" || cls == "ShopOwnerBase" || cls == "SimpleShopMenuOwner" || cls == "BayBoatbugShop")
+                else if (cls == "ShopOwner" || cls == "ShopOwnerBase" || cls == "SimpleShopMenuOwner"
+                    || cls == "SimpleQuestsShopOwner" || cls == "BayBoatbugShop")
                 {
                     string titleKey = (!bf["shopTitle"].IsDummy && !bf["shopTitle"]["Key"].IsDummy)
                         ? (bf["shopTitle"]["Key"].AsString ?? "")
@@ -1087,7 +1152,7 @@ namespace SilksongCollectibleMap
                         || titleKey.Contains("shakra", StringComparison.OrdinalIgnoreCase)
                         || goName.StartsWith("Mapper", StringComparison.OrdinalIgnoreCase);
                     string fKind = cls == "BayBoatbugShop"
-                        ? "boat"
+                        ? "shop"
                         : (isMapper ? "mapper" : "shop");
                     string dedup = $"fac|{fKind}|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
                     if (seenKeys.Add(dedup))
@@ -1115,6 +1180,241 @@ namespace SilksongCollectibleMap
                             Y = Round2(wy),
                             Conds = conds,
                         });
+                    }
+                }
+            }
+
+            // J. Behavior-primitive FSM collectibles (e.g. Chest Control with currency/shard FSM ints,
+            //    SpawnAndFlingShellShards shard deposits, and SavedItemGet* craft pickups / map machines)
+            bool HasNearbyCollectible(float tx, float ty, float radiusSq)
+            {
+                for (int ci = 0; ci < room.Collectibles.Count; ci++)
+                {
+                    var existing = room.Collectibles[ci];
+                    float dx = existing.X - tx;
+                    float dy = existing.Y - ty;
+                    if (dx * dx + dy * dy <= radiusSq)
+                        return true;
+                }
+                return false;
+            }
+
+            byte[] fsmScratchBuf = null;
+            foreach (var kv in fsmInfosByGo)
+            {
+                long gp = kv.Key;
+                if (coveredGoPids.Contains(gp)) continue;
+
+                bool goExists = gos.TryGetValue(gp, out var gi);
+                string goName = goExists ? gi.Name : "";
+                if (IsExcludedNpcOrMechanismFsm(goName, "")) continue;
+
+                bool hasP = TryGetPersistentInfo(null, gp, out var pinfo);
+                string lowGo = (goName ?? "").ToLowerInvariant();
+                if (!hasP && !lowGo.Contains("craft") && !lowGo.Contains("map machine") && !lowGo.Contains("pickup")
+                    && !lowGo.Contains("chest") && !lowGo.Contains("fossil") && !lowGo.Contains("shrine"))
+                    continue;
+
+                float wx = 0f, wy = 0f;
+                if (goToTr.TryGetValue(gp, out long trPid))
+                {
+                    var wt = getWorld(trPid);
+                    wx = wt.Wx;
+                    wy = wt.Wy;
+                }
+                var conds = CollectConditions(gp);
+                // Skip editor-disabled objects unless controlled by a PlayMaker/PlayerData condition
+                if (goExists && !gi.Active && conds.Count == 0) continue;
+                var finfos = kv.Value;
+
+                for (int fi = 0; fi < finfos.Count; fi++)
+                {
+                    var finfo = finfos[fi];
+                    if (finfo.ByteSize > 0 && finfo.ByteSize <= 2 * 1024 * 1024)
+                    {
+                        int byteSize = (int)finfo.ByteSize;
+                        if (fsmScratchBuf == null || fsmScratchBuf.Length < byteSize)
+                            fsmScratchBuf = new byte[byteSize];
+                        af.file.Reader.Position = finfo.GetAbsoluteByteOffset(af.file);
+                        int totalRead = 0;
+                        while (totalRead < byteSize)
+                        {
+                            int n = af.file.Reader.BaseStream.Read(fsmScratchBuf, totalRead, byteSize - totalRead);
+                            if (n <= 0) break;
+                            totalRead += n;
+                        }
+                        if (totalRead > 0 && !RawBytesContainAnyBranchJNeedle(fsmScratchBuf, totalRead))
+                            continue;
+                    }
+
+                    var fbf = SafeGetBaseField(am, af, finfo);
+                    if (fbf == null) continue;
+                    string fsmName = fbf["fsm"]["name"].AsString ?? "";
+                    if (IsExcludedNpcOrMechanismFsm(goName, fsmName)) continue;
+
+                    bool hasSavedItemGet = false;
+                    bool hasFlingCurrency = false;
+                    bool hasSpawnShards = false;
+                    var statesArr = fbf["fsm"]["states"]["Array"];
+                    if (!statesArr.IsDummy)
+                    {
+                        for (int si = 0; si < statesArr.Children.Count; si++)
+                        {
+                            var anArr = statesArr[si]["actionData"]["actionNames"]["Array"];
+                            if (anArr.IsDummy) continue;
+                            for (int ai = 0; ai < anArr.Children.Count; ai++)
+                            {
+                                string an = anArr[ai].AsString;
+                                if (string.IsNullOrEmpty(an)) continue;
+                                if (an.Contains("SavedItemGet", StringComparison.Ordinal))
+                                    hasSavedItemGet = true;
+                                if (an.Contains("SpawnAndFlingShellShards", StringComparison.Ordinal))
+                                {
+                                    hasSpawnShards = true;
+                                    hasFlingCurrency = true;
+                                }
+                                else if (an.Contains("FlingObjectsFromGlobalPool", StringComparison.Ordinal))
+                                {
+                                    hasFlingCurrency = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // J1. Persistent Currency Chest / Shell Shard Fossil
+                    if (hasP && fsmName == "Chest Control")
+                    {
+                        int geoTotal = 0;
+                        int shardTotal = 0;
+                        var intVars = fbf["fsm"]["variables"]["intVariables"]["Array"];
+                        if (!intVars.IsDummy)
+                        {
+                            for (int vi = 0; vi < intVars.Children.Count; vi++)
+                            {
+                                string vName = intVars[vi]["name"].AsString ?? "";
+                                int vVal = intVars[vi]["value"].AsInt;
+                                if (vVal <= 0) continue;
+                                if (vName.Contains("Geo", StringComparison.OrdinalIgnoreCase))
+                                    geoTotal += vVal;
+                                else if (vName.Contains("Shard", StringComparison.OrdinalIgnoreCase))
+                                    shardTotal += vVal;
+                            }
+                        }
+
+                        string cat = ClassifyChestCurrency(geoTotal, shardTotal);
+                        if (cat != null && !HasNearbyCollectible(wx, wy, 0.6f * 0.6f) && seenKeys.Add($"fsm_chest|{pinfo.Id}"))
+                        {
+                            room.Collectibles.Add(new RawCollectibleItem
+                            {
+                                Scene = sceneName,
+                                Cat = cat,
+                                Name = goName,
+                                Go = goName,
+                                X = Round2(wx),
+                                Y = Round2(wy),
+                                Track = new TrackRecord { Kind = pinfo.IsBool ? "pBool" : "pInt", Scene = pinfo.Scene, Id = pinfo.Id },
+                                Conds = conds,
+                                Act = DetectActHint(conds),
+                            });
+                        }
+                    }
+                    else if (hasP && (hasSpawnShards || (hasFlingCurrency && (lowGo.Contains("shard") || lowGo.Contains("fossil")))))
+                    {
+                        if (!HasNearbyCollectible(wx, wy, 0.6f * 0.6f) && seenKeys.Add($"fsm_shard|{pinfo.Id}"))
+                        {
+                            room.Collectibles.Add(new RawCollectibleItem
+                            {
+                                Scene = sceneName,
+                                Cat = "shards",
+                                Name = goName,
+                                Go = goName,
+                                X = Round2(wx),
+                                Y = Round2(wy),
+                                Track = new TrackRecord { Kind = pinfo.IsBool ? "pBool" : "pInt", Scene = pinfo.Scene, Id = pinfo.Id },
+                                Conds = conds,
+                                Act = DetectActHint(conds),
+                            });
+                        }
+                    }
+
+                    // J2. Static Interactive SavedItemGet* Pickup / Map Machine
+                    if (hasSavedItemGet)
+                    {
+                        AssetMeta itemMeta = default;
+                        bool foundItem = false;
+
+                        bool IsCollectibleAssetClass(string mc)
+                        {
+                            if (string.IsNullOrEmpty(mc)) return false;
+                            return mc.StartsWith("ToolItem", StringComparison.Ordinal)
+                                || mc.StartsWith("ToolCrest", StringComparison.Ordinal)
+                                || mc.StartsWith("CollectableRelic", StringComparison.Ordinal)
+                                || mc.StartsWith("CollectableItem", StringComparison.Ordinal)
+                                || mc == "PlayerDataBoolCollectable"
+                                || mc == "PlayerDataCollectable";
+                        }
+
+                        var objVars = fbf["fsm"]["variables"]["objectVariables"]["Array"];
+                        if (!objVars.IsDummy)
+                        {
+                            for (int vi = 0; vi < objVars.Children.Count && !foundItem; vi++)
+                            {
+                                if (TryResolveAssetPPtr(objVars[vi]["value"], externals, assetIndex, out var cand) && IsCollectibleAssetClass(cand.ClassName))
+                                {
+                                    itemMeta = cand;
+                                    foundItem = true;
+                                }
+                            }
+                        }
+
+                        if (!foundItem && !statesArr.IsDummy)
+                        {
+                            for (int si = 0; si < statesArr.Children.Count && !foundItem; si++)
+                            {
+                                var uoArr = statesArr[si]["actionData"]["unityObjectParams"]["Array"];
+                                if (uoArr.IsDummy) continue;
+                                for (int ui = 0; ui < uoArr.Children.Count && !foundItem; ui++)
+                                {
+                                    if (TryResolveAssetPPtr(uoArr[ui], externals, assetIndex, out var cand) && IsCollectibleAssetClass(cand.ClassName))
+                                    {
+                                        itemMeta = cand;
+                                        foundItem = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (foundItem)
+                        {
+                            string cat = ClassifyCollectible(itemMeta.Name, itemMeta.ClassName, goName, "pickup");
+                            if (cat != null && !HasNearbyCollectible(wx, wy, 2.0f * 2.0f))
+                            {
+                                TrackRecord track;
+                                if (!string.IsNullOrEmpty(itemMeta.PdBool))
+                                    track = new TrackRecord { Kind = "pdBool", Field = itemMeta.PdBool };
+                                else if (hasP)
+                                    track = new TrackRecord { Kind = pinfo.IsBool ? "pBool" : "pInt", Scene = pinfo.Scene, Id = pinfo.Id, ItemName = itemMeta.Name };
+                                else
+                                    track = new TrackRecord { Kind = "savedItem", ItemName = itemMeta.Name };
+
+                                string dedup = $"fsm_item|{itemMeta.Name}|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
+                                if (seenKeys.Add(dedup))
+                                {
+                                    room.Collectibles.Add(new RawCollectibleItem
+                                    {
+                                        Scene = sceneName,
+                                        Cat = cat,
+                                        Name = itemMeta.Name,
+                                        Go = goName,
+                                        X = Round2(wx),
+                                        Y = Round2(wy),
+                                        Track = track,
+                                        Conds = conds,
+                                        Act = DetectActHint(conds),
+                                    });
+                                }
+                            }
+                        }
                     }
                 }
             }
