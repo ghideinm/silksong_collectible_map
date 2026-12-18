@@ -212,6 +212,217 @@ namespace SilksongCollectibleMap
             return placements;
         }
 
+        internal const int MaxCanvasAxis = 16384;
+        internal const long MaxCanvasArea = 64L * 1024 * 1024;
+        internal const long MaxScaledTilePixels = 360L * 1024 * 1024;
+
+        /// <summary>
+        /// Validates that the 1x logical terrain canvas fits within GPU texture dimension limits
+        /// and total memory budget (Alpha8 FogMask + temporary owner/pixel buffers).
+        /// </summary>
+        internal static bool ValidateCanvasBudget(int width, int height, out string reason, int maxTextureSize = MaxCanvasAxis)
+        {
+            int axisLimit = Math.Min(MaxCanvasAxis, maxTextureSize > 0 ? maxTextureSize : MaxCanvasAxis);
+            if (width <= 0 || height <= 0)
+            {
+                reason = $"生成的地形画布尺寸无效: {width}x{height}";
+                return false;
+            }
+            if (width > axisLimit || height > axisLimit)
+            {
+                reason = $"生成的地形画布单边超限: {width}x{height}（单边上限 {axisLimit}）";
+                return false;
+            }
+            long area = (long)width * height;
+            if (area > MaxCanvasArea)
+            {
+                reason = $"生成的地形画布总面积超限: {width}x{height}（{area:N0} 格，上限 {MaxCanvasArea:N0}）";
+                return false;
+            }
+            reason = null;
+            return true;
+        }
+
+        /// <summary>
+        /// Packs inset sub-area and atlas panels around the stitched main map in a single unified FFD 2D layout:
+        /// fills right-side columns up to an old-GPU-safe width cap (&lt;= 8192px) before overflowing neatly
+        /// into horizontal shelves below the main map.
+        /// </summary>
+        internal static List<(int X0, int Y0, int X1, int Y1)> PackInsetPanels(
+            int mainMinX,
+            int mainMinY,
+            int mainMaxX,
+            int mainMaxY,
+            IReadOnlyList<(int W, int H)> panelSizes,
+            int rightGap = 140,
+            int padGap = 56,
+            int targetMaxWidth = 0,
+            int maxAxis = MaxCanvasAxis)
+        {
+            var result = new List<(int X0, int Y0, int X1, int Y1)>(panelSizes?.Count ?? 0);
+            if (panelSizes == null || panelSizes.Count == 0)
+                return result;
+
+            for (int i = 0; i < panelSizes.Count; i++)
+                result.Add(default);
+
+            int mainW = Math.Max(0, mainMaxX - mainMinX);
+            int effectiveAxisCap = Math.Min(maxAxis > 0 ? maxAxis : MaxCanvasAxis, 8192);
+            int safeRightCap = Math.Max(mainW + 1200, Math.Min(effectiveAxisCap - 160, 8020));
+            if (targetMaxWidth <= 0)
+                targetMaxWidth = Math.Clamp(mainW + 4850, 7200, safeRightCap);
+
+            int rightStartX = mainMaxX + rightGap;
+            int rightLimitX = mainMinX + targetMaxWidth;
+            int shelfLimitX = Math.Max(rightLimitX, mainMaxX);
+
+            int[] order = new int[panelSizes.Count];
+            for (int i = 0; i < order.Length; i++) order[i] = i;
+            Array.Sort(order, (a, b) =>
+            {
+                int cmpH = panelSizes[b].H.CompareTo(panelSizes[a].H);
+                if (cmpH != 0) return cmpH;
+                int cmpW = panelSizes[b].W.CompareTo(panelSizes[a].W);
+                return cmpW != 0 ? cmpW : a.CompareTo(b);
+            });
+
+            var rightCols = new List<(int X, int W, int CurYTop)>();
+            int colStartTop = mainMaxY - 40;
+            int rightFloorY = mainMinY - 120;
+            int lowestY = mainMinY;
+
+            bool inBottomBand = false;
+            int shelfX = mainMinX;
+            int shelfYTop = 0;
+            int shelfRowMaxH = 0;
+
+            for (int oi = 0; oi < order.Length; oi++)
+            {
+                int idx = order[oi];
+                int w = Math.Max(1, panelSizes[idx].W);
+                int h = Math.Max(1, panelSizes[idx].H);
+
+                int colFloor = inBottomBand ? Math.Max(rightFloorY, shelfYTop + padGap) : rightFloorY;
+                bool placedRight = false;
+
+                // 1. First-Fit into an existing right-side column
+                for (int ci = 0; ci < rightCols.Count; ci++)
+                {
+                    var col = rightCols[ci];
+                    bool isLastCol = ci == rightCols.Count - 1;
+                    bool widthOk = w <= col.W || (isLastCol && col.X + w <= rightLimitX);
+                    if (widthOk && col.CurYTop - h >= colFloor)
+                    {
+                        int bx0 = col.X;
+                        int by1 = col.CurYTop;
+                        int by0 = by1 - h;
+                        int bx1 = bx0 + w;
+                        result[idx] = (bx0, by0, bx1, by1);
+
+                        int newW = Math.Max(col.W, w);
+                        rightCols[ci] = (col.X, newW, by0 - padGap);
+                        if (by0 < lowestY) lowestY = by0;
+                        placedRight = true;
+                        break;
+                    }
+                }
+
+                // 2. Open a new right-side column if within targetMaxWidth and height floor
+                if (!placedRight)
+                {
+                    int nextX = rightCols.Count == 0
+                        ? rightStartX
+                        : rightCols[rightCols.Count - 1].X + rightCols[rightCols.Count - 1].W + padGap;
+                    if (nextX + w <= rightLimitX && (colStartTop - h >= colFloor || (!inBottomBand && rightCols.Count == 0)))
+                    {
+                        int bx0 = nextX;
+                        int by1 = colStartTop;
+                        int by0 = by1 - h;
+                        int bx1 = bx0 + w;
+                        result[idx] = (bx0, by0, bx1, by1);
+
+                        rightCols.Add((bx0, w, by0 - padGap));
+                        if (by0 < lowestY) lowestY = by0;
+                        placedRight = true;
+                    }
+                }
+
+                if (placedRight) continue;
+
+                // 3. Overflow neatly into horizontal shelves below the main map
+                if (!inBottomBand)
+                {
+                    inBottomBand = true;
+                    shelfX = mainMinX;
+                    shelfYTop = lowestY - padGap;
+                    shelfRowMaxH = 0;
+                }
+
+                if (shelfX > mainMinX && shelfX + w > shelfLimitX)
+                {
+                    shelfX = mainMinX;
+                    shelfYTop -= shelfRowMaxH + padGap;
+                    shelfRowMaxH = 0;
+                }
+
+                int sbx0 = shelfX;
+                int sby1 = shelfYTop;
+                int sby0 = sby1 - h;
+                int sbx1 = sbx0 + w;
+                result[idx] = (sbx0, sby0, sbx1, sby1);
+
+                shelfX = sbx1 + padGap;
+                if (h > shelfRowMaxH) shelfRowMaxH = h;
+                if (sby0 < lowestY) lowestY = sby0;
+            }
+
+            return result;
+        }
+
+        internal static bool TileHasVisibleContent(
+            byte[] zoneGrid,
+            byte[] wallZone,
+            byte[] crust,
+            int twTotal,
+            int thTotal,
+            int tx0,
+            int ty0,
+            int tw,
+            int th,
+            IReadOnlyList<PanelBox> panelBoxes,
+            int ox,
+            int oy)
+        {
+            if (panelBoxes != null)
+            {
+                for (int i = 0; i < panelBoxes.Count; i++)
+                {
+                    var pb = panelBoxes[i];
+                    int gx0 = pb.X0 - ox;
+                    int gy0 = thTotal - (pb.Y1 - oy);
+                    int gx1 = pb.X1 - ox;
+                    int gy1 = thTotal - (pb.Y0 - oy);
+                    if (gx1 >= tx0 - 4 && gx0 <= tx0 + tw + 4 && gy1 >= ty0 - 4 && gy0 <= ty0 + th + 4)
+                        return true;
+                }
+            }
+
+            if (zoneGrid == null || wallZone == null) return true;
+            int yEnd = Math.Min(thTotal, ty0 + th);
+            int xEnd = Math.Min(twTotal, tx0 + tw);
+            for (int y = Math.Max(0, ty0); y < yEnd; y++)
+            {
+                int rowOff = y * twTotal;
+                for (int x = Math.Max(0, tx0); x < xEnd; x++)
+                {
+                    int idx = rowOff + x;
+                    if (zoneGrid[idx] != 0 || wallZone[idx] != 0 || (crust != null && crust[idx] != 0))
+                        return true;
+                }
+            }
+            return false;
+        }
+
         private static void BuildTerrainGrids(
             Dictionary<string, ExtractedRoom> rooms,
             Dictionary<string, (int x, int y)> worldPos,

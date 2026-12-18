@@ -19,7 +19,7 @@ namespace SilksongCollectibleMap
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
-        public const int CurrentSchemaVersion = 8;
+        public const int CurrentSchemaVersion = 9;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>
@@ -32,6 +32,7 @@ namespace SilksongCollectibleMap
             Action<string> reportProgress = null,
             Action<string> logInfo = null,
             int tileScale = 2,
+            int maxTextureSize = MaxCanvasAxis,
             CancellationToken cancellationToken = default)
         {
             int scale = Math.Max(1, Math.Min(3, tileScale));
@@ -83,7 +84,9 @@ namespace SilksongCollectibleMap
                 int doneCount = 0;
 
                 var extractedBag = new ConcurrentDictionary<string, ExtractedRoom>(StringComparer.Ordinal);
-                int maxPar = Math.Max(1, Math.Min(Environment.ProcessorCount, 6));
+                int sceneErrTraceCount = 0;
+                int collectibleErrTraceCount = 0;
+                int maxPar = Math.Max(1, Math.Min(Math.Max(1, Environment.ProcessorCount - 1), 4));
                 logInfo?.Invoke($"[真实地形重建] 开始并行解析 {totalBundles} 个场景资源包 (线程数={maxPar})...");
 
                 Parallel.ForEach(
@@ -95,13 +98,23 @@ namespace SilksongCollectibleMap
                         string sceneKey = Path.GetFileNameWithoutExtension(bpath).ToLowerInvariant();
                         try
                         {
-                            var room = ExtractSceneBundle(localAm, bpath, sceneKey, msMap, assetIndex);
+                            var room = ExtractSceneBundle(
+                                localAm,
+                                bpath,
+                                sceneKey,
+                                msMap,
+                                assetIndex,
+                                logInfo,
+                                () => Interlocked.Increment(ref collectibleErrTraceCount) <= 3);
                             if (room != null)
                                 extractedBag[sceneKey] = room;
                         }
                         catch (Exception ex)
                         {
-                            logInfo?.Invoke($"[真实地形重建] 跳过异常场景包 {sceneKey}: {ex.Message}");
+                            if (Interlocked.Increment(ref sceneErrTraceCount) <= 3)
+                                logInfo?.Invoke($"[真实地形重建] 跳过异常场景包 {sceneKey}: {ex}");
+                            else
+                                logInfo?.Invoke($"[真实地形重建] 跳过异常场景包 {sceneKey}: {ex.Message}");
                         }
                         finally
                         {
@@ -111,6 +124,8 @@ namespace SilksongCollectibleMap
                         int done = Interlocked.Increment(ref doneCount);
                         if (done % 25 == 0 || done == totalBundles)
                             reportProgress?.Invoke($"解析场景资源 ({done}/{totalBundles})...");
+                        if (done % 200 == 0)
+                            logInfo?.Invoke($"[真实地形重建] 场景解析进度: {done}/{totalBundles} ({sw.Elapsed.TotalSeconds:F1}s)");
                         return localAm;
                     },
                     localAm => SafeUnload(localAm));
@@ -326,55 +341,59 @@ namespace SilksongCollectibleMap
 
                 var panelBoxes = new List<PanelBox>();
                 const int PAD_IN = 28, PAD_GAP = 56, HEADER_H = 48;
-                int colX = (int)Math.Ceiling(mMaxX) + 140;
-                int curYTop = (int)Math.Ceiling(mMaxY) - 40;
-                int colMaxW = 0;
 
+                // Unify multi-room sub-area panels and single-room atlas panels into one 2D layout pass
+                var unifiedSizes = new List<(int W, int H)>(panelSpecs.Count + atlasPanelSpecs.Count);
+                var multiOrigins = new List<(double MinX, double MinY)>(panelSpecs.Count);
                 foreach (var sp in panelSpecs)
                 {
                     CompBbox(rooms, sp.pos, out double cMinX, out double cMinY, out double cMaxX, out double cMaxY);
                     int boxW = Math.Max((int)Math.Ceiling(cMaxX - cMinX) + PAD_IN * 2, 260);
                     int boxH = (int)Math.Ceiling(cMaxY - cMinY) + PAD_IN * 2 + HEADER_H;
-                    if (curYTop - boxH < (int)Math.Floor(mMinY) - 60 && colMaxW > 0)
-                    {
-                        colX += colMaxW + PAD_GAP;
-                        curYTop = (int)Math.Ceiling(mMaxY) - 40;
-                        colMaxW = 0;
-                    }
-                    int bx0 = colX, by1 = curYTop;
-                    int by0 = by1 - boxH, bx1 = bx0 + boxW;
-                    double sx = bx0 + PAD_IN - cMinX;
-                    double sy = by0 + PAD_IN - cMinY;
-                    foreach (var kv in sp.pos)
-                    {
-                        worldPos[kv.Key] = ((int)Math.Round(kv.Value.x + sx, MidpointRounding.ToEven), (int)Math.Round(kv.Value.y + sy, MidpointRounding.ToEven));
-                    }
-                    panelBoxes.Add(new PanelBox { Zh = sp.zh, En = sp.en, X0 = bx0, Y0 = by0, X1 = bx1, Y1 = by1 });
-                    curYTop = by0 - PAD_GAP;
-                    if (boxW > colMaxW) colMaxW = boxW;
+                    unifiedSizes.Add((boxW, boxH));
+                    multiOrigins.Add((cMinX, cMinY));
                 }
-
-                colX += colMaxW + PAD_GAP + 20;
-                curYTop = (int)Math.Ceiling(mMaxY) - 40;
-                colMaxW = 0;
                 foreach (var ap in atlasPanelSpecs)
                 {
                     int boxW = ap.pw + PAD_IN * 2;
                     int boxH = ap.ph + PAD_IN * 2 + HEADER_H;
-                    if (curYTop - boxH < (int)Math.Floor(mMinY) - 120 && colMaxW > 0)
+                    unifiedSizes.Add((boxW, boxH));
+                }
+
+                var placedRects = PackInsetPanels(
+                    (int)Math.Floor(mMinX),
+                    (int)Math.Floor(mMinY),
+                    (int)Math.Ceiling(mMaxX),
+                    (int)Math.Ceiling(mMaxY),
+                    unifiedSizes,
+                    rightGap: 140,
+                    padGap: PAD_GAP,
+                    maxAxis: maxTextureSize);
+
+                for (int pi = 0; pi < panelSpecs.Count; pi++)
+                {
+                    var sp = panelSpecs[pi];
+                    var rect = placedRects[pi];
+                    double sx = rect.X0 + PAD_IN - multiOrigins[pi].MinX;
+                    double sy = rect.Y0 + PAD_IN - multiOrigins[pi].MinY;
+                    foreach (var kv in sp.pos)
                     {
-                        colX += colMaxW + PAD_GAP;
-                        curYTop = (int)Math.Ceiling(mMaxY) - 40;
-                        colMaxW = 0;
+                        worldPos[kv.Key] = (
+                            (int)Math.Round(kv.Value.x + sx, MidpointRounding.ToEven),
+                            (int)Math.Round(kv.Value.y + sy, MidpointRounding.ToEven));
                     }
-                    int bx0 = colX, by1 = curYTop;
-                    int by0 = by1 - boxH, bx1 = bx0 + boxW;
-                    int sx = bx0 + PAD_IN, sy = by0 + PAD_IN;
+                    panelBoxes.Add(new PanelBox { Zh = sp.zh, En = sp.en, X0 = rect.X0, Y0 = rect.Y0, X1 = rect.X1, Y1 = rect.Y1 });
+                }
+
+                for (int ai = 0; ai < atlasPanelSpecs.Count; ai++)
+                {
+                    var ap = atlasPanelSpecs[ai];
+                    var rect = placedRects[panelSpecs.Count + ai];
+                    int sx = rect.X0 + PAD_IN;
+                    int sy = rect.Y0 + PAD_IN;
                     foreach (var kv in ap.lpos)
                         worldPos[kv.Key] = (kv.Value.lx + sx, kv.Value.ly + sy);
-                    panelBoxes.Add(new PanelBox { Zh = ap.zh, En = ap.en, X0 = bx0, Y0 = by0, X1 = bx1, Y1 = by1 });
-                    curYTop = by0 - PAD_GAP;
-                    if (boxW > colMaxW) colMaxW = boxW;
+                    panelBoxes.Add(new PanelBox { Zh = ap.zh, En = ap.en, X0 = rect.X0, Y0 = rect.Y0, X1 = rect.X1, Y1 = rect.Y1 });
                 }
 
                 const int MARGIN = 60;
@@ -403,8 +422,14 @@ namespace SilksongCollectibleMap
                 int OY = allMinY - MARGIN;
                 int TW = allMaxX - allMinX + MARGIN * 2;
                 int TH = allMaxY - allMinY + MARGIN * 2;
-                if (TW <= 0 || TH <= 0 || TW > 8192 || TH > 8192)
-                    return Fail($"生成的地形画布尺寸异常: {TW}x{TH}（上限 8192）");
+                if (!ValidateCanvasBudget(TW, TH, out string budgetErr, maxTextureSize))
+                    return Fail(budgetErr);
+
+                while (scale > 1 && (long)TW * TH * scale * scale > MaxScaledTilePixels)
+                {
+                    logInfo?.Invoke($"[真实地形重建] 画布 {TW}x{TH} 在 {scale}x 档位下超出显存像素预算，自动降档至 {scale - 1}x。");
+                    scale--;
+                }
 
                 // 6. Zone LUT & ordered rooms
                 var zoneList = new List<ZoneRule>();
@@ -445,6 +470,7 @@ namespace SilksongCollectibleMap
                 var tileSwapList = new List<(string tmpPath, string finalPath)>(totalTiles);
 
                 int tileIdx = 0;
+                int skippedEmptyTiles = 0;
                 for (int tr = 0; tr < tileRows; tr++)
                 {
                     int ty0 = (tr * TH) / tileRows;
@@ -457,6 +483,12 @@ namespace SilksongCollectibleMap
                         int tx1 = ((tc + 1) * TW) / tileCols;
                         int tw = tx1 - tx0;
                         tileIdx++;
+
+                        if (!TileHasVisibleContent(zoneGrid, wallZone, crust, TW, TH, tx0, ty0, tw, th, panelBoxes, OX, OY))
+                        {
+                            skippedEmptyTiles++;
+                            continue;
+                        }
 
                         string fileName = $"terrain_{scale}x_{tr}_{tc}.png";
                         string tmpTile = Path.Combine(outDataDir, fileName + ".tmp");
@@ -699,8 +731,13 @@ namespace SilksongCollectibleMap
                     var facilitiesOut = new List<FacilityRecord>(r.Facilities != null ? r.Facilities.Count : 0);
                     if (r.Facilities != null)
                     {
+                        var seenFac = new HashSet<(string kind, double x, double y)>();
                         foreach (var fac in r.Facilities)
                         {
+                            if (fac.X < -4f || fac.X > r.TmW + 4f || fac.Y < -4f || fac.Y > r.TmH + 4f)
+                                continue;
+                            if (!seenFac.Add((fac.Kind ?? "", Math.Round(fac.X, 1), Math.Round(fac.Y, 1))))
+                                continue;
                             ComputeSafeLanding(r, fac.X, fac.Y, out float fsx, out float fsy);
                             facilitiesOut.Add(new FacilityRecord
                             {
@@ -822,7 +859,8 @@ namespace SilksongCollectibleMap
                 CleanupStaleTileFiles(outDataDir, activeTiles);
 
                 sw.Stop();
-                logInfo?.Invoke($"[真实地形重建] 完成！画布={TW}x{TH} ({scale}x, {tileRecords.Count}块, 单块<={MaxTilePixelSize}px), 房间={indexObj.Rooms.Count}, 长椅={totalBenches}, 收集物={indexObj.Items.Count}, 耗时={sw.Elapsed.TotalSeconds:F1}s");
+                string skippedNote = skippedEmptyTiles > 0 ? $", 剔除空块={skippedEmptyTiles}" : "";
+                logInfo?.Invoke($"[真实地形重建] 完成！画布={TW}x{TH} ({scale}x, {tileRecords.Count}块, 单块<={MaxTilePixelSize}px{skippedNote}), 房间={indexObj.Rooms.Count}, 长椅={totalBenches}, 收集物={indexObj.Items.Count}, 耗时={sw.Elapsed.TotalSeconds:F1}s");
 
                 return new BuildResult
                 {
@@ -915,7 +953,7 @@ namespace SilksongCollectibleMap
                     if (air[(gy - 1) * w + ix] == 0 && IsOpen2(ix, gy))
                     {
                         safeX = Round2(ix + 0.5);
-                        safeY = Round2(gy + 0.6);
+                        safeY = Round2(gy + 1.15);
                         return;
                     }
                 }
@@ -949,7 +987,7 @@ namespace SilksongCollectibleMap
                 if (bestFloorD2 != int.MaxValue)
                 {
                     safeX = Round2(bestFloorX + 0.5);
-                    safeY = Round2(bestFloorY + 0.6);
+                    safeY = Round2(bestFloorY + 1.15);
                     return;
                 }
             }

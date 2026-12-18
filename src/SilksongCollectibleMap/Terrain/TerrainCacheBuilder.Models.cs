@@ -205,7 +205,7 @@ namespace SilksongCollectibleMap
             public bool Active;
         }
 
-        private struct PanelBox
+        internal struct PanelBox
         {
             public string Zh;
             public string En;

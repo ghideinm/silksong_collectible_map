@@ -403,10 +403,19 @@ namespace SilksongCollectibleMap
                 }
 
                 // Create lightweight 1x Alpha8 FogMaskTexture (24 MB total, < 3 ms CPU->GPU upload!)
-                _fogAlpha = new byte[total];
-                FogMaskTexture = new Texture2D(_texW, _texH, TextureFormat.Alpha8, false);
-                FogMaskTexture.filterMode = FilterMode.Point;
-                FogMaskTexture.wrapMode = TextureWrapMode.Clamp;
+                int gpuMaxTex = SystemInfo.maxTextureSize;
+                if (gpuMaxTex > 0 && (_texW > gpuMaxTex || _texH > gpuMaxTex))
+                {
+                    log.LogWarning($"[真实地形地图] 迷雾纹理 {_texW}x{_texH} 超出当前 GPU 上限 ({gpuMaxTex})，跳过迷雾遮罩以防渲染异常。");
+                    FogMaskTexture = null;
+                }
+                else
+                {
+                    _fogAlpha = new byte[total];
+                    FogMaskTexture = new Texture2D(_texW, _texH, TextureFormat.Alpha8, false);
+                    FogMaskTexture.filterMode = FilterMode.Point;
+                    FogMaskTexture.wrapMode = TextureWrapMode.Clamp;
+                }
 
                 _lastFogSignature = ulong.MaxValue;
                 IsLoaded = true;

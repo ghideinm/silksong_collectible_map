@@ -52,13 +52,14 @@ namespace SilksongCollectibleMap
             }
 
             int targetScale = _mapResolutionScale != null ? (int)_mapResolutionScale.Value : 2;
+            int gpuMaxTex = Math.Max(4096, SystemInfo.maxTextureSize);
             bool zh = IsChineseUi;
             _rebuildQueuedAgain = false;
             _rebuildRunning = true;
             _rebuildProgressText = zh
                 ? $"[真实地形地图] {reason}，正在后台生成 {targetScale}x 地形底包..."
                 : $"[Collectible Map] {reason}: building {targetScale}x terrain cache...";
-            Logger.LogInfo($"[真实地形地图] {reason}，启动内置纯 C# 后台重建线程 (scale={targetScale}x)...");
+            Logger.LogInfo($"[真实地形地图] {reason}，启动内置纯 C# 后台重建线程 (scale={targetScale}x, gpuMaxTex={gpuMaxTex})...");
 
             _rebuildCts?.Dispose();
             _rebuildCts = new CancellationTokenSource();
@@ -72,6 +73,7 @@ namespace SilksongCollectibleMap
                     prog => _rebuildProgressText = zh ? $"[真实地形地图] 后台重建：{prog}" : $"[Collectible Map] Rebuilding: {prog}",
                     msg => Logger.LogInfo(msg),
                     tileScale: targetScale,
+                    maxTextureSize: gpuMaxTex,
                     cancellationToken: ct);
                 _lastRebuildResult = res;
                 _rebuildRunning = false;
@@ -79,7 +81,8 @@ namespace SilksongCollectibleMap
             })
             {
                 IsBackground = true,
-                Name = "SilksongTerrainRebuild"
+                Name = "SilksongTerrainRebuild",
+                Priority = System.Threading.ThreadPriority.BelowNormal
             };
             thread.Start();
         }
