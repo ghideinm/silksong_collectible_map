@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.5] - 2026-12-20
+
+### Added
+- **Independent Vanilla Map Switches (`UseVanillaFullMap` & `UseVanillaQuickMap`)**: Split the legacy `ReplaceQuickMap` toggle into two independent options in `01. General & Language` (both default `false`), allowing players to revert either the Full Map or the Quick Map completely back to vanilla Silksong visuals and input logic without affecting the other view or the corner minimap. Existing configs with `ReplaceQuickMap = false` are migrated automatically to `UseVanillaQuickMap = true`, and live toggling `UseVanillaFullMap` off recenters the camera cleanly when needed.
+- **Additive Sub-Scene Bench Merging & Stage-Gated Benches (Schema v11, `92 -> 114` benches)**: Extended `TerrainCacheBuilder` to extract `SceneAdditiveLoadConditional` links, attach `ConditionRecord` progression rules to `BenchRecord` (scoped per `AssetsFile`), and merge additive sub-scene benches (`aqueduct_05_pre`, `aqueduct_05_caravan`, `greymoor_08_caravan`) into their host rooms (FSM-loaded sub-scenes without a loader test inherit the matching vanilla `Bench Pin` `DeactivatePlayerDataTest` from `maps_assets_all.bundle` — no hardcoded scene rules) while keeping distinct same-location stage benches (`bone_10`, `dust_11`, `coral_judge_arena`, `aqueduct_05`). **Note:** First launch after updating automatically triggers a one-time background terrain pack rebuild (~1.5 minutes).
+- **Vanilla Bench Pin Cross-Audit & Unit Test Suite (`323/323` passing locally)**: Added `VanillaBenchAuditTests` (explicitly skipped in CI via `LocalGameBenchAuditFactAttribute` when local game files are unavailable) verifying `97/97` vanilla `Bench Pin` coverage, per-room multi-pin counts, Caravan stage `0..3` parity against `maps_assets_all.bundle`, and all `27` conditional bench invariants against real `PlayerData` members, plus `ConditionEvaluationTests`, `MapOverrideRulesTests`, `MinimapVisibilityRulesTests`, `NativePinHelpersTests`, and expanded `RestBenchExtractorTests`.
+
+### Fixed
+- **Off-Screen Preview Capture Dark Room Masking**: Temporarily hid non-inverse secret-room black masks during off-screen preview capture and performed a one-time cleanup of legacy tiny dark preview JPGs (`PreviewSchemaVersion`).
+- **Minimap Hiding During Dash / Sprint / Harpoon Dash (#8)**: Added `Core/MinimapVisibilityRules.cs` and optional post-1.0.30000 `GameReflection` bindings (`isHarpoonDashing`, `isCaptured`) so active movement abilities no longer hide the corner minimap while cutscenes, transitions, and deaths still do.
+- **Missing Edit-Time Inactive Rest Benches (#9)**: Replaced the strict `wt.Active` filter in `TerrainCacheBuilder.Extractor.cs` with `ShouldIncludeRestBench` (excluding `trap`/`fake`/`deprecated`/`travel`/`sink` containers) and condition-aware `DeduplicateBenches`, restoring missing benches such as `Bay_01` and `Dust_11`.
+- **Custom Marker Offset & Vanilla QuickMap Visibility (#10)**: Fixed double `TransformPoint` in `EnsureGameMapSpatialCache` (`TryGetSpriteBounds` world-space vs local-space branch), merged split `GameMapScene` bounds, added DLC island `GetPlacedMarkers`/`SetPlacedMarkers` reflection bindings, aligned UV clamping for round-trip marker projection, and restored `spawnedMapMarkers` renderers when opening the vanilla QuickMap.
+- **Native Flea Caravan & Quest Pin Filtering / Stage Tracking (#11)**: Filtered out Flea Tracker sub-pins using `GameMap.fleaPinParents` and `ShouldSkipNativePoiPin`, evaluated `DeactivatePlayerDataTest` live (plus `CaravanTroupeLocation` gating under `RevealAllTerrain`), normalized split quest scene names, and added `"Flea Caravan"` / `"跳蚤商队"` display labels.
+- **Build & Log Hygiene**: Added missing `UnityEngine.AudioModule` reference under `UseLocalGameLibs=true` and negative-cached `SavedItem` subclasses whose `GetPopupIcon()` / `GetPopupName()` throw `NotImplementedException` in `GameStateTracker.Sprites.cs`, so the same item is never probed twice (null results are still retried).
+
 ## [2.3.4] - 2026-12-18
 
 ### Added
