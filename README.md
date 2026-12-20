@@ -20,6 +20,7 @@
 - **原版原生图标全覆盖（零硬编码表）**：动态提取游戏原版 `tk2dSprite` 大黄蜂罗盘图标、死亡丝茧（`Shade_Pin`，悬停显示房间与内含念珠数）、全部激活的主/支线任务图钉（`QuestMapMarker`）、钟道车站 / 传运站 / 商人 / 温泉（`MapPin`）、玩家自插图钉（`placedMarkers`）、全收集物与长椅，自动兼容后续 DLC。
 - **视野外边缘指向箭头**：大地图上当死亡丝茧、激活任务或自定义信标位于当前视野外时，自动在视口边缘贴附带方向的原生图标箭头。
 - **角落实时小地图 & 快捷预览图**：支持 4 角落停靠（`TopLeft` 自动避让血量与灵丝 HUD）、3 种边框风格（经典细框 / 丝绸四角标 / 无边框漂浮）、3 档 GPU `SoftMask` 迷雾画质、实时房间剩余数与丝绸探索足迹。
+- **原版地图独立切换开关**：F1 `01. 常规与语言` 提供相互独立的 `UseVanillaFullMap`（切换为原版大地图）与 `UseVanillaQuickMap`（切换为原版快捷预览地图），开启任一项即完全交还该视图给原版逻辑（不影响另一视图与小地图；旧版 `ReplaceQuickMap = false` 会自动无感迁移）。
 - **16:9 实景悬停预览卡 & 三档安全传送**：进房后台无感离屏抓拍实景缩略图，支持「仅长椅 / 全图标 / 任意空降」3 档传送模式，附带安全落点防卡墙计算、落地无敌保护与柔和金色丝绸边缘光晕。
 - **地图语言与 F1 面板语言独立解耦**：`Map UI Language` 与 `F1 Menu Language` 均支持 `Auto / English / Chinese` 实时热切。
 - **纯 C# 后台建包与热重载**：首次运行、检测到游戏资源版本变化或切换清晰度档位时，自动在后台线程解析场景资源并带进度条热重载。
@@ -100,6 +101,8 @@ silksong_collectible_map/
 │       │   ├── FogMaskCodec.cs               # 纯 C# RLE 编解码、Gamma 迷雾与面板描边算法
 │       │   ├── Localization.cs               # 中英单语动态热切与 ConfigurationManager 刷新
 │       │   ├── MapData.cs                    # 地图索引数据结构与 Alpha8 迷雾纹理管理
+│       │   ├── MapOverrideRules.cs           # 原版大地图/快捷预览独立开关与旧配置迁移规则
+│       │   ├── MinimapVisibilityRules.cs     # 角落小地图冲刺/过场显隐规则
 │       │   └── PngWriter.cs                  # 零依赖纯 C# 后台线程 PNG 编码器
 │       ├── Interop/
 │       │   └── GameReflection.cs             # 游戏反射成员集中注册表与启动健康自检

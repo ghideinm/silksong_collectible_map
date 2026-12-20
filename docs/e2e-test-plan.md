@@ -144,9 +144,9 @@
 - **`MTC-22`（P1）小地图 4 角停靠（`TopLeft` 避让 HUD）、3 种边框风格、画质与图标开关**
   - **步骤**：截 `mtc22_01_topleft_hud_avoid.png`（`TopLeft` + `ClassicBorder`）→ `mtc22_02_bottomright_frameless.png`（`BottomRight` + `Frameless` + `MinimapShowPins=false`）→ `mtc22_03_crisp_mask.png`（`Crisp` 遮罩）。
   - **PASS 标准**：`TopLeft` 自动避让血量与灵丝 HUD；边框与画质正常渲染。
-- **`MTC-23`（P0）`Tab` 快捷地图（站立态完整视图 + `ReplaceQuickMap=false` 回退）**
-  - **步骤**：站立态长按 `Tab` 0.9s 截 `mtc23_01_standing_quickmap.png` → 松开验证关闭无残留 → 设 `ReplaceQuickMap=false` 长按 `Tab` 截 `mtc23_02_vanilla_quickmap.png`。
-  - **PASS 标准**：替换态显示清晰半透明真实地形 + 图钉/收集物；关闭替换后完整还原原版 QuickMap。
+- **`MTC-23`（P0）`Tab` 快捷地图与原版地图独立切换开关（`UseVanillaFullMap` / `UseVanillaQuickMap`）**
+  - **步骤**：站立态长按 `Tab` 0.9s 截 `mtc23_01_standing_quickmap.png` → 松开验证关闭无残留 → 设 `UseVanillaQuickMap=true`（`UseVanillaFullMap=false`）长按 `Tab` 截 `mtc23_02_vanilla_quickmap.png`（同时验证大地图仍为本 Mod 真地形） → 设 `UseVanillaFullMap=true`（`UseVanillaQuickMap=false`）打开大地图并放大截 `mtc23_03_vanilla_fullmap.png`（同时验证快捷预览仍为本 Mod 真地形）。
+  - **PASS 标准**：默认态显示清晰半透明真实地形 + 图钉/收集物；开启任一原版切换开关后对应视图 100% 退回原版 Silksong 画面与操作逻辑，且不影响另一视图与小地图。
 
 ### S08：F1 配置面板隔离与中英文双语本地化
 - **`MTC-24`（P0）F1 配置面板打开期间键鼠隔离（大地图 & `MapMarkerMenu` 防穿透）**

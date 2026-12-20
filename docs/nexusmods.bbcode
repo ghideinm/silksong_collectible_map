@@ -13,6 +13,7 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [*][b]Full Native Icon Parity:[/b] Dynamically extracts vanilla [b]tk2dSprite[/b] Hornet compass icon, death cocoon ([b]Shade_Pin[/b], with room & rosary hover card), active main/side quest pins ([b]QuestMapMarker[/b]), Bellway / Ventrica / Vendor / Hot Spring landmarks ([b]MapPin[/b]), player-placed custom markers, collectibles, and benches.
 [*][b]Off-Screen Edge Arrows:[/b] Automatically shows directional native-icon arrows along the full-map border when active quests, death cocoon, or custom waypoints are off-screen.
 [*][b]Live Corner Minimap & Quick Map Replacement:[/b] 4 corner anchors ([b]TopLeft[/b] auto-avoids HUD), 3 frame styles (Classic / Corner Brackets / Frameless), 3 GPU SoftMask fog quality tiers, live room remaining counter, and silk breadcrumb trail.
+[*][b]Independent Vanilla Map Switches:[/b] F1 [i]01. General & Language[/i] offers separate [b]UseVanillaFullMap[/b] and [b]UseVanillaQuickMap[/b] toggles to fully revert either view back to vanilla Silksong without affecting the other view or the minimap (legacy [b]ReplaceQuickMap = false[/b] migrates automatically).
 [*][b]16:9 In-Game Hover Snapshots & 3-Tier Safe Teleport:[/b] Subtly captures off-screen room previews while exploring; supports Bench-Only / All-Icon / Free-Drop teleport with collision-safe landing, brief invulnerability, and golden arrival vignette.
 [*][b]Decoupled Map UI & F1 Menu Languages:[/b] Independently configure [b]Map UI Language[/b] and [b]F1 Menu Language[/b] ([b]Auto / English / Chinese[/b]) with live hot-switching.
 [*][b]Pure-C# Automatic Cache Builder:[/b] Parses game Addressables on a background thread with a live progress bar—no external scripts or texture packs needed.
@@ -61,6 +62,7 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [*][b]原版原生图标全覆盖：[/b]动态提取游戏原生 [b]tk2dSprite[/b] 大黄蜂罗盘头像、死亡丝茧（[b]Shade_Pin[/b]，悬停显示房间与留存念珠数）、全部激活的主/支线任务图钉、钟道车站/传运站/商人/温泉设施、玩家自插图钉、全收集物与长椅。
 [*][b]三向离屏边缘箭头：[/b]视野外的激活任务、死亡丝茧与自定义信标会自动在屏幕边缘贴附带方向的原生图标箭头。
 [*][b]角落实时小地图 & 快捷预览图：[/b]支持 4 角落停靠（左上角自动避让血条 HUD）、3 种边框风格、3 档 GPU SoftMask 迷雾画质、实时房间剩余数与丝绸探索足迹。
+[*][b]原版地图独立切换开关：[/b]F1 [i]01. 常规与语言[/i] 提供相互独立的 [b]UseVanillaFullMap[/b]（切换为原版大地图）与 [b]UseVanillaQuickMap[/b]（切换为原版快捷预览地图），开启后对应视图 100% 退回原版逻辑，互不影响（旧版 [b]ReplaceQuickMap = false[/b] 自动无感迁移）。
 [*][b]16:9 实景悬停预览卡 & 三档安全传送：[/b]进房后台无感抓拍实景缩略图；支持「仅长椅 / 全图标 / 任意空降」3 档传送，附带安全落点防卡墙计算、落地无敌保护与金色丝绸边缘光晕。
 [*][b]地图语言与 F1 面板语言独立解耦：[/b]支持地图中文 + 英文 F1 并行，彻底规避 Linux / Steam Deck 下 F1 面板中文方块问题。
 [/list]
