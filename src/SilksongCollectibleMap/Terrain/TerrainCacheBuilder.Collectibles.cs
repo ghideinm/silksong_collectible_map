@@ -598,7 +598,8 @@ namespace SilksongCollectibleMap
             List<CachedMono> colMbs,
             Dictionary<long, List<AssetFileInfo>> fsmInfosByGo,
             HashSet<long> healthManagerGoPids,
-            Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex)
+            Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex,
+            int benchStartIdx = 0)
         {
             // Determine best scene display name from Persistent*/GeoRock metadata (matches scan_world.py)
             string sceneName = !string.IsNullOrEmpty(room.RawSceneFromContainer) ? room.RawSceneFromContainer : sceneKey;
@@ -1470,6 +1471,22 @@ namespace SilksongCollectibleMap
                         Conds = first.conds,
                         Act = DetectActHint(first.conds),
                     });
+                }
+            }
+
+            // Populate stage/progression conditions on extracted RestBenches from the current AssetsFile only
+            if (room.Benches != null && benchStartIdx < room.Benches.Count)
+            {
+                for (int bi = Math.Max(0, benchStartIdx); bi < room.Benches.Count; bi++)
+                {
+                    var b = room.Benches[bi];
+                    if (b.GoPid == 0) continue;
+                    var bConds = CollectConditions(b.GoPid);
+                    if (bConds.Count > 0)
+                    {
+                        b.Conds = bConds;
+                        room.Benches[bi] = b;
+                    }
                 }
             }
         }

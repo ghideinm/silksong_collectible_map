@@ -30,6 +30,7 @@ namespace SilksongCollectibleMap
             "SwampWaterRegion",
             "DamageHero",
             "SpikeSlashReaction",
+            "SceneAdditiveLoadConditional",
         };
 
         private struct ZoneRule
@@ -125,7 +126,7 @@ namespace SilksongCollectibleMap
                 || l.StartsWith("bot", StringComparison.Ordinal);
         }
 
-        private struct Aabb
+        internal struct Aabb
         {
             public float X0, Y0, X1, Y1;
             public Aabb(float x0, float y0, float x1, float y1) { X0 = x0; Y0 = y0; X1 = x1; Y1 = y1; }
@@ -137,7 +138,7 @@ namespace SilksongCollectibleMap
             public IntCrop(int x0, int y0, int x1, int y1) { X0 = x0; Y0 = y0; X1 = x1; Y1 = y1; }
         }
 
-        private struct TransitionData
+        internal struct TransitionData
         {
             public string Name;
             public float X, Y;
@@ -148,13 +149,33 @@ namespace SilksongCollectibleMap
             public bool Active;
         }
 
-        private struct BenchData
+        internal struct BenchData
         {
             public string Name;
             public float X, Y;
+            public bool WorldActive;
+            public long GoPid;
+            public List<ConditionRecord> Conds;
         }
 
-        private sealed class RawFacilityData
+        internal sealed class AdditiveSubSceneLink
+        {
+            public string TargetSceneLower;
+            public List<ConditionRecord> Conds;
+        }
+
+        /// <summary>
+        /// A vanilla <c>Bench Pin</c> MapPin from maps_assets_all.bundle and the progression conditions
+        /// (derived from its DeactivatePlayerDataTest) under which the vanilla map shows it.
+        /// </summary>
+        internal sealed class VanillaBenchPinCond
+        {
+            public string ParentLower;
+            public string PinNameLower;
+            public List<ConditionRecord> Conds;
+        }
+
+        internal sealed class RawFacilityData
         {
             public string Kind;
             public string Name;
@@ -162,7 +183,7 @@ namespace SilksongCollectibleMap
             public List<ConditionRecord> Conds;
         }
 
-        private sealed class ExtractedRoom
+        internal sealed class ExtractedRoom
         {
             public string SceneKey;
             public string RawSceneFromContainer;
@@ -174,6 +195,7 @@ namespace SilksongCollectibleMap
             public int AirCount;
             public List<TransitionData> Transitions = new List<TransitionData>();
             public List<BenchData> Benches = new List<BenchData>();
+            public List<AdditiveSubSceneLink> AdditiveLinks = new List<AdditiveSubSceneLink>();
             public List<RawFacilityData> Facilities = new List<RawFacilityData>();
             public List<Aabb> Platforms = new List<Aabb>();
             public List<Aabb> Hazards = new List<Aabb>();
@@ -212,7 +234,7 @@ namespace SilksongCollectibleMap
             public int X0, Y0, X1, Y1;
         }
 
-        private sealed class RawCollectibleItem
+        internal sealed class RawCollectibleItem
         {
             public string Scene { get; set; }
             public string Cat { get; set; }

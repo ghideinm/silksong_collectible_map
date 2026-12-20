@@ -81,10 +81,65 @@ namespace SilksongCollectibleMap
                 "F1 Menu Language", "F1 配置面板语言",
                 "Independent language for this F1 config window (set English when using English ConfigurationManager in Linux Steam containers).",
                 "独立控制本 F1 配置面板的显示语言（Linux/Steam 容器下若使用原版英文 F1 面板，可单独设为 English 避免方块，不影响地图中文）。");
-            _replaceQuickMap = BindOpt(S1, S1Z, "ReplaceQuickMap", true, 80,
-                "Replace Quick Map", "替换快捷预览地图",
-                "Replace the hold-to-view Quick Map overlay with the real-terrain view.",
-                "按住地图预览键时同样显示真实地形局部预览。");
+            bool migrateVanillaQuickMap = false;
+            try
+            {
+                string cfgPath = Config?.ConfigFilePath;
+                if (!string.IsNullOrEmpty(cfgPath) && File.Exists(cfgPath))
+                    migrateVanillaQuickMap = MapOverrideRules.ShouldMigrateLegacyReplaceQuickMapFalse(File.ReadAllText(cfgPath));
+            }
+            catch
+            {
+                // Best-effort migration only; never block config binding.
+            }
+
+            _useVanillaFullMap = BindOpt(S1, S1Z, "UseVanillaFullMap", false, 82,
+                "Use Vanilla Full Map", "切换为原版大地图",
+                "Switch Full Map completely back to vanilla Silksong (disables all mod full-map visuals, input hooks, and marker overrides).",
+                "开启后完全停用本 Mod 的大地图接管，恢复原版大地图的全部画面与操作逻辑（相当于未安装本 Mod 的大地图）。");
+            _useVanillaQuickMap = BindOpt(S1, S1Z, "UseVanillaQuickMap", false, 80,
+                "Use Vanilla Quick Map", "切换为原版快捷预览地图",
+                "Switch Quick Map completely back to vanilla Silksong (disables all mod quick-map visuals and hooks).",
+                "开启后完全停用本 Mod 的快捷预览地图接管，恢复原版快捷预览地图的全部画面与操作逻辑（相当于未安装本 Mod 的快捷预览）。");
+            if (migrateVanillaQuickMap)
+                _useVanillaQuickMap.Value = true;
+
+            _useVanillaFullMap.SettingChanged += (_, _) =>
+            {
+                if (_useVanillaFullMap.Value)
+                {
+                    _zoomOutFadeEndTime = 0f;
+                    _dragging = false;
+                    _pendingControlTeleport = false;
+                    _pendingControlWaypoint = false;
+                    _nativeCanvas?.HideAll();
+                    RestoreVanillaInvCamera();
+                    EnsureGameMapMarkersRenderersEnabled(ResolveActiveGameMap());
+                }
+                else if (_fullMapOpen && IsVanillaMapZoomedIn())
+                {
+                    if (!_rememberMapCamera.Value || !_hasSavedCamera)
+                        CenterCameraOnHero(keepZoom: false, defaultZoom: 1.55f);
+                    _vanillaRootsCollected = false;
+                    _cachedVanillaMapRoots.Clear();
+                    RefreshGameStateNow();
+                    SyncVanillaSuppression();
+                }
+            };
+            _useVanillaQuickMap.SettingChanged += (_, _) =>
+            {
+                if (_useVanillaQuickMap.Value)
+                {
+                    _nativeCanvas?.HideAll();
+                    RestoreVanillaQuickRenderers();
+                    EnsureGameMapMarkersRenderersEnabled(_activeQuickGameMap);
+                }
+                else if (_quickMapOpen && !_fullMapOpen)
+                {
+                    RefreshGameStateNow();
+                    SyncVanillaSuppression();
+                }
+            };
             _showMinimap = BindOpt(S1, S1Z, "ShowCornerMinimap", true, 70,
                 "Enable Corner Minimap", "启用角落实时小地图",
                 "Display a live real-terrain minimap following Hornet during exploration.",

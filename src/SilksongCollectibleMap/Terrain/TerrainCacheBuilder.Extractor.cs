@@ -49,6 +49,135 @@ namespace SilksongCollectibleMap
             return map;
         }
 
+        /// <summary>
+        /// Reads every vanilla <c>Bench Pin*</c> MapPin in maps_assets_all.bundle together with its parent map scene
+        /// and the visibility conditions derived from its DeactivatePlayerDataTest.
+        /// </summary>
+        internal static List<VanillaBenchPinCond> LoadVanillaBenchPinConditions(
+            string mapsBundlePath,
+            Dictionary<long, string> msMap,
+            Action<string> logInfo)
+        {
+            var result = new List<VanillaBenchPinCond>();
+            if (string.IsNullOrEmpty(mapsBundlePath) || !File.Exists(mapsBundlePath) || msMap == null) return result;
+
+            var am = new AssetsManager();
+            try
+            {
+                var bun = am.LoadBundleFile(mapsBundlePath, true);
+                var dirs = bun.file.BlockAndDirInfo.DirectoryInfos;
+                for (int di = 0; di < dirs.Count; di++)
+                {
+                    if ((dirs[di].Flags & 4) == 0) continue;
+                    var af = am.LoadAssetsFileFromBundle(bun, di, false);
+                    var st = af.file.Metadata.ScriptTypes;
+                    int stCount = st != null ? st.Count : 0;
+
+                    var goNames = new Dictionary<long, string>();
+                    foreach (var gi in af.file.GetAssetsOfType(AssetClassID.GameObject))
+                    {
+                        var bf = SafeGetBaseField(am, af, gi);
+                        if (bf != null) goNames[gi.PathId] = bf["m_Name"].AsString ?? "";
+                    }
+
+                    var trFather = new Dictionary<long, (long GoPid, long FatherPid)>();
+                    var goToTr = new Dictionary<long, long>();
+                    foreach (var ti in af.file.GetAssetsOfType(AssetClassID.Transform))
+                    {
+                        var bf = SafeGetBaseField(am, af, ti);
+                        if (bf == null) continue;
+                        long gp = bf["m_GameObject"]["m_PathID"].AsLong;
+                        trFather[ti.PathId] = (gp, bf["m_Father"]["m_PathID"].AsLong);
+                        goToTr[gp] = ti.PathId;
+                    }
+
+                    var pinGos = new List<long>();
+                    var deactGroupsByGo = new Dictionary<long, List<List<PdTestRecord>>>();
+                    foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
+                    {
+                        ushort sidx = info.GetScriptIndex(af.file);
+                        if (sidx == ushort.MaxValue || sidx >= stCount) continue;
+                        if (!msMap.TryGetValue(st[sidx].PathId, out var cls)) continue;
+                        if (cls != "MapPin" && cls != "DeactivatePlayerDataTest") continue;
+
+                        var bf = SafeGetBaseField(am, af, info);
+                        if (bf == null) continue;
+                        long gp = bf["m_GameObject"]["m_PathID"].AsLong;
+                        if (!goNames.TryGetValue(gp, out var goName) || !goName.StartsWith("Bench Pin", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (cls == "MapPin")
+                        {
+                            pinGos.Add(gp);
+                            continue;
+                        }
+
+                        var groupsArr = bf["test"]["TestGroups"]["Array"];
+                        if (groupsArr.IsDummy) continue;
+                        var groups = new List<List<PdTestRecord>>();
+                        foreach (var g in groupsArr.Children)
+                        {
+                            var testsArr = g["Tests"]["Array"];
+                            if (testsArr.IsDummy) continue;
+                            var tests = new List<PdTestRecord>();
+                            foreach (var t in testsArr.Children)
+                            {
+                                string fn = t["FieldName"].AsString;
+                                if (string.IsNullOrEmpty(fn)) continue;
+                                tests.Add(new PdTestRecord
+                                {
+                                    Field = fn,
+                                    Type = t["Type"].AsInt,
+                                    BoolVal = t["BoolValue"].AsBool,
+                                    NumType = t["NumType"].AsInt,
+                                    IntVal = t["IntValue"].AsInt,
+                                    StrVal = t["StringValue"].AsString ?? "",
+                                });
+                            }
+                            if (tests.Count > 0) groups.Add(tests);
+                        }
+                        deactGroupsByGo[gp] = groups;
+                    }
+
+                    foreach (long gp in pinGos)
+                    {
+                        string parent = "";
+                        if (goToTr.TryGetValue(gp, out long trPid) && trFather.TryGetValue(trPid, out var tr))
+                        {
+                            long cur = tr.FatherPid;
+                            var seen = new HashSet<long>();
+                            while (cur != 0 && seen.Add(cur) && trFather.TryGetValue(cur, out var ptr))
+                            {
+                                if (goNames.TryGetValue(ptr.GoPid, out var pn)
+                                    && !string.Equals(pn, "Pin Layout", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    parent = pn;
+                                    break;
+                                }
+                                cur = ptr.FatherPid;
+                            }
+                        }
+
+                        result.Add(new VanillaBenchPinCond
+                        {
+                            ParentLower = parent.ToLowerInvariant(),
+                            PinNameLower = goNames[gp].ToLowerInvariant(),
+                            Conds = deactGroupsByGo.TryGetValue(gp, out var dg) ? ConvertDeactivateTestToActiveConds(dg) : null,
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logInfo?.Invoke($"[真实地形重建] 读取原版 Bench Pin 条件跳过: {ex.Message}");
+            }
+            finally
+            {
+                SafeUnload(am);
+            }
+            return result;
+        }
+
         private static void LoadMapsGameObjectNames(string mapsBundlePath, Dictionary<string, string> outNames, Action<string> logInfo)
         {
             var am = new AssetsManager();
@@ -123,6 +252,7 @@ namespace SilksongCollectibleMap
                 if ((dirs[di].Flags & 4) == 0) continue;
                 var af = am.LoadAssetsFileFromBundle(bun, di, false);
                 if (af?.file?.Metadata == null) continue;
+                int benchStartIdx = room.Benches.Count;
 
                 // Extract exact scene name from AssetBundle container
                 foreach (var info in af.file.GetAssetsOfType(AssetClassID.AssetBundle))
@@ -226,6 +356,20 @@ namespace SilksongCollectibleMap
                     var wt = new WorldTransform { Wx = (float)wx, Wy = (float)wy, Wsx = (float)wsx, Wsy = (float)wsy, Wrz = (float)wrz, Active = active };
                     worldCache[trPid] = wt;
                     return wt;
+                }
+
+                List<string> GetAncestorAndSelfNames(long trPid)
+                {
+                    var names = new List<string>(8);
+                    var seen = new HashSet<long>();
+                    long cur = trPid;
+                    while (cur != 0 && trs.TryGetValue(cur, out var t) && seen.Add(cur))
+                    {
+                        if (gos.TryGetValue(t.GoPid, out var gi) && !string.IsNullOrEmpty(gi.Name))
+                            names.Add(gi.Name);
+                        cur = t.FatherPid;
+                    }
+                    return names;
                 }
 
                 // Pass 1: MonoBehaviours (fast pre-filter via ScriptTypes when available)
@@ -478,9 +622,38 @@ namespace SilksongCollectibleMap
                     }
                     else if (cls == "RestBench")
                     {
-                        if (wt.Active)
+                        IReadOnlyList<string> hierarchyNames = (wt.Active || !goi.Active)
+                            ? Array.Empty<string>()
+                            : GetAncestorAndSelfNames(trPid);
+                        if (ShouldIncludeRestBench(wt.Active, goi.Active, hierarchyNames))
                         {
-                            room.Benches.Add(new BenchData { Name = goi.Name ?? "RestBench", X = Round2(wt.Wx), Y = Round2(wt.Wy) });
+                            room.Benches.Add(new BenchData
+                            {
+                                Name = goi.Name ?? "RestBench",
+                                X = Round2(wt.Wx),
+                                Y = Round2(wt.Wy),
+                                WorldActive = wt.Active,
+                                GoPid = goPid,
+                            });
+                        }
+                    }
+                    else if (cls == "SceneAdditiveLoadConditional")
+                    {
+                        var sceneField = bf["sceneNameToLoad"];
+                        string targetScene = sceneField.IsDummy ? "" : (sceneField.AsString ?? "").Trim();
+                        var reposField = bf["repositionScene"];
+                        bool reposition = !reposField.IsDummy && reposField.AsBool;
+                        if (!string.IsNullOrEmpty(targetScene) && !reposition)
+                        {
+                            var condList = new List<ConditionRecord>();
+                            var cond = SimplifyPdTest(bf["tests"], negate: false);
+                            if (cond != null)
+                                condList.Add(cond);
+                            room.AdditiveLinks.Add(new AdditiveSubSceneLink
+                            {
+                                TargetSceneLower = targetScene.ToLowerInvariant(),
+                                Conds = condList,
+                            });
                         }
                     }
                     else if (cls == "SurfaceWaterRegion" || cls == "SwampWaterRegion")
@@ -540,7 +713,7 @@ namespace SilksongCollectibleMap
                 // Isolate collectible/FSM parsing faults so older/modified game builds never discard room terrain & doorway topology.
                 try
                 {
-                    ExtractSceneCollectibles(am, af, room, sceneKey, externals, gos, trs, goToTr, GetWorld, colMbs, fsmInfosByGo, healthManagerGoPids, assetIndex);
+                    ExtractSceneCollectibles(am, af, room, sceneKey, externals, gos, trs, goToTr, GetWorld, colMbs, fsmInfosByGo, healthManagerGoPids, assetIndex, benchStartIdx);
                 }
                 catch (Exception ex)
                 {
@@ -551,7 +724,258 @@ namespace SilksongCollectibleMap
                 }
             }
 
+            if (room.Benches.Count > 1)
+                room.Benches = DeduplicateBenches(room.Benches);
+
             return room;
+        }
+
+        private static readonly string[] ExcludedInactiveBenchKeywords =
+        {
+            "trap",
+            "fake",
+            "deprecated",
+            "travel",
+            "sink",
+        };
+
+        internal static bool ShouldIncludeRestBench(bool worldActive, bool selfActive, IReadOnlyList<string> ancestorAndSelfNames)
+        {
+            if (worldActive)
+                return true;
+
+            if (!selfActive)
+                return false;
+
+            if (ancestorAndSelfNames != null)
+            {
+                for (int i = 0; i < ancestorAndSelfNames.Count; i++)
+                {
+                    string name = ancestorAndSelfNames[i];
+                    if (string.IsNullOrEmpty(name)) continue;
+                    for (int k = 0; k < ExcludedInactiveBenchKeywords.Length; k++)
+                    {
+                        if (name.Contains(ExcludedInactiveBenchKeywords[k], StringComparison.OrdinalIgnoreCase))
+                            return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private static readonly string[] PinOwnershipOnlyFields = { "hasPinBench" };
+
+        /// <summary>
+        /// Converts a vanilla DeactivatePlayerDataTest (pin hidden when ANY group is fulfilled) into an
+        /// "active when" condition, dropping groups that only test Bench Pin ownership (handled separately at runtime).
+        /// Returns null when no progression condition remains.
+        /// </summary>
+        internal static List<ConditionRecord> ConvertDeactivateTestToActiveConds(List<List<PdTestRecord>> deactivateGroups)
+        {
+            if (deactivateGroups == null || deactivateGroups.Count == 0) return null;
+            var kept = new List<List<PdTestRecord>>();
+            foreach (var grp in deactivateGroups)
+            {
+                if (grp == null || grp.Count == 0) continue;
+                bool ownershipOnly = grp.TrueForAll(t => t != null && Array.IndexOf(PinOwnershipOnlyFields, t.Field) >= 0);
+                if (!ownershipOnly) kept.Add(grp);
+            }
+            if (kept.Count == 0) return null;
+            return new List<ConditionRecord> { new ConditionRecord { Negate = true, Groups = kept } };
+        }
+
+        private static bool PinParentMatchesHost(string parentLower, string hostKey)
+        {
+            if (string.IsNullOrEmpty(parentLower) || string.IsNullOrEmpty(hostKey)) return false;
+            return string.Equals(parentLower, hostKey, StringComparison.OrdinalIgnoreCase)
+                || parentLower.StartsWith(hostKey + "_", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// For an additive sub-scene whose loader carries no PlayerData test (e.g. Aqueduct_05 loads _pre / _caravan via FSM),
+        /// picks the single vanilla Bench Pin of the host room whose name contains the sub-scene suffix token
+        /// ("Bench Pin Pre" for _pre, "Bench Pin Caravan" for _caravan) and returns its visibility conditions.
+        /// Returns null when there is no unambiguous match.
+        /// </summary>
+        internal static List<ConditionRecord> ResolveVanillaPinCondsForAdditiveScene(
+            string hostKey,
+            string subKey,
+            IReadOnlyList<VanillaBenchPinCond> vanillaPins)
+        {
+            if (vanillaPins == null || string.IsNullOrEmpty(hostKey) || string.IsNullOrEmpty(subKey)) return null;
+            if (!subKey.StartsWith(hostKey + "_", StringComparison.OrdinalIgnoreCase)) return null;
+            string token = subKey.Substring(hostKey.Length + 1).ToLowerInvariant();
+            if (token.Length == 0) return null;
+
+            VanillaBenchPinCond match = null;
+            int matches = 0;
+            for (int i = 0; i < vanillaPins.Count; i++)
+            {
+                var p = vanillaPins[i];
+                if (p == null || p.Conds == null || p.Conds.Count == 0) continue;
+                if (!PinParentMatchesHost(p.ParentLower, hostKey)) continue;
+                if (string.IsNullOrEmpty(p.PinNameLower) || !p.PinNameLower.Contains(token)) continue;
+                match = p;
+                matches++;
+            }
+            return matches == 1 ? match.Conds : null;
+        }
+
+        internal static void MergeAdditiveSubSceneBenches(
+            Dictionary<string, ExtractedRoom> rooms,
+            HashSet<string> validScenes,
+            HashSet<string> skipScenes,
+            IReadOnlyList<VanillaBenchPinCond> vanillaPins = null,
+            Action<string> logInfo = null)
+        {
+            if (rooms == null || validScenes == null) return;
+
+            foreach (string hostKey in validScenes)
+            {
+                if (!rooms.TryGetValue(hostKey, out var host) || host == null)
+                    continue;
+
+                var mergedAny = false;
+                var linkedTargets = new Dictionary<string, List<ConditionRecord>>(StringComparer.OrdinalIgnoreCase);
+
+                if (host.AdditiveLinks != null)
+                {
+                    for (int i = 0; i < host.AdditiveLinks.Count; i++)
+                    {
+                        var link = host.AdditiveLinks[i];
+                        if (link == null || string.IsNullOrEmpty(link.TargetSceneLower)) continue;
+                        string subKey = link.TargetSceneLower;
+                        if (validScenes.Contains(subKey) || (skipScenes != null && skipScenes.Contains(subKey)))
+                            continue;
+                        if (!rooms.TryGetValue(subKey, out var subRoom) || subRoom == null || subRoom.Benches == null || subRoom.Benches.Count == 0)
+                            continue;
+
+                        // Skip festival feast layout unless explicitly configured (vanilla map has no separate festival Bench Pin).
+                        if (subKey.EndsWith("_festival", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (!linkedTargets.ContainsKey(subKey))
+                            linkedTargets[subKey] = link.Conds ?? new List<ConditionRecord>();
+                    }
+                }
+
+                // Loaders without a PlayerData test (FSM-driven, e.g. Aqueduct_05): take conditions from the vanilla Bench Pin.
+                foreach (var subKey in new List<string>(linkedTargets.Keys))
+                {
+                    var existingConds = linkedTargets[subKey];
+                    if (existingConds != null && existingConds.Count > 0) continue;
+                    var pinConds = ResolveVanillaPinCondsForAdditiveScene(hostKey, subKey, vanillaPins);
+                    if (pinConds != null)
+                        linkedTargets[subKey] = pinConds;
+                    else
+                        logInfo?.Invoke($"[真实地形重建] 叠加子场景 {subKey} 长椅无加载条件且未匹配到原版 Bench Pin，将始终显示。");
+                }
+
+                foreach (var kv in linkedTargets)
+                {
+                    var subRoom = rooms[kv.Key];
+                    var linkConds = kv.Value;
+                    for (int bi = 0; bi < subRoom.Benches.Count; bi++)
+                    {
+                        var sb = subRoom.Benches[bi];
+                        var combined = new List<ConditionRecord>();
+                        if (linkConds != null && linkConds.Count > 0)
+                            combined.AddRange(linkConds);
+                        if (sb.Conds != null && sb.Conds.Count > 0)
+                            combined.AddRange(sb.Conds);
+
+                        host.Benches.Add(new BenchData
+                        {
+                            Name = sb.Name,
+                            X = sb.X,
+                            Y = sb.Y,
+                            WorldActive = sb.WorldActive,
+                            GoPid = 0,
+                            Conds = combined.Count > 0 ? combined : null,
+                        });
+                        mergedAny = true;
+                    }
+                }
+
+                if (mergedAny && host.Benches.Count > 1)
+                    host.Benches = DeduplicateBenches(host.Benches);
+            }
+        }
+
+        internal static bool AreConditionsEquivalent(List<ConditionRecord> a, List<ConditionRecord> b)
+        {
+            int ca = a?.Count ?? 0;
+            int cb = b?.Count ?? 0;
+            if (ca != cb) return false;
+            if (ca == 0) return true;
+            for (int i = 0; i < ca; i++)
+            {
+                var ra = a[i];
+                var rb = b[i];
+                if (ra.Negate != rb.Negate) return false;
+                int ga = ra.Groups?.Count ?? 0;
+                int gb = rb.Groups?.Count ?? 0;
+                if (ga != gb) return false;
+                for (int g = 0; g < ga; g++)
+                {
+                    var tla = ra.Groups[g];
+                    var tlb = rb.Groups[g];
+                    int ta = tla?.Count ?? 0;
+                    int tb = tlb?.Count ?? 0;
+                    if (ta != tb) return false;
+                    for (int t = 0; t < ta; t++)
+                    {
+                        var xa = tla[t];
+                        var xb = tlb[t];
+                        if (!string.Equals(xa.Field, xb.Field, StringComparison.Ordinal)
+                            || xa.Type != xb.Type
+                            || xa.BoolVal != xb.BoolVal
+                            || xa.NumType != xb.NumType
+                            || xa.IntVal != xb.IntVal
+                            || !string.Equals(xa.StrVal ?? "", xb.StrVal ?? "", StringComparison.Ordinal))
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        internal static List<BenchData> DeduplicateBenches(List<BenchData> rawBenches, float minDistSq = 16f)
+        {
+            var result = new List<BenchData>();
+            if (rawBenches == null || rawBenches.Count == 0)
+                return result;
+
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool wantActive = pass == 0;
+                for (int i = 0; i < rawBenches.Count; i++)
+                {
+                    var candidate = rawBenches[i];
+                    if (candidate.WorldActive != wantActive)
+                        continue;
+
+                    bool dup = false;
+                    for (int j = 0; j < result.Count; j++)
+                    {
+                        float dx = candidate.X - result[j].X;
+                        float dy = candidate.Y - result[j].Y;
+                        if (dx * dx + dy * dy < minDistSq && AreConditionsEquivalent(candidate.Conds, result[j].Conds))
+                        {
+                            dup = true;
+                            break;
+                        }
+                    }
+
+                    if (!dup)
+                        result.Add(candidate);
+                }
+            }
+
+            return result;
         }
 
         private static Aabb BoxWorldAabb(WorldTransform wt, float ox, float oy, float bw, float bh)

@@ -86,6 +86,9 @@ namespace SilksongCollectibleMap
         internal static readonly FieldInfo? GameMapCompassIcon = typeof(GameMap).GetField("compassIcon", AnyInstance);
         internal static readonly FieldInfo? GameMapFleaPinParents = typeof(GameMap).GetField("fleaPinParents", AnyInstance);
         internal static readonly FieldInfo? GameMapMarkerTemplates = typeof(GameMap).GetField("mapMarkerTemplates", AnyInstance);
+        internal static readonly FieldInfo? GameMapMarkerParent = typeof(GameMap).GetField("markerParent", AnyInstance);
+        internal static readonly FieldInfo? GameMapSpawnedMarkers = typeof(GameMap).GetField("spawnedMapMarkers", AnyInstance);
+        internal static readonly MethodInfo? GameMapIsOnIslandMap = ResolveGameMapIsOnIslandMap();
         internal static readonly FieldInfo? GameMapSceneExcludeBounds = typeof(GameMapScene).GetField("excludeBounds", AnyInstance);
         internal static readonly MethodInfo? GameMapSceneTryBounds = typeof(GameMapScene).GetMethod(
             "TryGetSpriteBounds",
@@ -93,6 +96,43 @@ namespace SilksongCollectibleMap
             null,
             new[] { typeof(Bounds).MakeByRefType() },
             null);
+        internal static readonly MethodInfo? GameMapSceneTryBoundsInSpace = typeof(GameMapScene).GetMethod(
+            "TryGetSpriteBounds",
+            AnyInstance,
+            null,
+            new[] { typeof(Transform), typeof(Bounds).MakeByRefType() },
+            null);
+        internal static readonly MethodInfo? PdGetPlacedMarkers = typeof(PlayerData).GetMethod(
+            "GetPlacedMarkers",
+            AnyInstance,
+            null,
+            new[] { typeof(string) },
+            null);
+        internal static readonly MethodInfo? PdSetPlacedMarkers = typeof(PlayerData).GetMethod(
+            "SetPlacedMarkers",
+            AnyInstance,
+            null,
+            new[] { typeof(string), typeof(WrappedVector2List[]) },
+            null);
+
+        private static MethodInfo? ResolveGameMapIsOnIslandMap()
+        {
+            foreach (MethodInfo method in typeof(GameMap).GetMethods(AnyInstance))
+            {
+                if (method.Name != "IsOnIslandMap")
+                {
+                    continue;
+                }
+
+                ParameterInfo[] parameters = method.GetParameters();
+                if (parameters.Length == 1 && parameters[0].IsOut)
+                {
+                    return method;
+                }
+            }
+
+            return null;
+        }
 
         // --- Native map markers / pins ---
         internal static readonly MethodInfo? QuestMarkerIsActive = typeof(QuestMapMarker).GetMethod(
@@ -108,7 +148,7 @@ namespace SilksongCollectibleMap
         internal static readonly FieldInfo? DeactPdTest = typeof(DeactivatePlayerDataTest).GetField("test", AnyInstance);
         internal static readonly FieldInfo? MapPinParentScene = typeof(MapPin).GetField("parentScene", AnyInstance);
 
-        // --- HeroController ---
+        // --- HeroController / HeroControllerStates ---
         internal static readonly FieldInfo? HeroAcceptingInput = typeof(HeroController).GetField("acceptingInput", AnyInstance);
         internal static readonly MethodInfo? HeroStartInvulnerable = typeof(HeroController).GetMethod(
             "StartInvulnerable",
@@ -116,6 +156,14 @@ namespace SilksongCollectibleMap
             null,
             new[] { typeof(float) },
             null);
+        // Optional post-1.0.30000 HeroControllerStates fields (absent in Silksong.GameLibs 1.2.0-silksong1.0.30000).
+        internal static readonly FieldInfo? HeroStateIsHarpoonDashing = typeof(HeroControllerStates).GetField("isHarpoonDashing", AnyInstance);
+        internal static readonly FieldInfo? HeroStateIsCaptured = typeof(HeroControllerStates).GetField("isCaptured", AnyInstance);
+
+        internal static bool ReadBool(FieldInfo? field, object? instance)
+        {
+            return field != null && instance != null && field.GetValue(instance) is bool value && value;
+        }
 
         // --- Live in-room collectible / breakable state (for instant pickup/break sync before room exit) ---
         internal static readonly FieldInfo? GeoRockHitsInt = typeof(GeoRock).GetField("hitsInt", AnyInstance);
@@ -198,8 +246,14 @@ namespace SilksongCollectibleMap
                 ("GameMap.compassIcon", GameMapCompassIcon, false),
                 ("GameMap.fleaPinParents", GameMapFleaPinParents, false),
                 ("GameMap.mapMarkerTemplates", GameMapMarkerTemplates, false),
+                ("GameMap.markerParent", GameMapMarkerParent, false),
+                ("GameMap.spawnedMapMarkers", GameMapSpawnedMarkers, false),
+                ("GameMap.IsOnIslandMap(out)", GameMapIsOnIslandMap, false),
                 ("GameMapScene.excludeBounds", GameMapSceneExcludeBounds, false),
                 ("GameMapScene.TryGetSpriteBounds", GameMapSceneTryBounds, true),
+                ("GameMapScene.TryGetSpriteBounds(Transform,out Bounds)", GameMapSceneTryBoundsInSpace, false),
+                ("PlayerData.GetPlacedMarkers(string)", PdGetPlacedMarkers, false),
+                ("PlayerData.SetPlacedMarkers(string,WrappedVector2List[])", PdSetPlacedMarkers, false),
                 ("QuestMapMarker.IsActive(bool,MapZone)", QuestMarkerIsActive, true),
                 ("QuestMapMarker.quest", QuestMarkerQuest, false),
                 ("QuestMapMarker.targetSceneName", QuestMarkerTargetScene, false),
@@ -209,6 +263,8 @@ namespace SilksongCollectibleMap
                 ("MapPin.parentScene", MapPinParentScene, false),
                 ("HeroController.acceptingInput", HeroAcceptingInput, false),
                 ("HeroController.StartInvulnerable(float)", HeroStartInvulnerable, false),
+                ("HeroControllerStates.isHarpoonDashing", HeroStateIsHarpoonDashing, false),
+                ("HeroControllerStates.isCaptured", HeroStateIsCaptured, false),
                 ("GeoRock.hitsInt", GeoRockHitsInt, false),
                 ("RosaryCache.IsCompleted", RosaryCacheIsCompleted, false),
                 ("RosaryCache.State", RosaryCacheState, false),

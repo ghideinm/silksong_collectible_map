@@ -75,5 +75,42 @@ namespace SilksongCollectibleMap.Tests
         {
             Assert.Equal(expectedKind, NativePinHelpers.ResolveFacilityKindForPin(pinNameLower));
         }
+
+        [Theory]
+        [InlineData("flea caravan pin_pin_flea_caravan", false, false)]
+        [InlineData("flea caravan pin (1)_pin_flea_caravan", false, false)]
+        [InlineData("shop pin grindle_pin_shop", false, false)]
+        [InlineData("bellway pin_pin_bellway", false, false)]
+        [InlineData("savedflea_bone_06_pin_flea", true, true)]
+        [InlineData("caravanlechsaved_pin_flea", true, true)]
+        [InlineData("tamedgiantflea_pin_flea", true, true)]
+        [InlineData("savedflea_coral_24_pin_flea", false, true)]
+        [InlineData("caravanlechsaved_pin_flea", false, true)]
+        [InlineData("tamedgiantflea_pin_flea", false, true)]
+        [InlineData("flea tracker markers_", false, true)]
+        [InlineData("flea caravan pin_pin_flea_caravan", true, true)]
+        [InlineData("shade pos_shade", false, true)]
+        [InlineData("cocoon pin_", false, true)]
+        public void ShouldSkipNativePoiPin_KeepsCaravanAndSkipsFleaTrackersAndShade(
+            string pinNameLower, bool isInFleaPinHierarchy, bool expectedSkip)
+        {
+            Assert.Equal(expectedSkip, NativePinHelpers.ShouldSkipNativePoiPin(pinNameLower, isInFleaPinHierarchy));
+        }
+
+        [Theory]
+        [InlineData(0, 0, 0, true)]
+        [InlineData(1, 0, 0, false)]
+        [InlineData(0, 0, 1, false)]
+        [InlineData(1, 0, 1, true)]
+        [InlineData(0, 2, 2, true)]
+        [InlineData(3, 2, 2, false)]
+        [InlineData(3, 2, 3, true)]
+        [InlineData(1, 2, 3, false)]
+        [InlineData(0, 0, 99, false)]
+        public void EvaluateNumTest_MatchesPlayerDataNumTestTypeSemantics(
+            int actual, int expected, int numTestType, bool expectedResult)
+        {
+            Assert.Equal(expectedResult, NativePinHelpers.EvaluateNumTest(actual, expected, numTestType));
+        }
     }
 }

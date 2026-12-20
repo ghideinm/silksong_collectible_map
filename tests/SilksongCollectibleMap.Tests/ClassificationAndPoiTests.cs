@@ -30,6 +30,8 @@ namespace SilksongCollectibleMap.Tests
         [InlineData("Spa Pin", "pin_spa", "Hot Spring", "温泉")]
         [InlineData("Forge Pin", "pin_forge", "Forge / Smith", "铁匠 / 锻造")]
         [InlineData("Bellshrine Pin", "pin_shrine", "Bellshrine", "钟之圣坛")]
+        [InlineData("Flea Caravan Pin", "pin_flea_caravan", "Flea Caravan", "跳蚤商队")]
+        [InlineData("Flea Caravan Pin (1)", "pin_flea_caravan", "Flea Caravan", "跳蚤商队")]
         [InlineData("Caravan Pin", "pin_camp", "Caravan", "商队营地")]
         [InlineData("Mystery Pin", "pin_other", "Landmark", "原生设施")]
         public void ResolvePoiDisplayTitleCoversAllLandmarkTypes(

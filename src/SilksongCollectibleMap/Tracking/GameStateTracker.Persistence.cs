@@ -456,6 +456,12 @@ namespace SilksongCollectibleMap
         private bool EvaluateConditions(List<ConditionRecord> conds, PlayerData pd)
         {
             if (conds == null || conds.Count == 0 || pd == null) return true;
+            return EvaluateConditionRecords(conds, field => GetPdValue(pd, field));
+        }
+
+        internal static bool EvaluateConditionRecords(List<ConditionRecord> conds, Func<string, object> readField)
+        {
+            if (conds == null || conds.Count == 0 || readField == null) return true;
             for (int i = 0; i < conds.Count; i++)
             {
                 var c = conds[i];
@@ -467,7 +473,7 @@ namespace SilksongCollectibleMap
                     bool grpOk = true;
                     for (int t = 0; t < grp.Count; t++)
                     {
-                        if (!EvalSingleTest(grp[t], pd)) { grpOk = false; break; }
+                        if (!EvalSingleTestRecord(grp[t], readField)) { grpOk = false; break; }
                     }
                     if (grpOk) { matched = true; break; }
                 }
@@ -477,10 +483,10 @@ namespace SilksongCollectibleMap
             return true;
         }
 
-        private bool EvalSingleTest(PdTestRecord t, PlayerData pd)
+        private static bool EvalSingleTestRecord(PdTestRecord t, Func<string, object> readField)
         {
             if (string.IsNullOrEmpty(t.Field)) return true;
-            object val = GetPdValue(pd, t.Field);
+            object val = readField(t.Field);
             if (val == null) return true;
             switch (t.Type)
             {

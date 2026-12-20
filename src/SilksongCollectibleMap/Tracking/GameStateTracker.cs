@@ -71,6 +71,8 @@ namespace SilksongCollectibleMap
         private bool _nativeBenchLoaded;
         private bool _nativeCocoonLoaded;
         private bool _nativeSpritesLoaded;
+        private readonly HashSet<string> _attemptedNativeIconKeys = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _attemptedNativeNameKeys = new HashSet<string>(StringComparer.Ordinal);
 
         // Cached GameMap spatial projection & QuestMapMarker handles (zero hardcoding)
         private struct VanillaSceneBounds
@@ -268,6 +270,8 @@ namespace SilksongCollectibleMap
                 for (int b = 0; b < r.Benches.Count; b++)
                 {
                     var bench = r.Benches[b];
+                    if (bench.Conds != null && bench.Conds.Count > 0 && pd != null && !EvaluateConditions(bench.Conds, pd))
+                        continue;
                     VisiblePins.Add(new MapPinTarget
                     {
                         IsBench = true,
@@ -353,6 +357,8 @@ namespace SilksongCollectibleMap
                         for (int b = 0; b < sub.Benches.Count; b++)
                         {
                             var bench = sub.Benches[b];
+                            if (bench.Conds != null && bench.Conds.Count > 0 && pd != null && !EvaluateConditions(bench.Conds, pd))
+                                continue;
                             var pos = IndoorBenchResolver.ResolveAntiOverlap(baseMx, baseMy, host, pts, 14f);
                             pts.Add(pos);
 

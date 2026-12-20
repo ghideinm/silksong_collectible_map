@@ -22,6 +22,12 @@ namespace SilksongCollectibleMap
             return false;
         }
 
+        private static Transform GetGameMapMarkerSpace(GameMap gameMap)
+        {
+            if (gameMap == null) return null;
+            return (GameReflection.GameMapMarkerParent?.GetValue(gameMap) as Transform) ?? ((Component)gameMap).transform;
+        }
+
         private void EnsureGameMapSpatialCache(GameMap gameMap)
         {
             if (gameMap == null || ReferenceEquals(_cachedSpatialGameMap, gameMap)) return;
@@ -31,14 +37,16 @@ namespace SilksongCollectibleMap
             _cachedPoiPins.Clear();
             _cachedBenchPins.Clear();
 
-            Transform gmTf = gameMap.transform;
+            Transform targetSpace = GetGameMapMarkerSpace(gameMap);
+            var boundsIndexByRoomId = new Dictionary<int, int>(256);
             foreach (var gms in gameMap.GetComponentsInChildren<GameMapScene>(true))
             {
                 if (gms == null) continue;
                 if (GameMapSceneExcludeBoundsField?.GetValue(gms) is bool ex && ex) continue;
 
-                string sName = !string.IsNullOrEmpty(gms.Name) ? gms.Name : gms.gameObject.name;
-                if (string.IsNullOrEmpty(sName) || !_assets.RoomByScene.TryGetValue(sName, out var room) || room == null)
+                Transform gmsTf = ((Component)gms).transform;
+                string sName = !string.IsNullOrEmpty(gms.Name) ? gms.Name : ((Component)gms).gameObject.name;
+                if (string.IsNullOrEmpty(sName) || !TryResolveRoomByHintScene(sName, out var room) || room == null)
                     continue;
 
                 // Never snap overworld quest/cocoon projections onto detached interior inset-panel rooms!
@@ -46,17 +54,39 @@ namespace SilksongCollectibleMap
 
                 float minX = 0f, maxX = 0f, minY = 0f, maxY = 0f;
                 bool gotBounds = false;
-                if (GameMapSceneTryBoundsMethod != null)
+
+                // Use 2-arg TryGetSpriteBounds(targetSpace, out lb) only when gms is a child of targetSpace
+                // (avoids a vanilla non-child branch bug where TransformVector is used instead of InverseTransformVector).
+                if (GameReflection.GameMapSceneTryBoundsInSpace != null && gmsTf.IsChildOf(targetSpace))
+                {
+                    try
+                    {
+                        object[] args = { targetSpace, default(Bounds) };
+                        if (GameReflection.GameMapSceneTryBoundsInSpace.Invoke(gms, args) is bool ok && ok && args[1] is Bounds lb && lb.size.sqrMagnitude > 1e-4f)
+                        {
+                            minX = Mathf.Min(lb.min.x, lb.max.x);
+                            maxX = Mathf.Max(lb.min.x, lb.max.x);
+                            minY = Mathf.Min(lb.min.y, lb.max.y);
+                            maxY = Mathf.Max(lb.min.y, lb.max.y);
+                            gotBounds = true;
+                        }
+                    }
+                    catch
+                    {
+                        // Fall through to 1-arg world-space TryGetSpriteBounds
+                    }
+                }
+
+                // 1-arg TryGetSpriteBounds(out wb) already returns WORLD-SPACE bounds — do NOT TransformPoint again!
+                if (!gotBounds && GameMapSceneTryBoundsMethod != null)
                 {
                     try
                     {
                         object[] args = { default(Bounds) };
-                        if (GameMapSceneTryBoundsMethod.Invoke(gms, args) is bool ok && ok && args[0] is Bounds lb && lb.size.sqrMagnitude > 1e-4f)
+                        if (GameMapSceneTryBoundsMethod.Invoke(gms, args) is bool ok && ok && args[0] is Bounds wb && wb.size.sqrMagnitude > 1e-4f)
                         {
-                            Vector3 wMin = gms.transform.TransformPoint(lb.min);
-                            Vector3 wMax = gms.transform.TransformPoint(lb.max);
-                            Vector3 lMin = gmTf.InverseTransformPoint(wMin);
-                            Vector3 lMax = gmTf.InverseTransformPoint(wMax);
+                            Vector3 lMin = targetSpace.InverseTransformPoint(wb.min);
+                            Vector3 lMax = targetSpace.InverseTransformPoint(wb.max);
                             minX = Mathf.Min(lMin.x, lMax.x);
                             maxX = Mathf.Max(lMin.x, lMax.x);
                             minY = Mathf.Min(lMin.y, lMax.y);
@@ -78,8 +108,8 @@ namespace SilksongCollectibleMap
                         Bounds sb = sr.sprite.bounds;
                         Vector3 wMin = sr.transform.TransformPoint(sb.min);
                         Vector3 wMax = sr.transform.TransformPoint(sb.max);
-                        Vector3 lMin = gmTf.InverseTransformPoint(wMin);
-                        Vector3 lMax = gmTf.InverseTransformPoint(wMax);
+                        Vector3 lMin = targetSpace.InverseTransformPoint(wMin);
+                        Vector3 lMax = targetSpace.InverseTransformPoint(wMax);
                         minX = Mathf.Min(lMin.x, lMax.x);
                         maxX = Mathf.Max(lMin.x, lMax.x);
                         minY = Mathf.Min(lMin.y, lMax.y);
@@ -92,7 +122,7 @@ namespace SilksongCollectibleMap
                 if (!gotBounds) continue;
 
                 MapZone sceneZone = MapZone.NONE;
-                try { sceneZone = gameMap.GetMapZoneForScene(gms.transform); }
+                try { sceneZone = gameMap.GetMapZoneForScene(gmsTf); }
                 catch { }
 
                 if (sceneZone != MapZone.NONE && (room.En == "Other" || room.Zh == "其他区域"))
@@ -106,17 +136,38 @@ namespace SilksongCollectibleMap
                     catch { }
                 }
 
-                _vanillaSceneBounds.Add(new VanillaSceneBounds
+                if (boundsIndexByRoomId.TryGetValue(room.Id, out int existingIdx))
                 {
-                    Room = room,
-                    Zone = sceneZone,
-                    MinX = minX,
-                    MaxX = maxX,
-                    MinY = minY,
-                    MaxY = maxY,
-                    Cx = (minX + maxX) * 0.5f,
-                    Cy = (minY + maxY) * 0.5f,
-                });
+                    var existing = _vanillaSceneBounds[existingIdx];
+                    NativePinHelpers.MergeBounds(
+                        existing.MinX, existing.MaxX, existing.MinY, existing.MaxY,
+                        minX, maxX, minY, maxY,
+                        out float mMinX, out float mMaxX, out float mMinY, out float mMaxY);
+                    existing.MinX = mMinX;
+                    existing.MaxX = mMaxX;
+                    existing.MinY = mMinY;
+                    existing.MaxY = mMaxY;
+                    existing.Cx = (mMinX + mMaxX) * 0.5f;
+                    existing.Cy = (mMinY + mMaxY) * 0.5f;
+                    if (existing.Zone == MapZone.NONE && sceneZone != MapZone.NONE)
+                        existing.Zone = sceneZone;
+                    _vanillaSceneBounds[existingIdx] = existing;
+                }
+                else
+                {
+                    boundsIndexByRoomId[room.Id] = _vanillaSceneBounds.Count;
+                    _vanillaSceneBounds.Add(new VanillaSceneBounds
+                    {
+                        Room = room,
+                        Zone = sceneZone,
+                        MinX = minX,
+                        MaxX = maxX,
+                        MinY = minY,
+                        MaxY = maxY,
+                        Cx = (minX + maxX) * 0.5f,
+                        Cy = (minY + maxY) * 0.5f,
+                    });
+                }
             }
 
             foreach (var qm in gameMap.GetComponentsInChildren<QuestMapMarker>(true))
@@ -124,18 +175,39 @@ namespace SilksongCollectibleMap
                 if (qm != null) _cachedQuestMarkers.Add(qm);
             }
 
+            var fleaPinParents = new List<Transform>(8);
+            try
+            {
+                if (GameReflection.GameMapFleaPinParents?.GetValue(gameMap) is System.Collections.IEnumerable parents)
+                {
+                    foreach (var p in parents)
+                    {
+                        Transform tf = (p as Component)?.transform ?? (p as GameObject)?.transform;
+                        if (tf != null) fleaPinParents.Add(tf);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogProbeDebug("读取跳蚤追踪父节点", ex);
+            }
+
             foreach (var mp in gameMap.GetComponentsInChildren<MapPin>(true))
             {
                 if (mp == null) continue;
+                var mpComp = (Component)mp;
+                var mpTf = mpComp.transform;
+                var mpGo = mpComp.gameObject;
                 var sr = mp.GetComponent<SpriteRenderer>() ?? mp.GetComponentInChildren<SpriteRenderer>(true);
-                string nm = (mp.gameObject.name + "_" + (sr?.sprite?.name ?? "")).ToLowerInvariant();
+                string nm = (mpGo.name + "_" + (sr?.sprite?.name ?? "")).ToLowerInvariant();
                 // Cache bench pins separately for indoor bench entrance projection; skip flea tracker & shade/cocoon
                 if (nm.Contains("bench"))
                 {
                     _cachedBenchPins.Add(mp);
                     continue;
                 }
-                if (nm.Contains("flea") || nm.Contains("shade") || nm.Contains("cocoon"))
+                bool isFleaTrackerPin = IsInFleaPinHierarchy(mpTf, fleaPinParents);
+                if (NativePinHelpers.ShouldSkipNativePoiPin(nm, isFleaTrackerPin))
                     continue;
                 _cachedPoiPins.Add(mp);
             }
@@ -149,7 +221,7 @@ namespace SilksongCollectibleMap
             EnsureGameMapSpatialCache(gameMap);
             if (_cachedBenchPins.Count == 0) return false;
 
-            Transform gmTf = gameMap.transform;
+            Transform targetSpace = GetGameMapMarkerSpace(gameMap);
             for (int i = 0; i < _cachedBenchPins.Count; i++)
             {
                 var mp = _cachedBenchPins[i];
@@ -161,7 +233,7 @@ namespace SilksongCollectibleMap
                     try
                     {
                         if (MapPinParentSceneField.GetValue(mp) is GameMapScene gms && gms != null)
-                            parentSceneName = !string.IsNullOrEmpty(gms.Name) ? gms.Name : gms.gameObject.name;
+                            parentSceneName = !string.IsNullOrEmpty(gms.Name) ? gms.Name : ((Component)gms).gameObject.name;
                     }
                     catch { }
                 }
@@ -169,7 +241,7 @@ namespace SilksongCollectibleMap
                 {
                     var anc = mp.GetComponentInParent<GameMapScene>(true);
                     if (anc != null)
-                        parentSceneName = !string.IsNullOrEmpty(anc.Name) ? anc.Name : anc.gameObject.name;
+                        parentSceneName = !string.IsNullOrEmpty(anc.Name) ? anc.Name : ((Component)anc).gameObject.name;
                 }
                 if (string.IsNullOrEmpty(parentSceneName)) continue;
 
@@ -177,7 +249,7 @@ namespace SilksongCollectibleMap
                     !string.Equals(parentSceneName, hostRoom.SceneLower, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                Vector3 gmLocal = gmTf.InverseTransformPoint(mp.transform.position);
+                Vector3 gmLocal = targetSpace.InverseTransformPoint(((Component)mp).transform.position);
                 if (TryProjectIntoKnownRoom(gmLocal, hostRoom, out mx, out my))
                 {
                     if (hostRoom.Th >= 35)
@@ -227,7 +299,9 @@ namespace SilksongCollectibleMap
             out float mx,
             out float my,
             out RoomRecord mappedRoom,
-            float maxBoxDistSq = float.MaxValue)
+            float maxBoxDistSq = float.MaxValue,
+            float minUv = 0.15f,
+            float maxUv = 0.85f)
         {
             mx = 0f; my = 0f; mappedRoom = null;
             if (_assets == null || !_assets.IsLoaded || _assets.Index == null) return false;
@@ -297,13 +371,13 @@ namespace SilksongCollectibleMap
             var best = _vanillaSceneBounds[idx];
             mappedRoom = best.Room;
 
-            float bw = best.MaxX - best.MinX;
-            float bh = best.MaxY - best.MinY;
-            float u = bw > 0.05f ? Mathf.Clamp((gmLocalPos.x - best.MinX) / bw, 0.15f, 0.85f) : 0.5f;
-            float v = bh > 0.05f ? Mathf.Clamp((gmLocalPos.y - best.MinY) / bh, 0.15f, 0.85f) : 0.5f;
-
-            mx = (mappedRoom.Rx + u * mappedRoom.Tw) - _assets.Index.Ox;
-            my = _assets.Index.ImgH - ((mappedRoom.Ry + v * mappedRoom.Th) - _assets.Index.Oy);
+            NativePinHelpers.ProjectLocalToReal(
+                gmLocalPos.x, gmLocalPos.y,
+                best.MinX, best.MaxX, best.MinY, best.MaxY,
+                _assets.Index.Ox, _assets.Index.Oy, _assets.Index.ImgH,
+                mappedRoom.Rx, mappedRoom.Ry, mappedRoom.Tw, mappedRoom.Th,
+                minUv, maxUv,
+                out mx, out my);
             return true;
         }
 
@@ -318,13 +392,13 @@ namespace SilksongCollectibleMap
                 var sb = _vanillaSceneBounds[i];
                 if (sb.Room == null || sb.Room.Id != room.Id) continue;
 
-                float bw = sb.MaxX - sb.MinX;
-                float bh = sb.MaxY - sb.MinY;
-                float u = bw > 0.05f ? Mathf.Clamp((gmLocalPos.x - sb.MinX) / bw, 0.12f, 0.88f) : 0.5f;
-                float v = bh > 0.05f ? Mathf.Clamp((gmLocalPos.y - sb.MinY) / bh, 0.12f, 0.88f) : 0.5f;
-
-                mx = (room.Rx + u * room.Tw) - _assets.Index.Ox;
-                my = _assets.Index.ImgH - ((room.Ry + v * room.Th) - _assets.Index.Oy);
+                NativePinHelpers.ProjectLocalToReal(
+                    gmLocalPos.x, gmLocalPos.y,
+                    sb.MinX, sb.MaxX, sb.MinY, sb.MaxY,
+                    _assets.Index.Ox, _assets.Index.Oy, _assets.Index.ImgH,
+                    room.Rx, room.Ry, room.Tw, room.Th,
+                    0.12f, 0.88f,
+                    out mx, out my);
                 return true;
             }
             return false;
@@ -370,7 +444,7 @@ namespace SilksongCollectibleMap
             EnsureGameMapSpatialCache(gameMap);
             if (_cachedQuestMarkers.Count == 0) return;
 
-            Transform gmTf = gameMap.transform;
+            Transform targetSpace = GetGameMapMarkerSpace(gameMap);
             for (int i = 0; i < _cachedQuestMarkers.Count; i++)
             {
                 var qm = _cachedQuestMarkers[i];
@@ -411,6 +485,8 @@ namespace SilksongCollectibleMap
                 }
 
                 string targetScene = QuestMarkerTargetSceneField?.GetValue(qm) as string;
+                if (!string.IsNullOrEmpty(targetScene) && TryResolveRoomByHintScene(targetScene, out var resolvedQuestRoom) && resolvedQuestRoom != null)
+                    targetScene = resolvedQuestRoom.RawScene;
                 MapZone qZone = QuestMarkerQuickZoneField?.GetValue(qm) is MapZone mz ? mz : MapZone.NONE;
 
                 // Use MapMarkerArrow.initialPos (unclamped true map location!) instead of viewport-clamped transform.position
@@ -421,7 +497,7 @@ namespace SilksongCollectibleMap
                         ? qm.transform.parent.TransformPoint(new Vector3(initPos.x, initPos.y, 0f))
                         : new Vector3(initPos.x, initPos.y, 0f);
                 }
-                Vector3 pinLocal = gmTf.InverseTransformPoint(pinWorld);
+                Vector3 pinLocal = targetSpace.InverseTransformPoint(pinWorld);
                 if (!TryProjectGameMapLocalPos(gameMap, pinLocal, targetScene, qZone, out float mx, out float my, out var room) || room == null)
                     continue;
 
@@ -497,9 +573,72 @@ namespace SilksongCollectibleMap
                 return MapLocale.T(zh, "Forge / Smith", "铁匠 / 锻造");
             if (s.Contains("shrine") || s.Contains("bell"))
                 return MapLocale.T(zh, "Bellshrine", "钟之圣坛");
+            if (s.Contains("flea") && s.Contains("caravan"))
+                return MapLocale.T(zh, "Flea Caravan", "跳蚤商队");
             if (s.Contains("caravan") || s.Contains("camp"))
                 return MapLocale.T(zh, "Caravan", "商队营地");
             return MapLocale.T(zh, "Landmark", "原生设施");
+        }
+
+        private static bool IsInFleaPinHierarchy(Transform pinTf, List<Transform> fleaPinParents)
+        {
+            if (pinTf == null || fleaPinParents == null || fleaPinParents.Count == 0) return false;
+            for (int i = 0; i < fleaPinParents.Count; i++)
+            {
+                var fp = fleaPinParents[i];
+                if (fp == null) continue;
+                // Skip both pins under each region folder and the parent "Flea Tracker Markers" container itself.
+                if (pinTf.IsChildOf(fp) || fp.parent == pinTf)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsDeactivatedByPlayerDataTest(Component comp)
+        {
+            if (comp == null || DeactPdTestField == null) return false;
+            var deact = comp.GetComponent<DeactivatePlayerDataTest>();
+            if (deact == null) return false;
+            try
+            {
+                if (DeactPdTestField.GetValue(deact) is PlayerDataTest pdt && pdt.IsFulfilled)
+                    return true;
+            }
+            catch
+            {
+                // Ignore malformed test
+            }
+            return false;
+        }
+
+        private static bool IsDeactivatedByCaravanLocation(Component comp, PlayerData pd)
+        {
+            if (comp == null || pd == null || DeactPdTestField == null) return false;
+            var deact = comp.GetComponent<DeactivatePlayerDataTest>();
+            if (deact == null) return false;
+            try
+            {
+                if (DeactPdTestField.GetValue(deact) is PlayerDataTest pdt && pdt.TestGroups != null)
+                {
+                    int currentLoc = (int)pd.CaravanTroupeLocation;
+                    for (int g = 0; g < pdt.TestGroups.Length; g++)
+                    {
+                        var tests = pdt.TestGroups[g].Tests;
+                        if (tests == null || tests.Length != 1) continue;
+                        var t = tests[0];
+                        if (string.Equals(t.FieldName, "CaravanTroupeLocation", StringComparison.Ordinal) &&
+                            NativePinHelpers.EvaluateNumTest(currentLoc, t.IntValue, (int)t.NumType))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed test
+            }
+            return false;
         }
 
         private static bool IsActiveUnderGameMap(Transform t, Transform gameMapRoot)
@@ -516,7 +655,8 @@ namespace SilksongCollectibleMap
             EnsureGameMapSpatialCache(gameMap);
             if (_cachedPoiPins.Count == 0) return;
 
-            Transform gmTf = gameMap.transform;
+            Transform gmTf = ((Component)gameMap).transform;
+            Transform targetSpace = GetGameMapMarkerSpace(gameMap);
             var usedRoomPositions = new List<(int RoomId, float Mx, float My)>(16);
             var claimedFacilities = new HashSet<(int RoomId, int FacIdx)>();
 
@@ -525,9 +665,21 @@ namespace SilksongCollectibleMap
                 var mp = _cachedPoiPins[i];
                 if (mp == null) continue;
 
-                // Strictly honor Silksong's own activation hierarchy below GameMap unless full-map reveal cheat is ON
-                if (!revealAllTerrain && (!mp.IsActive || !IsActiveUnderGameMap(mp.transform, gmTf)))
+                // Strictly honor Silksong's own activation hierarchy below GameMap unless full-map reveal cheat is ON.
+                // Also evaluate DeactivatePlayerDataTest live so mutually exclusive pins (e.g. Flea Caravan stops)
+                // stay accurate before GameMap.OnEnable runs and never spam all 4 caravan stops in revealAllTerrain.
+                var mpComp = (Component)mp;
+                if (!revealAllTerrain)
+                {
+                    if (!mp.IsActive || !IsActiveUnderGameMap(mpComp.transform, gmTf))
+                        continue;
+                    if (IsDeactivatedByPlayerDataTest(mpComp))
+                        continue;
+                }
+                else if (IsDeactivatedByCaravanLocation(mpComp, pd))
+                {
                     continue;
+                }
 
                 var sr = mp.GetComponent<SpriteRenderer>() ?? mp.GetComponentInChildren<SpriteRenderer>(true);
                 Sprite sp = sr != null && sr.sprite != null ? sr.sprite : _fallbackSprites["poi"];
@@ -544,7 +696,7 @@ namespace SilksongCollectibleMap
                 if (!revealAllTerrain && room.Id >= 0 && room.Id < RoomVisited.Length && !(RoomVisited[room.Id] && RoomHasZoneMap[room.Id]))
                     continue;
 
-                Vector3 pinLocal = gmTf.InverseTransformPoint(mp.transform.position);
+                Vector3 pinLocal = targetSpace.InverseTransformPoint(((Component)mp).transform.position);
                 string pinNameLower = ((mp.gameObject.name ?? "") + "_" + (sp != null ? sp.name : "")).ToLowerInvariant();
                 string wantedKind = NativePinHelpers.ResolveFacilityKindForPin(pinNameLower);
                 float mx = 0f, my = 0f;
@@ -727,16 +879,71 @@ namespace SilksongCollectibleMap
             return false;
         }
 
+        private static string GetIslandSceneGroupName(GameMap gameMap)
+        {
+            if (gameMap == null || GameReflection.GameMapIsOnIslandMap == null)
+                return null;
+            try
+            {
+                object[] args = { null };
+                if (GameReflection.GameMapIsOnIslandMap.Invoke(gameMap, args) is bool onIsland && onIsland && args[0] is UnityEngine.Object groupObj && groupObj != null)
+                    return groupObj.name;
+            }
+            catch
+            {
+                // Older game version or unexpected signature — fall back to main overworld markers
+            }
+            return null;
+        }
+
+        private static WrappedVector2List[] GetPlacedMarkersArray(GameMap gameMap, PlayerData pd, out string islandGroupName)
+        {
+            islandGroupName = GetIslandSceneGroupName(gameMap);
+            if (pd == null) return null;
+
+            if (!string.IsNullOrEmpty(islandGroupName) && GameReflection.PdGetPlacedMarkers != null)
+            {
+                try
+                {
+                    return GameReflection.PdGetPlacedMarkers.Invoke(pd, new object[] { islandGroupName }) as WrappedVector2List[];
+                }
+                catch
+                {
+                    islandGroupName = null;
+                }
+            }
+            return pd.placedMarkers;
+        }
+
+        private static void SetPlacedMarkersArray(PlayerData pd, string islandGroupName, WrappedVector2List[] markers)
+        {
+            if (pd == null) return;
+            if (!string.IsNullOrEmpty(islandGroupName) && GameReflection.PdSetPlacedMarkers != null)
+            {
+                try
+                {
+                    GameReflection.PdSetPlacedMarkers.Invoke(pd, new object[] { islandGroupName, markers });
+                    return;
+                }
+                catch
+                {
+                    // Fall through to default placedMarkers
+                }
+            }
+            pd.placedMarkers = markers;
+        }
+
         private void AppendPlayerCustomMarkers(GameMap gameMap, PlayerData pd, bool revealAllTerrain, bool isChineseUi, bool showTechnicalSceneIds)
         {
-            if (pd == null || pd.placedMarkers == null || pd.placedMarkers.Length == 0) return;
+            var markers = GetPlacedMarkersArray(gameMap, pd, out _);
+            if (markers == null || markers.Length == 0) return;
             EnsureGameMapSpatialCache(gameMap);
             var templates = GameMapMarkerTemplatesField?.GetValue(gameMap) as GameObject[];
             int rCount = _assets?.Index?.Rooms?.Count ?? 0;
 
-            for (int c = 0; c < pd.placedMarkers.Length; c++)
+            for (int c = 0; c < markers.Length; c++)
             {
-                var wrapped = pd.placedMarkers[c];
+                var wrapped = markers[c];
                 var list = wrapped?.List;
                 if (list == null || list.Count == 0) continue;
 
@@ -753,7 +960,7 @@ namespace SilksongCollectibleMap
                     // Reject uninitialized (0, 0) sentinel coordinates and far out-of-bounds coordinates
                     // so invalid markers never snap into an unrelated room (e.g. unexplored DLC corner).
                     if (mpPos.sqrMagnitude < 1e-4f) continue;
-                    if (!TryProjectGameMapLocalPos(gameMap, new Vector3(mpPos.x, mpPos.y, 0f), null, MapZone.NONE, out float mx, out float my, out var room, maxBoxDistSq: 4.0f) || room == null)
+                    if (!TryProjectGameMapLocalPos(gameMap, new Vector3(mpPos.x, mpPos.y, 0f), null, MapZone.NONE, out float mx, out float my, out var room, maxBoxDistSq: 4.0f, minUv: 0f, maxUv: 1f) || room == null)
                         continue;
 
                     if (!revealAllTerrain && room.Id >= 0 && room.Id < rCount && !RoomHasZoneMap[room.Id] && !RoomVisited[room.Id])
@@ -804,9 +1011,13 @@ namespace SilksongCollectibleMap
                 var sb = _vanillaSceneBounds[i];
                 if (sb.Room == null || sb.Room.Id != room.Id) continue;
 
-                float u = room.Tw > 0.05f ? Mathf.Clamp01(((mx + _assets.Index.Ox) - room.Rx) / room.Tw) : 0.5f;
-                float v = room.Th > 0.05f ? Mathf.Clamp01((((_assets.Index.ImgH - my) + _assets.Index.Oy) - room.Ry) / room.Th) : 0.5f;
-                gmLocalPos = new Vector2(Mathf.Lerp(sb.MinX, sb.MaxX, u), Mathf.Lerp(sb.MinY, sb.MaxY, v));
+                NativePinHelpers.ProjectRealToLocal(
+                    mx, my,
+                    _assets.Index.Ox, _assets.Index.Oy, _assets.Index.ImgH,
+                    room.Rx, room.Ry, room.Tw, room.Th,
+                    sb.MinX, sb.MaxX, sb.MinY, sb.MaxY,
+                    out float lx, out float ly);
+                gmLocalPos = new Vector2(lx, ly);
                 return true;
             }
 
@@ -836,9 +1047,13 @@ namespace SilksongCollectibleMap
             {
                 var sb = _vanillaSceneBounds[bestIdx];
                 var r = sb.Room;
-                float u = r.Tw > 0.05f ? Mathf.Clamp01(((mx + _assets.Index.Ox) - r.Rx) / r.Tw) : 0.5f;
-                float v = r.Th > 0.05f ? Mathf.Clamp01((((_assets.Index.ImgH - my) + _assets.Index.Oy) - r.Ry) / r.Th) : 0.5f;
-                gmLocalPos = new Vector2(Mathf.Lerp(sb.MinX, sb.MaxX, u), Mathf.Lerp(sb.MinY, sb.MaxY, v));
+                NativePinHelpers.ProjectRealToLocal(
+                    mx, my,
+                    _assets.Index.Ox, _assets.Index.Oy, _assets.Index.ImgH,
+                    r.Rx, r.Ry, r.Tw, r.Th,
+                    sb.MinX, sb.MaxX, sb.MinY, sb.MaxY,
+                    out float lx, out float ly);
+                gmLocalPos = new Vector2(lx, ly);
                 return true;
             }
             return false;
@@ -857,16 +1072,25 @@ namespace SilksongCollectibleMap
             if (gameMap == null || pd == null || room == null) return false;
             if (colorIdx < 0 || colorIdx >= 5) return false;
 
-            if (pd.placedMarkers == null)
-                pd.placedMarkers = new WrappedVector2List[5];
-            else if (pd.placedMarkers.Length <= colorIdx)
-                Array.Resize(ref pd.placedMarkers, Math.Max(5, colorIdx + 1));
+            var markers = GetPlacedMarkersArray(gameMap, pd, out string islandGroupName);
+            bool replacedArray = false;
+            if (markers == null)
+            {
+                markers = new WrappedVector2List[5];
+                replacedArray = true;
+            }
+            else if (markers.Length <= colorIdx)
+            {
+                Array.Resize(ref markers, Math.Max(5, colorIdx + 1));
+                replacedArray = true;
+            }
 
-            var wrapped = pd.placedMarkers[colorIdx];
+            var wrapped = markers[colorIdx];
             if (wrapped == null)
             {
                 wrapped = new WrappedVector2List();
-                pd.placedMarkers[colorIdx] = wrapped;
+                markers[colorIdx] = wrapped;
+                replacedArray = true;
             }
             var list = wrapped.List;
             if (list == null) return false;
@@ -874,6 +1098,9 @@ namespace SilksongCollectibleMap
 
             if (!TryProjectRealMapToGameMapLocalPos(gameMap, room, mx, my, out Vector2 gmPos))
                 return false;
+
+            if (replacedArray)
+                SetPlacedMarkersArray(pd, islandGroupName, markers);
 
             list.Add(gmPos);
             remainingSpare = Math.Max(0, MaxNativeMarkersPerColor - list.Count);
@@ -883,9 +1110,10 @@ namespace SilksongCollectibleMap
 
         public bool TryRemoveNativeMarker(GameMap gameMap, PlayerData pd, int colorIdx, int listIdx)
         {
-            if (pd?.placedMarkers == null || colorIdx < 0 || colorIdx >= pd.placedMarkers.Length)
+            var markers = GetPlacedMarkersArray(gameMap, pd, out _);
+            if (markers == null || colorIdx < 0 || colorIdx >= markers.Length)
                 return false;
-            var list = pd.placedMarkers[colorIdx]?.List;
+            var list = markers[colorIdx]?.List;
             if (list == null || listIdx < 0 || listIdx >= list.Count)
                 return false;
 
@@ -978,10 +1206,10 @@ namespace SilksongCollectibleMap
             var gm = _cachedSpatialGameMap ?? GameManager.instance?.gameMap?.GetComponent<GameMap>();
             if (gm != null)
             {
-                Transform shadeT = gm.transform.Find("Shade Pos");
+                Transform shadeT = ((Component)gm).transform.Find("Shade Pos");
                 if (shadeT != null)
                 {
-                    Vector3 localPos = gm.transform.InverseTransformPoint(shadeT.position);
+                    Vector3 localPos = GetGameMapMarkerSpace(gm).InverseTransformPoint(shadeT.position);
                     return TryProjectGameMapLocalPos(gm, localPos, null, MapZone.NONE, out mx, out my, out mappedRoom);
                 }
             }
@@ -1002,6 +1230,51 @@ namespace SilksongCollectibleMap
             "_main",
             "_destroyed",
         };
+
+        internal static void MergeBounds(
+            float aMinX, float aMaxX, float aMinY, float aMaxY,
+            float bMinX, float bMaxX, float bMinY, float bMaxY,
+            out float minX, out float maxX, out float minY, out float maxY)
+        {
+            minX = Math.Min(Math.Min(aMinX, aMaxX), Math.Min(bMinX, bMaxX));
+            maxX = Math.Max(Math.Max(aMinX, aMaxX), Math.Max(bMinX, bMaxX));
+            minY = Math.Min(Math.Min(aMinY, aMaxY), Math.Min(bMinY, bMaxY));
+            maxY = Math.Max(Math.Max(aMinY, aMaxY), Math.Max(bMinY, bMaxY));
+        }
+
+        internal static void ProjectRealToLocal(
+            float mx, float my,
+            float ox, float oy, float imgH,
+            float roomRx, float roomRy, float roomTw, float roomTh,
+            float sbMinX, float sbMaxX, float sbMinY, float sbMaxY,
+            out float localX, out float localY)
+        {
+            float u = roomTw > 0.05f ? Clamp01(((mx + ox) - roomRx) / roomTw) : 0.5f;
+            float v = roomTh > 0.05f ? Clamp01((((imgH - my) + oy) - roomRy) / roomTh) : 0.5f;
+            localX = sbMinX + (sbMaxX - sbMinX) * u;
+            localY = sbMinY + (sbMaxY - sbMinY) * v;
+        }
+
+        internal static void ProjectLocalToReal(
+            float localX, float localY,
+            float sbMinX, float sbMaxX, float sbMinY, float sbMaxY,
+            float ox, float oy, float imgH,
+            float roomRx, float roomRy, float roomTw, float roomTh,
+            float minUv, float maxUv,
+            out float mx, out float my)
+        {
+            float bw = sbMaxX - sbMinX;
+            float bh = sbMaxY - sbMinY;
+            float u = bw > 0.05f ? Clamp((localX - sbMinX) / bw, minUv, maxUv) : 0.5f;
+            float v = bh > 0.05f ? Clamp((localY - sbMinY) / bh, minUv, maxUv) : 0.5f;
+            mx = (roomRx + u * roomTw) - ox;
+            my = imgH - ((roomRy + v * roomTh) - oy);
+        }
+
+        private static float Clamp(float value, float min, float max) =>
+            value < min ? min : (value > max ? max : value);
+
+        private static float Clamp01(float value) => Clamp(value, 0f, 1f);
 
         internal static string NormalizeVanillaMapSceneName(string hintScene)
         {
@@ -1026,6 +1299,32 @@ namespace SilksongCollectibleMap
                     return name.Substring(0, name.Length - sfx.Length);
             }
             return null;
+        }
+
+        internal static bool ShouldSkipNativePoiPin(string pinNameLower, bool isInFleaPinHierarchy)
+        {
+            if (isInFleaPinHierarchy) return true;
+            if (string.IsNullOrEmpty(pinNameLower)) return false;
+            if (pinNameLower.Contains("shade") || pinNameLower.Contains("cocoon"))
+                return true;
+            if (pinNameLower.Contains("flea tracker")
+                || pinNameLower.Contains("savedflea_")
+                || pinNameLower.Contains("caravanlechsaved")
+                || pinNameLower.Contains("tamedgiantflea"))
+                return true;
+            return false;
+        }
+
+        internal static bool EvaluateNumTest(int actual, int expected, int numTestType)
+        {
+            return numTestType switch
+            {
+                0 => actual == expected, // PlayerDataTest.NumTestType.Equal
+                1 => actual != expected, // PlayerDataTest.NumTestType.NotEqual
+                2 => actual < expected,  // PlayerDataTest.NumTestType.LessThan
+                3 => actual > expected,  // PlayerDataTest.NumTestType.MoreThan
+                _ => false,
+            };
         }
 
         internal static string ResolveFacilityKindForPin(string pinNameLower)

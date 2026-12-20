@@ -19,7 +19,7 @@ namespace SilksongCollectibleMap
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
-        public const int CurrentSchemaVersion = 9;
+        public const int CurrentSchemaVersion = 11;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>
@@ -71,10 +71,12 @@ namespace SilksongCollectibleMap
 
                 // 2. Load GameObject names from maps_assets_all.bundle (for exact scene name casing)
                 var mapsGoNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var vanillaBenchPins = new List<VanillaBenchPinCond>();
                 if (File.Exists(mapsBundle))
                 {
                     reportProgress?.Invoke("扫描大地图元数据...");
                     LoadMapsGameObjectNames(mapsBundle, mapsGoNames, logInfo);
+                    vanillaBenchPins = LoadVanillaBenchPinConditions(mapsBundle, msMap, logInfo);
                 }
 
                 // 3. Parallel extract all scene bundles
@@ -166,6 +168,9 @@ namespace SilksongCollectibleMap
 
                 if (validScenes.Count == 0)
                     return Fail("未提取到任何包含有效 tk2dTileMap 的房间场景！");
+
+                // Merge RestBenches from additive sub-scenes (e.g. greymoor_08_caravan, aqueduct_05_pre/caravan) into their host room
+                MergeAdditiveSubSceneBenches(rooms, validScenes, SkipScenes, vanillaBenchPins, logInfo);
 
                 var tpIdx = new Dictionary<(string, string), TransitionData>();
                 foreach (string sc in validScenes)
@@ -690,6 +695,7 @@ namespace SilksongCollectibleMap
                             My = Round2(TH - (pos.y + b.Y - OY)),
                             SafeX = sx,
                             SafeY = sy,
+                            Conds = (b.Conds != null && b.Conds.Count > 0) ? b.Conds : null,
                         });
                     }
                     totalBenches += benchesOut.Count;

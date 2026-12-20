@@ -130,7 +130,7 @@ namespace SilksongCollectibleMap
             void RegisterSavedItem(SavedItem si)
             {
                 if (si == null || string.IsNullOrEmpty(si.name)) return;
-                if (!_nativeByName.ContainsKey(si.name))
+                if (!_nativeByName.ContainsKey(si.name) && !_attemptedNativeIconKeys.Contains(si.name))
                 {
                     try
                     {
@@ -139,14 +139,16 @@ namespace SilksongCollectibleMap
                     }
                     catch (NotImplementedException)
                     {
-                        // Some non-popup SavedItem subclasses do not implement GetPopupIcon()
+                        // Permanent: this SavedItem subclass never implements GetPopupIcon(), so never probe it again.
+                        // (Null results are NOT cached, so items whose icons load later are still retried.)
+                        _attemptedNativeIconKeys.Add(si.name);
                     }
                     catch (Exception ex)
                     {
                         LogProbeDebug($"提取物品图标({si.name})", ex);
                     }
                 }
-                if (!_localizedNameByKey.ContainsKey(si.name))
+                if (!_localizedNameByKey.ContainsKey(si.name) && !_attemptedNativeNameKeys.Contains(si.name))
                 {
                     try
                     {
@@ -155,7 +157,8 @@ namespace SilksongCollectibleMap
                     }
                     catch (NotImplementedException)
                     {
-                        // Some SavedItem subclasses do not implement GetPopupName()
+                        // Permanent: this SavedItem subclass never implements GetPopupName().
+                        _attemptedNativeNameKeys.Add(si.name);
                     }
                     catch (Exception ex)
                     {

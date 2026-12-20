@@ -369,6 +369,18 @@ namespace SilksongCollectibleMap
             _fullMapOpen = true;
             _quickMapOpen = false;
             _mapOpenedTime = Time.unscaledTime;
+
+            if (_useVanillaFullMap != null && _useVanillaFullMap.Value)
+            {
+                _zoomOutFadeEndTime = 0f;
+                _dragging = false;
+                _nativeCanvas?.HideAll();
+                if (_hiddenMapCamera != null || _hiddenFullMapRenderers.Count > 0 || _hiddenFullMapBehaviours.Count > 0)
+                    RestoreVanillaInvCamera();
+                EnsureGameMapMarkersRenderersEnabled(ResolveActiveGameMap());
+                return;
+            }
+
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
             _zoomOutFadeEndTime = 0f;
             _dragging = false;
@@ -407,7 +419,8 @@ namespace SilksongCollectibleMap
 
         private void OnBeforeVanillaMapZoomIn(InventoryMapManager mgr)
         {
-            if (_assets == null || !_assets.IsLoaded) return;
+            if (!MapOverrideRules.ShouldInterceptFullMapLifecycle(_useVanillaFullMap != null && _useVanillaFullMap.Value, _assets != null && _assets.IsLoaded))
+                return;
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
@@ -435,6 +448,15 @@ namespace SilksongCollectibleMap
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _mapOpenedTime = Time.unscaledTime;
+
+            if (_useVanillaFullMap != null && _useVanillaFullMap.Value)
+            {
+                if (_hiddenMapCamera != null || _hiddenFullMapRenderers.Count > 0 || _hiddenFullMapBehaviours.Count > 0)
+                    RestoreVanillaInvCamera();
+                EnsureGameMapMarkersRenderersEnabled(ResolveActiveGameMap());
+                return;
+            }
+
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
             _zoomOutFadeEndTime = 0f;
             _dragging = false;
@@ -471,6 +493,8 @@ namespace SilksongCollectibleMap
 
         private void OnVanillaMapZoomedOut(InventoryMapManager mgr)
         {
+            if (_useVanillaFullMap != null && _useVanillaFullMap.Value)
+                return;
             if (_activeInvMgr == mgr || mgr == null)
             {
                 _dragging = false;
@@ -550,6 +574,12 @@ namespace SilksongCollectibleMap
             return false;
         }
 
+        private GameMap ResolveActiveGameMap() =>
+            (_activeInvMgr != null ? InvGameMapField?.GetValue(_activeInvMgr) as GameMap : null)
+            ?? (GameManager.instance != null && GameManager.instance.gameMap != null
+                ? GameManager.instance.gameMap.GetComponent<GameMap>()
+                : null);
+
         private void OnFullMapClosed(InventoryMapManager mgr)
         {
             if (_activeInvMgr == mgr || mgr == null)
@@ -559,14 +589,16 @@ namespace SilksongCollectibleMap
                 _dragging = false;
                 _vanillaRootsCollected = false;
                 _cachedVanillaMapRoots.Clear();
-                _nativeCanvas?.HideAll();
-                RestoreVanillaInvCamera();
+                if (_useVanillaFullMap == null || !_useVanillaFullMap.Value)
+                    _nativeCanvas?.HideAll();
+                if (_hiddenMapCamera != null || _hiddenFullMapRenderers.Count > 0 || _hiddenFullMapBehaviours.Count > 0)
+                    RestoreVanillaInvCamera();
             }
         }
 
         private void OnBeforeQuickMapOpen(GameMap gm)
         {
-            if (!_replaceQuickMap.Value || _assets == null || !_assets.IsLoaded || gm == null)
+            if (!MapOverrideRules.ShouldInterceptQuickMapLifecycle(_useVanillaQuickMap != null && _useVanillaQuickMap.Value, _assets != null && _assets.IsLoaded) || gm == null)
                 return;
             SuppressQuickMapRenderers(gm);
         }
@@ -576,11 +608,46 @@ namespace SilksongCollectibleMap
             _activeQuickGameMap = gm;
             _quickMapOpen = true;
             _mapOpenedTime = Time.unscaledTime;
+
+            if (_useVanillaQuickMap != null && _useVanillaQuickMap.Value)
+            {
+                if (_hiddenQuickRenderers.Count > 0)
+                    RestoreVanillaQuickRenderers();
+                EnsureGameMapMarkersRenderersEnabled(gm);
+                return;
+            }
+
             _quickMapSuppressUntil = Time.unscaledTime + 0.55f;
             _nextRefreshTime = 0f;
 
             RefreshGameStateNow();
             SyncVanillaSuppression();
+        }
+
+        private static void EnsureGameMapMarkersRenderersEnabled(GameMap gm)
+        {
+            if (gm == null || GameReflection.GameMapSpawnedMarkers == null) return;
+            try
+            {
+                if (GameReflection.GameMapSpawnedMarkers.GetValue(gm) is Array spawned)
+                {
+                    foreach (object item in spawned)
+                    {
+                        if (item is GameObject go && go != null)
+                        {
+                            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                            {
+                                if (r != null && !r.enabled)
+                                    r.enabled = true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore if spawnedMapMarkers is unavailable or unexpected shape on future game builds
+            }
         }
 
         private void SuppressQuickMapRenderers(GameMap gm)
@@ -612,8 +679,10 @@ namespace SilksongCollectibleMap
         private void OnQuickMapClosed()
         {
             _quickMapOpen = false;
-            _nativeCanvas?.HideAll();
-            RestoreVanillaQuickRenderers();
+            if (_useVanillaQuickMap == null || !_useVanillaQuickMap.Value)
+                _nativeCanvas?.HideAll();
+            if (_hiddenQuickRenderers.Count > 0)
+                RestoreVanillaQuickRenderers();
         }
 
         private void CollectVanillaMapRootsOnce()

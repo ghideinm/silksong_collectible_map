@@ -105,6 +105,7 @@ namespace SilksongCollectibleMap
         [JsonProperty("my")] public float My;
         [JsonProperty("safeX")] public float SafeX;
         [JsonProperty("safeY")] public float SafeY;
+        [JsonProperty("conds", NullValueHandling = NullValueHandling.Ignore)] public List<ConditionRecord> Conds;
         [JsonIgnore] public string PreviewKey;
     }
 

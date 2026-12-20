@@ -28,7 +28,8 @@ namespace SilksongCollectibleMap
         // --- 01. General & Language ---
         private ConfigEntry<UiLanguageMode> _uiLanguage;
         private ConfigEntry<UiLanguageMode> _f1ConfigLanguage;
-        private ConfigEntry<bool> _replaceQuickMap;
+        private ConfigEntry<bool> _useVanillaFullMap;
+        private ConfigEntry<bool> _useVanillaQuickMap;
         private ConfigEntry<bool> _showMinimap;
         private ConfigEntry<KeyboardShortcut> _toggleMinimapKey;
         private ConfigEntry<bool> _rememberMapCamera;
@@ -397,11 +398,11 @@ namespace SilksongCollectibleMap
             }
 
             // Periodic live state refresh
-            bool needRefresh = _fullMapOpen || _quickMapOpen || (_showMinimap.Value && IsGameplayForMinimap());
+            bool needRefresh = IsShowingFullRealMap() || IsShowingQuickRealMap() || (_showMinimap.Value && IsGameplayForMinimap());
             if (needRefresh && Time.unscaledTime >= _nextRefreshTime)
             {
                 RefreshGameStateNow();
-                _nextRefreshTime = Time.unscaledTime + (_fullMapOpen ? 0.35f : 0.65f);
+                _nextRefreshTime = Time.unscaledTime + (IsShowingFullRealMap() ? 0.35f : 0.65f);
             }
 
             // Full Map controller + keyboard navigation (paused while F1 ConfigurationManager is open!)
@@ -487,14 +488,27 @@ namespace SilksongCollectibleMap
         }
 
         private bool IsShowingFullRealMap() =>
-            _fullMapOpen && IsVanillaMapZoomedIn() && _assets != null && _assets.IsLoaded;
+            MapOverrideRules.ShouldShowFullRealMap(
+                _fullMapOpen,
+                IsVanillaMapZoomedIn(),
+                _useVanillaFullMap != null && _useVanillaFullMap.Value,
+                _assets != null && _assets.IsLoaded);
 
         private bool IsFadingOutFullRealMap() =>
-            _fullMapOpen && !IsVanillaMapZoomedIn()
-            && _assets != null && _assets.IsLoaded && Time.unscaledTime < _zoomOutFadeEndTime;
+            MapOverrideRules.ShouldFadeOutFullRealMap(
+                _fullMapOpen,
+                IsVanillaMapZoomedIn(),
+                _useVanillaFullMap != null && _useVanillaFullMap.Value,
+                _assets != null && _assets.IsLoaded,
+                Time.unscaledTime,
+                _zoomOutFadeEndTime);
 
         private bool IsShowingQuickRealMap() =>
-            _quickMapOpen && !_fullMapOpen && _replaceQuickMap.Value && _assets != null && _assets.IsLoaded;
+            MapOverrideRules.ShouldShowQuickRealMap(
+                _quickMapOpen,
+                _fullMapOpen,
+                _useVanillaQuickMap != null && _useVanillaQuickMap.Value,
+                _assets != null && _assets.IsLoaded);
 
         private bool IsGameplayForMinimap()
         {
@@ -503,8 +517,38 @@ namespace SilksongCollectibleMap
             var hc = HeroController.instance;
             if (gm == null || hc == null) return false;
             if (gm.IsGamePaused() || gm.IsInSceneTransition || !gm.IsGameplayScene()) return false;
-            bool sittingAtBench = PlayerData.instance != null && PlayerData.instance.atBench;
-            if (hc.controlReqlinquished && !sittingAtBench) return false;
+            if (hc.controlReqlinquished)
+            {
+                bool sittingAtBench = PlayerData.instance != null && PlayerData.instance.atBench;
+                var cs = hc.cState;
+                bool isCutsceneOrTransitionOrDead = cs != null && MinimapVisibilityRules.IsCutsceneOrTransitionOrDead(
+                    isInCutsceneMovement: cs.isInCutsceneMovement,
+                    transitioning: cs.transitioning,
+                    dead: cs.dead,
+                    hazardDeath: cs.hazardDeath,
+                    hazardRespawning: cs.hazardRespawning,
+                    isFrostDeath: cs.isFrostDeath,
+                    isCaptured: GameReflection.ReadBool(GameReflection.HeroStateIsCaptured, cs),
+                    isPaused: cs.isPaused);
+                bool isActiveMovementAbility = !isCutsceneOrTransitionOrDead && cs != null && MinimapVisibilityRules.IsActiveMovementAbility(
+                    dashing: cs.dashing,
+                    backDashing: cs.backDashing,
+                    airDashing: cs.airDashing,
+                    superDashing: cs.superDashing,
+                    shadowDashing: cs.shadowDashing,
+                    isSprinting: cs.isSprinting,
+                    isBackSprinting: cs.isBackSprinting,
+                    isBackScuttling: cs.isBackScuttling,
+                    isHarpoonDashing: GameReflection.ReadBool(GameReflection.HeroStateIsHarpoonDashing, cs),
+                    isInCancelableFsmMove: cs.isInCancelableFSMMove);
+                if (!MinimapVisibilityRules.ShouldAllowMinimapWhenControlRelinquished(
+                        sittingAtBench,
+                        isCutsceneOrTransitionOrDead,
+                        isActiveMovementAbility))
+                {
+                    return false;
+                }
+            }
             return true;
         }
 
