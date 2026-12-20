@@ -66,6 +66,11 @@ namespace SilksongCollectibleMap
         {
             _previewRootDir = string.IsNullOrEmpty(dataDir) ? "" : Path.Combine(dataDir, "previews");
             _knownMissing.Clear();
+            int purged = PreviewCaptureHelpers.MigrateLegacyDarkPreviews(_previewRootDir);
+            if (purged > 0)
+            {
+                _log?.LogInfo($"[实景预览] 已清理 {purged} 张旧版黑幕遮挡缩略图，进入对应房间后将自动补拍。");
+            }
         }
 
         public int ClearAllSnapshots()
@@ -349,6 +354,30 @@ namespace SilksongCollectibleMap
         private static readonly FieldInfo HeroVignetteField =
             typeof(HeroController).GetField("vignette", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
+        private static readonly Type MaskerBaseType =
+            typeof(HeroController).Assembly.GetType("MaskerBase");
+
+        private static readonly FieldInfo MaskerListField =
+            MaskerBaseType?.GetField("_maskerList", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
+        private static readonly FieldInfo MaskerTypeField =
+            MaskerBaseType?.GetField("type", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        private static readonly Type RemaskerType =
+            typeof(HeroController).Assembly.GetType("Remasker");
+
+        private static readonly FieldInfo RemaskerInverseField =
+            RemaskerType?.GetField("inverse", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        private static readonly Type MaskerBlackoutType =
+            typeof(HeroController).Assembly.GetType("MaskerBlackout");
+
+        private static readonly FieldInfo ActiveBlackoutsField =
+            MaskerBlackoutType?.GetField("_activeBlackouts", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
+        private static readonly FieldInfo BlackoutSpriteField =
+            MaskerBlackoutType?.GetField("spriteRenderer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
         private static readonly byte[] DimGammaLut = BuildGammaLut(0.72f);
 
         private static byte[] BuildGammaLut(float gamma)
@@ -431,6 +460,49 @@ namespace SilksongCollectibleMap
                 if (mainCam.transform.parent != null)
                     ScanVignetteByName(mainCam.transform.parent);
             }
+
+            // Temporarily hide foreground secret-room blackout masks during off-screen capture ("spoiler" mode)
+            // so concealed alcoves render cleanly on initial room entry without mutating fade state.
+            try
+            {
+                if (MaskerListField?.GetValue(null) is IEnumerable maskers)
+                {
+                    foreach (object m in maskers)
+                    {
+                        if (!(m is Component mc) || mc == null || !mc.gameObject.activeInHierarchy)
+                            continue;
+
+                        int mType = MaskerTypeField != null
+                            ? Convert.ToInt32(MaskerTypeField.GetValue(m), CultureInfo.InvariantCulture)
+                            : 0;
+                        bool isRemasker = RemaskerType != null && RemaskerType.IsInstanceOfType(m);
+                        bool isInverse = isRemasker && RemaskerInverseField != null
+                            && RemaskerInverseField.GetValue(m) is bool inv && inv;
+
+                        if (PreviewCaptureHelpers.ShouldHideMasker(mType, isRemasker, isInverse))
+                            AddTreeRenderers(mc.transform);
+                    }
+                }
+            }
+            catch (Exception) { }
+
+            try
+            {
+                if (ActiveBlackoutsField?.GetValue(null) is IEnumerable blackouts)
+                {
+                    foreach (object b in blackouts)
+                    {
+                        if (!(b is Component bc) || bc == null || !bc.gameObject.activeInHierarchy)
+                            continue;
+
+                        if (BlackoutSpriteField?.GetValue(b) is Renderer sr && sr != null && sr.enabled && seen.Add(sr))
+                            output.Add(sr);
+
+                        AddTreeRenderers(bc.transform);
+                    }
+                }
+            }
+            catch (Exception) { }
         }
 
         private void RenderAndMeasure(Camera mainCam, List<Renderer> hiddenRenderers, HashSet<Renderer> hiddenSeen, out float meanLuma, out float litFrac)
@@ -755,6 +827,64 @@ namespace SilksongCollectibleMap
             _darkRetryPending.Clear();
             _itemsByScene.Clear();
             GC.SuppressFinalize(this);
+        }
+    }
+
+    internal static class PreviewCaptureHelpers
+    {
+        internal const string PreviewSchemaVersion = "2";
+        internal const long LegacyDarkThresholdBytes = 3000;
+
+        /// <summary>
+        /// Returns true when a MaskerBase instance should be hidden during off-screen preview capture
+        /// (<c>MaskerBase.Types.Mask == 0</c>, excluding inverse <c>Remasker</c> lighting effects).
+        /// </summary>
+        internal static bool ShouldHideMasker(int maskerType, bool isRemasker, bool isInverse)
+        {
+            return maskerType == 0 && !(isRemasker && isInverse);
+        }
+
+        /// <summary>
+        /// One-time cleanup of legacy tiny (&lt; 3000 B) JPG previews that were captured behind
+        /// secret-room blackout masks before mask hiding was introduced, gated by <c>.preview_schema</c>.
+        /// </summary>
+        internal static int MigrateLegacyDarkPreviews(string previewRootDir)
+        {
+            if (string.IsNullOrEmpty(previewRootDir) || !Directory.Exists(previewRootDir))
+                return 0;
+
+            string markerPath = Path.Combine(previewRootDir, ".preview_schema");
+            try
+            {
+                if (File.Exists(markerPath) &&
+                    string.Equals(File.ReadAllText(markerPath).Trim(), PreviewSchemaVersion, StringComparison.Ordinal))
+                {
+                    return 0;
+                }
+            }
+            catch (IOException) { }
+
+            int deleted = 0;
+            try
+            {
+                foreach (string file in Directory.GetFiles(previewRootDir, "*.jpg", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        var fi = new FileInfo(file);
+                        if (fi.Exists && fi.Length < LegacyDarkThresholdBytes)
+                        {
+                            fi.Delete();
+                            deleted++;
+                        }
+                    }
+                    catch (IOException) { }
+                }
+                File.WriteAllText(markerPath, PreviewSchemaVersion);
+            }
+            catch (IOException) { }
+
+            return deleted;
         }
     }
 }

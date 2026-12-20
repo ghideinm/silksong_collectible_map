@@ -1,25 +1,25 @@
 # `Silksong Real-Terrain Collectible Map` 全功能主测试套件（Master E2E Test Catalog）
 
-> **设计基线**：基于当前源码全面盘点（6 大配置分组、40+ 配置项、键鼠与 Xbox 手柄绑定、`TerrainCacheBuilder` / `GameStateTracker` / `TeleportService` / `PreviewCaptureService` / `NativeMapCanvas` / `Localization` / `Plugin.Hooks`）。
-> **通用录制与日志门禁（适用于所有 `MTC-01` ~ `MTC-27`）**：
+> **设计基线**：基于 `v2.3.4`（`Schema v9`、`7621x3186`、606 房间、92 长椅、728 收集物、39/39 物理锚定原生设施、124 项 xUnit 单测）与全模块源码盘点（`TerrainCacheBuilder` / `IndoorBenchResolver` / `GameStateTracker` / `NativePinHelpers` / `TeleportService` / `PreviewCaptureService` / `NativeMapCanvas` / `Localization` / `Plugin.Hooks`）。
+> **通用录制与日志门禁（适用于所有 `MTC-01` ~ `MTC-30`）**：
 > - 全部用例遵循 `linux-game-e2e` 规范，跳过启动/选语言/标题/读档，仅对核心验证步骤执行 `record_start` → `record_stop`（单段 8–20 秒）。
 > - **全局日志门禁**：`BepInEx/LogOutput.log` 中 `0` 条 `NullReferenceException` / `MissingMethodException` / `TargetInvocationException` / `[Error` / `Harmony Hook 挂载异常`。
 
 ---
 
-## 一、套件总览（9 大模块 · 27 条核心用例）
+## 一、套件总览（9 大模块 · 30 条核心用例）
 
 | 套件 ID | 模块归属 | 用例范围 | P0 数量 | 核心目标 |
 | :--- | :--- | :--- | :---: | :--- |
 | **`S01`** | 启动、底包加载与版本重建 | `MTC-01` ~ `MTC-02` | 1 | 反射健康、纹理/索引加载、后台重建与中文字体 |
 | **`S02`** | 大地图基础导航与视图切换 | `MTC-03` ~ `MTC-05` | 2 | WideMap↔FullMap 零闪屏、键鼠操控、相机记忆与外观 |
-| **`S03`** | 迷雾规则、收集追踪与多维筛选 | `MTC-06` ~ `MTC-09` | 3 | 3 迷雾模式、5 分类、织者/纹章 `✓`、幕数与动态门控 |
+| **`S03`** | 迷雾规则、收集追踪与多维筛选 | `MTC-06` ~ `MTC-09`, `MTC-29`, `MTC-30` | 5 | 3 迷雾模式、5 分类、织者/纹章 `✓`、幕数/动态门控、FSM 宝箱实时同步、原生设施物理锚定 |
 | **`S04`** | 原版 `MapMarkerMenu` 图钉系统 | `MTC-10` ~ `MTC-14` | 3 | 完整复用、跨视图同步、虚空/DLC/9 颗耗尽/无图钉 |
-| **`S05`** | 传送系统全矩阵与安全落地 | `MTC-15` ~ `MTC-17` | 2 | 4 传送模式×目标×触发仲裁、同/跨房传送、菜单防误传 |
-| **`S06`** | 实景预览、信标与探索辅助 | `MTC-18` ~ `MTC-20` | 0 | 离屏抓拍预览、信标罗盘抵达自清、足迹/未探出口/连线 |
+| **`S05`** | 传送系统全矩阵与安全落地 | `MTC-15` ~ `MTC-17`, `MTC-28` | 3 | 4 传送模式×目标×触发仲裁、同/跨房传送、菜单防误传、室内长椅投影、敌怪/自定义地板安全落点 |
+| **`S06`** | 实景预览、信标与探索辅助 | `MTC-18` ~ `MTC-20` | 0 | 离屏抓拍预览、未探索出口与无主角暗角抓拍、信标罗盘抵达自清、足迹/未探出口/连线 |
 | **`S07`** | 角落小地图与快捷地图 | `MTC-21` ~ `MTC-23` | 2 | `F9` 开关、自动隐藏、4 角/风格/画质、站立/坐椅 `Tab` |
 | **`S08`** | F1 配置隔离与双语本地化 | `MTC-24` ~ `MTC-25` | 1 | F1 键鼠防穿透、`UiLanguage`/`F1ConfigLanguage`、技术 ID |
-| **`S09`** | 手柄（Xbox / Steam Deck）专项 | `MTC-26` ~ `MTC-27` | 2 | `uinput` 摇杆/按键全流程及 `MapMarkerMenu` 防串扰 |
+| **`S09`** | 手柄（Xbox / Steam Deck）专项 | `MTC-26` ~ `MTC-27` | 2 | `uinput` 摇杆/按键全流程、手柄图钉直传及 `MapMarkerMenu` 防串扰 |
 
 ---
 
@@ -29,28 +29,29 @@
 | :--- | :--- | :--- |
 | **`Plugin.Hooks.cs`**（Harmony 补丁、菜单生命周期、原版抑制） | **`S02` + `S04` + `S07(MTC-23)` + `S09(MTC-27)`** | `MTC-03`, `MTC-10`, `MTC-14`, `MTC-23`, `MTC-27` |
 | **`Plugin.FullMap.cs`**（大地图键鼠/手柄输入、传送仲裁） | **`S02` + `S04` + `S05` + `S09`** | `MTC-04`, `MTC-10`, `MTC-15`, `MTC-26`, `MTC-27` |
-| **`Services/TeleportService.cs`**（传送协程、安全落点、无敌、柔光） | **`S05` + `S02(MTC-03)` + `S07(MTC-21)`** | `MTC-15`, `MTC-16`, `MTC-17`, `MTC-21` |
-| **`Tracking/GameStateTracker*.cs`**（收集判定、条件门控、原生图钉/POI/丝茧） | **`S03` + `S04(MTC-11~13)`** | `MTC-06` ~ `MTC-09`, `MTC-11`, `MTC-12`, `MTC-13` |
-| **`Terrain/TerrainCacheBuilder*.cs` / `MapData.cs`**（底包构建、schema 升级、收集物提取） | **`S01` + `S03(MTC-08~09)` + `S04(MTC-12)`** | `MTC-01`, `MTC-02`, `MTC-08`, `MTC-09`, `MTC-12` |
+| **`Services/TeleportService.cs`**（传送协程、安全落点、`BoxCollider2D` 净空、敌人 `Alert Range` 过滤、室内地板防卡） | **`S05` + `S03(MTC-29~30)` + `S02(MTC-03)` + `S07(MTC-21)`** | `MTC-15` ~ `MTC-17`, `MTC-28`, `MTC-29`, `MTC-30`, `MTC-21` |
+| **`Terrain/IndoorBenchResolver.cs`**（室内子房间长椅主地图投影解析） | **`S05(MTC-28)` + `S03(MTC-09)`** | `MTC-28`, `MTC-09` |
+| **`Tracking/GameStateTracker*.cs` / `NativePinHelpers.cs`**（收集判定、同房开箱同步、原生设施锚定与拆分场景归一化） | **`S03` + `S04(MTC-11~13)` + `S05(MTC-28)`** | `MTC-06` ~ `MTC-09`, `MTC-11` ~ `MTC-13`, `MTC-28` ~ `MTC-30` |
+| **`Terrain/TerrainCacheBuilder*.cs` / `MapData.cs`**（底包构建、FFD 排版与老显卡显存护栏、异常场景隔离、Branch J 收集物与 POI 物理锚定） | **`S01` + `S03(MTC-08~09, MTC-29~30)` + `S04(MTC-12)` + 离线门禁** | `MTC-01`, `MTC-02`, `MTC-08`, `MTC-09`, `MTC-12`, `MTC-29`, `MTC-30` |
 | **`UI/NativeMapCanvas*.cs`**（全图/小地图/快捷图渲染、卡片、光环、轨迹） | **`S02` + `S06` + `S07` + `S04(MTC-10)`** | `MTC-03`, `MTC-10`, `MTC-18`, `MTC-20`, `MTC-21`~`MTC-23` |
-| **`Services/PreviewCaptureService.cs`**（离屏实景抓拍、LRU 缓存） | **`S06(MTC-18)` + `S05(MTC-16)`** | `MTC-18`, `MTC-16` |
+| **`Services/PreviewCaptureService.cs`**（离屏实景抓拍、未探索出口、暗部提亮与主角/暗角屏蔽、LRU 缓存） | **`S06(MTC-18)` + `S05(MTC-16)`** | `MTC-18`, `MTC-16` |
 | **`Plugin.Config.cs` / `Core/Localization.cs`**（配置项、F1 面板、双语） | **`S08` + `S01(MTC-01)` + `S07(MTC-22)`** | `MTC-01`, `MTC-22`, `MTC-24`, `MTC-25` |
-| **`Plugin.Rebuild.cs`**（后台重建、热重载） | **`S01`** | `MTC-01`, `MTC-02` |
-| **发版前全量基线 / 大版本合并** | **全量 `S01` ~ `S09`（优先全部 16 条 P0，再补 P1/P2）** | `MTC-01` ~ `MTC-27` |
+| **`Plugin.Rebuild.cs`**（后台重建、`v8 -> v9` 跨版本热重载、`gpuMaxTex` 显存上限与 `BelowNormal` 调度） | **`S01`** | `MTC-01`, `MTC-02` |
+| **发版前全量基线 / 大版本合并** | **全量 `S01` ~ `S09`（优先全部 19 条 P0，再补 P1/P2）** | `MTC-01` ~ `MTC-30` |
 
 ---
 
-## 三、详细测试用例清单（`MTC-01` ~ `MTC-27`）
+## 三、详细测试用例清单（`MTC-01` ~ `MTC-30`）
 
 ### S01：启动、底包加载与版本重建
 - **`MTC-01`（P0）冷启动反射健康检查、底包加载与中文字体选取**
-  - **前置**：标准配置（`MapResolutionScale=Scale2x`），已有完整 v8 底包。
+  - **前置**：标准配置（`MapResolutionScale=Scale2x`），已有完整 **v9** 底包。
   - **步骤**：启动进入标题/读档 → 进入大地图 3 秒截 `mtc01_loaded_map.png`。
-  - **PASS 标准**：日志必现 `Reflection health check OK (83/83 bindings verified)`、`底包加载成功: 8055x3067 (2x, 8 块纹理), 606 房间, 700 收集物`、`选用可用中文字体: LXGW WenKai`；大地图中文无方块乱码。
-- **`MTC-02`（P1）缺失底包 / 手动重建（`ManualRebuildNow`）与清晰度切换后台热重载**
-  - **前置**：沙盒删除 `data/terrain_index.json` 或配置 `ManualRebuildNow=true` / 切换 `MapResolutionScale=Scale1x`。
+  - **PASS 标准**：日志必现 `Reflection health check OK (83/83 bindings verified)`、`底包加载成功: 7621x3186 (2x, 8 块纹理), 606 房间, 728 收集物`、`选用可用中文字体: LXGW WenKai`；画布双边均 `<= 8192`（老显卡安全上限）且空切片已剔除；大地图中文无方块乱码。
+- **`MTC-02`（P1）缺失底包 / `v8 -> v9` 跨版本升级 / 手动重建（`ManualRebuildNow`）与清晰度热重载**
+  - **前置**：沙盒删除 `data/terrain_index.json`、预置 `schemaVersion=8` 触发 `v8 -> v9` 跨版本自动升级，或配置 `ManualRebuildNow=true` / 切换 `MapResolutionScale=Scale1x`。
   - **步骤**：进游戏后 `record_start` → 观察顶部后台重建进度条（`mtc02_01_rebuilding.png`）→ 等待重建完成热重载 → 打开大地图截 `mtc02_02_reloaded.png` → `record_stop`。
-  - **PASS 标准**：重建过程主线程不卡死、进度条正常推进，完成后自动热重载新底包，`ManualRebuildNow` 自动复位为 `false`。
+  - **PASS 标准**：日志校验 `升级地形底包格式至 v9，启动内置纯 C# 后台重建线程 (scale=2x, gpuMaxTex=...)`、`开始并行解析 662 个场景资源包 (线程数=4)`、`完成！画布=7621x3186 (2x, 8块, 单块<=4096px), 房间=606, 长椅=92, 收集物=728`、`地形底包已重建并热重载 (2x)：606 房 / 728 收集物`；重建全程主线程零卡死、异常场景被隔离不拖垮全量构建，完成后自动热重载且 `ManualRebuildNow` 自动复位为 `false`。
 
 ### S02：大地图基础导航与视图切换
 - **`MTC-03`（P0）WideMap ↔ Real-Terrain FullMap 零闪屏往返**
@@ -83,6 +84,14 @@
   - **前置**：第 1 幕存档；对比默认关闭态与开启 `ShowAllActs=true`、`IgnoreZoneMapForCollectibles=true`、`IgnoreVanillaBenchPin=true`。
   - **步骤**：`record_start` → 默认关闭态截 `mtc09_01_act1_gated.png` → 开启后截 `mtc09_02_all_acts_benches.png` → `record_stop`。
   - **PASS 标准**：Act 1 默认隐藏后续幕数与未满足条件门控的节点；开启后立即可见。
+- **`MTC-29`（P0）FSM 行为原语宝箱/化石提取、敌怪警戒区防误判落地与同房开箱实时 `✓` 同步**
+  - **前置**：`Dock_06_Church` 宝箱未开启存档（`v2.3.4` 增量基线）；开启全图标传送。
+  - **步骤**：`record_start` → 大地图定位 `Dock_06_Church` `甲壳碎片宝箱 (7, 22)` 截悬停卡片（`mtc29_01_chest_hover.png`）→ 传送落地确认稳站在宝箱旁平台而非掉落下方（`mtc29_02_safe_landed.png`）→ 挥刀砍开宝箱获取甲壳碎片 → **不切房间**观察右上小地图余数立即减 1 并标绿 `✓`、重开大地图确认同项即时变暗并显示绿 `✓`（`mtc29_03_inroom_check_sync.png`）→ `record_stop`。
+  - **PASS 标准**：Branch J 行为原语宝箱正常显示；落地校准日志类似 `落地校准 -> Dock_06_Church (7.27, 24.16)`，无巡逻敌怪 `Alert Range` 触发器误判避让或 `EdgeCollider2D` 脚底漏穿；同房间砍箱后无需切图即刻同步 `✓`（`GameStateTracker.Persistence` `PersistentBoolItem` + `Chest Control`）。
+- **`MTC-30`（P0）原生设施物理实体锚定（钟道/传运/船坞/商店）与拆分场景归一化**
+  - **前置**：存档已解锁远野钟道车站 `Bellway_03`；开启原生 POI 显示与长椅/全图标传送。
+  - **步骤**：`record_start` → 大地图定位 `Bellway_03` `钟道车站` 确认图钉精确锚定在左侧铃兽平台 `(71, 9)` 而非右侧旧悬崖 `(132, 15)`（`mtc30_01_bellway03_anchor.png`）→ 传送落地确认稳站缴费机/铃兽平台 `(73.63, 7.60)` 旁（`mtc30_02_bellway03_landed.png`）→ 抽查拆分场景原生 POI（如 `Room_Forge_right` / `Tube_Hub_right` / `Bone_05_right`）无漂移或缺失 → `record_stop`。
+  - **PASS 标准**：钟道/传运/船坞/商店均精准锚定至物理实体（离线基准 39/39）；`Bellway_03` 坐标误差 `<= 2` 单位且传送落点安全可达；拆分场景后缀（`_right`/`_left`/`_main` 等）归一化无错位。
 
 ### S04：原版 `MapMarkerMenu` 图钉系统
 - **`MTC-10`（P0）原版 `MapMarkerMenu` 完整生命周期（打开/切色/平移/落钉/悬停移除/逐层退出）**
@@ -112,11 +121,15 @@
 - **`MTC-17`（P1）`MapMarkerMenu` 期间长椅防误传**
   - **步骤**：打开 `MapMarkerMenu` → `Space` 居中压在 `Dock_01` 长椅上按 `Z` 落钉再按 `Z` 删钉（`mtc17_01_bench_no_tp.png`）。
   - **PASS 标准**：全程 0 传送日志、地图不关闭、仅正常落/删图钉。
+- **`MTC-28`（P0）主地图室内长椅代理图钉（`#6`）与自定义碰撞体地板防卡落地**
+  - **前置**：`ShowIndoorBenchesOnMainMap=true`、传送模式设为「仅长椅」；存档已探索 `Dock_12` / `Room_Diving_Bell`（及可选 `Song_Enclave` / `Bellshrine_Enclave`）。
+  - **步骤**：`record_start` → 主地图悬停 `Dock_12` 门口代理长椅图钉，验证外观沿用原版长椅样式、卡片标明室内房间与实景预览（`mtc28_01_indoor_bench_hover.png`）→ 仅长椅模式下点击/`T`/`Z` 直接跨房传送进入 `Room_Diving_Bell`（`mtc28_02_indoor_bench_landed.png`）→ 左右跑跳确认大黄蜂脚底不卡地板/不陷墙 → 关闭 `ShowIndoorBenchesOnMainMap=false` 确认代理图钉消失 → `record_stop`。
+  - **PASS 标准**：主地图代理长椅与原版长椅视觉统一；「仅长椅」模式即可直传室内子房；落地校准日志类似 `落地校准 -> Room_Diving_Bell (25.98, 7.72)`，在非 Tilemap 的自定义 `BoxCollider2D` 地板上零卡脚/卡墙。
 
 ### S06：悬停实景预览、探索辅助与信标系统
-- **`MTC-18`（P1）悬停预览卡片 3 档样式（`FullCard`/`Compact`/`Hidden`）& 离屏抓拍与清空缓存**
-  - **步骤**：进房等待 1.5s 触发无感抓拍 → 悬停长椅截 `mtc18_01_fullcard_snapshot.png` → 切换 `Compact`（`mtc18_02_compact.png`）与 `Hidden`（`mtc18_03_hidden.png`）→ 触发 `ClearPreviewCacheNow=true`。
-  - **PASS 标准**：抓拍零闪烁、`FullCard` 显示 16:9 实景缩略图、清空缓存后配置自动复位。
+- **`MTC-18`（P1）悬停预览卡片 3 档样式（`FullCard`/`Compact`/`Hidden`）、未探索出口与无主角暗角抓拍**
+  - **步骤**：进房等待 1.5s 触发无感抓拍 → 悬停长椅截 `mtc18_01_fullcard_snapshot.png`、悬停青色「未探索出口」菱形验证 16:9 实景缩略图与 `→ 目标房间` 指向（`mtc18_02_exit_preview.png`）→ 切换 `Compact` 与 `Hidden` → 触发 `ClearPreviewCacheNow=true`。
+  - **PASS 标准**：抓拍零闪烁、`FullCard` 显示 16:9 实景缩略图且远离角色暗角自动补光提亮（日志校验 `其中暗部提亮 N 张, 仍被黑幕遮挡待靠近补拍 0 张`）；离屏抓拍瞬间临时隐藏大黄蜂角色、屏幕暗角及隐藏密室黑幕（`MaskerBase` / `MaskerBlackout` 临时穿透抓拍），缩略图内无主角或密室遮罩穿帮；清空缓存后配置自动复位。
 - **`MTC-19`（P1）目标信标（Waypoint）放置、小地图罗盘箭头、抵达自动清除与手动清除**
   - **步骤**：大地图右键（或按 `B`）在同房间右侧插金色信标（`mtc19_01_waypoint_set.png`）→ 关闭地图观察小地图边缘金色箭头（`mtc19_02_minimap_arrow.png`）→ 跑到信标处触发自动清除（`mtc19_03_waypoint_arrived.png`）→ 重开地图再插并右键清除。
   - **PASS 标准**：边缘箭头动态指向目标；抵达 14 单位内自动弹出 `已抵达目标信标！` 并消除信标。
@@ -144,10 +157,27 @@
   - **PASS 标准**：中英文区域名、卡片与提示条即时切换无乱码；`ShowTechnicalSceneIds=false` 隐藏房间 ID 与坐标。
 
 ### S09：手柄玩家（Xbox 360 / Steam Deck `uinput`）全流程专项回归
-- **`MTC-26`（P0）手柄大地图全功能操作（摇杆平移缩放 + 快捷键 + 长椅传送）**
+- **`MTC-26`（P0）手柄大地图全功能操作（摇杆平移缩放 + 快捷键 + 长椅/图钉传送）**
   - **前置**：`linux-game-e2e` 启用 `uinput` Xbox 360 虚拟手柄（`gamepad: true`）。
-  - **步骤**：左摇杆平移 → 右摇杆 Y 轴缩放 → `X`(Attack) 切迷雾 → `RT`(Dash) 切传送模式 → `R3`(Taunt) 插/清信标（`mtc26_01_gamepad_controls.png`）→ 移到长椅按 `A`(Submit) 传送（`mtc26_02_gamepad_tp.png`）。
-  - **PASS 标准**：全部手柄轴与按键响应灵敏、传送与信标工作与键鼠一致。
+  - **步骤**：左摇杆平移 → 右摇杆 Y 轴缩放 → `X`(Attack) 切迷雾 → `RT`(Dash) 切传送模式 → `R3`(Taunt) 插/清信标（`mtc26_01_gamepad_controls.png`）→ 移到长椅按 `A`(Submit) 传送（`mtc26_02_gamepad_tp.png`）→ 切换至全图标传送，悬停已放自插图钉按 `A` 验证直接传送至该图钉、空地按 `A` 才开启图钉菜单（`mtc26_03_gamepad_marker_tp.png`）。
+  - **PASS 标准**：全部手柄轴与按键响应灵敏、传送与信标工作与键鼠一致；全图标传送模式下悬停自插图钉按 `A` 直接传送而非弹回 `MapMarkerMenu`（`v2.3.2` 回归守卫）。
 - **`MTC-27`（P0）手柄操作 `MapMarkerMenu` 防串扰专项**
   - **步骤**：空地按 `A`(Submit) 打开 `MapMarkerMenu` → 按手柄切色键 → 左摇杆平移 → `A` 落钉（`mtc27_01_gp_marker_placed.png`）→ `A` 移除 → `B`(Cancel) 退回放大真图 → `B` 退回 WideMap（`mtc27_02_gp_marker_exit.png`）。
   - **PASS 标准**：在 `MapMarkerMenu` 内绝不串扰触发 Mod 的切传送模式（Dash）或切迷雾（Attack）或误传送；逐层退出顺畅。
+
+---
+
+## 四、发版前快速离线门禁与增量选例原则（Fast Offline Gates）
+
+在执行 `labwc` 真机测试前，先跑完以下快速离线门禁以低成本拦截退化：
+
+1. **单测与代码格式门禁**：
+   - `dotnet test -c Release`：基线 `124/124 PASS`（覆盖 `BehaviorPrimitiveExtractorTests`、`CanvasLayoutTests`、`NativePinHelpers` 等）。
+   - `dotnet format --verify-no-changes`：零格式告警。
+2. **离线全量建图基线校验**：
+   - `SchemaVersion = 9`、`606` 房间、`92` 长椅、`728` 收集物、画布 `7621x3186`（双边 `<= 8192`、`8` 块非空切片、零异常场景丢失）。
+3. **原生设施物理锚定覆盖率基线**：
+   - 活跃 `39` 个原生 POI 保持 `39/39 (100%)` 物理实体锚定（含 `Bellway_03` 及 `_right`/`_left`/`_main` 等拆分场景归一化）。
+4. **增量真机执行策略**：
+   - 日常修复与小版本发布按「第二节映射表」仅选命中的 2–4 条核心真机用例回归（无需每次全量重跑 30 条）。
+   - 仅当修改跨越核心渲染管线、输入状态机、反射基座或准备大版本合并时，才执行全量 19 条 P0 基线验证。
