@@ -153,5 +153,17 @@ namespace SilksongCollectibleMap.Tests
         {
             Assert.Equal(result, NativePinHelpers.EvaluateNumTest(actual, expected, op));
         }
+
+        [Theory]
+        [InlineData("Cog_09_Destroyed", "Cog_09")]
+        [InlineData("Dust_Maze_08_completed", "Dust_Maze_08")]
+        [InlineData("Room_Diving_Bell_Abyss_Fixed", "Room_Diving_Bell_Abyss")]
+        [InlineData("Bay_Island_Test", "Bay_Island_Test")]
+        [InlineData("Bone_10", "Bone_10")]
+        [InlineData("", "")]
+        public void StripStateVariantSuffixMapsVariantScenesToBaseRoom(string raw, string expected)
+        {
+            Assert.Equal(expected, NativePinHelpers.StripStateVariantSuffix(raw));
+        }
     }
 }

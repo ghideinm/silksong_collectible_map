@@ -192,6 +192,7 @@ namespace SilksongCollectibleMap
             RefreshSceneDataSnapshots();
 
             string currentScene = GameManager.instance != null ? (GameManager.instance.sceneName ?? "") : "";
+            string currentBaseScene = NativePinHelpers.StripStateVariantSuffix(currentScene);
             var rooms = _assets.Index.Rooms;
             int rCount = rooms.Count;
             if (RoomHasZoneMap.Length != rCount)
@@ -216,7 +217,8 @@ namespace SilksongCollectibleMap
                             || _visitedSet.Contains(r.SceneLower)
                             || _mappedSet.Contains(r.RawScene)
                             || _mappedSet.Contains(r.SceneLower)
-                            || string.Equals(currentScene, r.RawScene, StringComparison.OrdinalIgnoreCase);
+                            || string.Equals(currentScene, r.RawScene, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(currentBaseScene, r.RawScene, StringComparison.OrdinalIgnoreCase);
 
                 bool hasMap = mapAll;
                 if (!hasMap && gameMap != null)
@@ -665,7 +667,13 @@ namespace SilksongCollectibleMap
             var hc = HeroController.instance;
             if (gm == null || hc == null) return false;
             string sc = gm.sceneName;
-            if (string.IsNullOrEmpty(sc) || !_assets.RoomByScene.TryGetValue(sc, out curRoom)) return false;
+            if (string.IsNullOrEmpty(sc)) return false;
+            if (!_assets.RoomByScene.TryGetValue(sc, out curRoom))
+            {
+                string baseSc = NativePinHelpers.StripStateVariantSuffix(sc);
+                if (string.Equals(baseSc, sc, StringComparison.OrdinalIgnoreCase) || !_assets.RoomByScene.TryGetValue(baseSc, out curRoom))
+                    return false;
+            }
 
             // Cast to Component so Silksong.GameLibs' publicized private HeroController.transform field is never bound.
             Vector3 p = ((Component)hc).transform.position;

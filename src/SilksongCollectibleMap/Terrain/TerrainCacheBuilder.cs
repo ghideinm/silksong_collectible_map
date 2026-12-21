@@ -19,7 +19,7 @@ namespace SilksongCollectibleMap
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
-        public const int CurrentSchemaVersion = 11;
+        public const int CurrentSchemaVersion = 12;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>

@@ -1301,6 +1301,29 @@ namespace SilksongCollectibleMap
             return null;
         }
 
+        private static readonly string[] StateVariantSuffixes =
+        {
+            "_destroyed",
+            "_completed",
+            "_fixed",
+        };
+
+        /// <summary>
+        /// Strips late-game state variant suffixes (<c>_destroyed</c>, <c>_completed</c>, <c>_fixed</c>)
+        /// so Hornet still maps cleanly onto the base room when inside a skipped variant scene.
+        /// </summary>
+        internal static string StripStateVariantSuffix(string sceneName)
+        {
+            if (string.IsNullOrEmpty(sceneName)) return sceneName ?? "";
+            for (int i = 0; i < StateVariantSuffixes.Length; i++)
+            {
+                string sfx = StateVariantSuffixes[i];
+                if (sceneName.Length > sfx.Length && sceneName.EndsWith(sfx, StringComparison.OrdinalIgnoreCase))
+                    return sceneName.Substring(0, sceneName.Length - sfx.Length);
+            }
+            return sceneName;
+        }
+
         internal static bool ShouldSkipNativePoiPin(string pinNameLower, bool isInFleaPinHierarchy)
         {
             if (isInFleaPinHierarchy) return true;

@@ -142,9 +142,9 @@ namespace SilksongCollectibleMap.Tests
         }
 
         [Fact]
-        public void CurrentSchemaVersion_IsBumpedTo11()
+        public void CurrentSchemaVersion_IsBumpedTo12()
         {
-            Assert.Equal(11, TerrainCacheBuilder.CurrentSchemaVersion);
+            Assert.Equal(12, TerrainCacheBuilder.CurrentSchemaVersion);
         }
 
         private static ConditionRecord MakeCaravanLocCond(int numType, int loc) => new ConditionRecord

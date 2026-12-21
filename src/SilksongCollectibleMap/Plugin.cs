@@ -126,6 +126,7 @@ namespace SilksongCollectibleMap
         private float _zoomOutFadeEndTime;
         private const float ZoomOutFadeDuration = 0.22f;
         private bool _hasSavedCamera;
+        private string _savedCameraContextKey;
         private InventoryMapManager _activeInvMgr;
         private Camera _hiddenMapCamera;
         private readonly HashSet<Behaviour> _hiddenFullMapBehaviours = new HashSet<Behaviour>();
@@ -302,6 +303,40 @@ namespace SilksongCollectibleMap
             return null;
         }
 
+        private string ResolveCurrentCameraContextKey(GameMap gm, out bool isOnIslandMap)
+        {
+            isOnIslandMap = false;
+            if (gm != null && GameReflection.GameMapIsOnIslandMap != null)
+            {
+                try
+                {
+                    object[] args = { null };
+                    if (GameReflection.GameMapIsOnIslandMap.Invoke(gm, args) is bool onIsland
+                        && onIsland
+                        && args[0] is UnityEngine.Object groupObj
+                        && groupObj != null
+                        && !string.IsNullOrEmpty(groupObj.name))
+                    {
+                        isOnIslandMap = true;
+                        return "island:" + groupObj.name;
+                    }
+                }
+                catch
+                {
+                    // Fall through to room-based context detection on older game builds
+                }
+            }
+
+            if (_tracker != null && _tracker.TryGetHeroMapPos(out _, out _, out var curRoom) && curRoom != null && !curRoom.IsMain)
+            {
+                string sc = curRoom.SceneLower ?? "";
+                isOnIslandMap = sc.StartsWith("bay_", StringComparison.OrdinalIgnoreCase);
+                return "sub:" + sc;
+            }
+
+            return "main";
+        }
+
         private void CenterCameraOnHero(bool keepZoom, float defaultZoom = 1.6f)
         {
             if (_tracker != null && _tracker.TryGetHeroMapPos(out float hx, out float hy, out _))
@@ -311,6 +346,7 @@ namespace SilksongCollectibleMap
             }
             if (!keepZoom) _zoom = defaultZoom;
             _hasSavedCamera = true;
+            _savedCameraContextKey = ResolveCurrentCameraContextKey(ResolveCurrentGameMap(), out _);
         }
 
         private void RefreshGameStateNow()

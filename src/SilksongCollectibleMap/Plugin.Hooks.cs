@@ -392,7 +392,8 @@ namespace SilksongCollectibleMap
             _cachedVanillaMapRoots.Clear();
             _nativeCanvas?.ResetFadeGroupCache();
 
-            if (!_rememberMapCamera.Value || !_hasSavedCamera)
+            string openCtx = ResolveCurrentCameraContextKey(ResolveActiveGameMap(), out bool openOnIsland);
+            if (MapOverrideRules.ShouldCenterCameraOnMapOpen(_rememberMapCamera.Value, _hasSavedCamera, openOnIsland, openCtx, _savedCameraContextKey))
                 CenterCameraOnHero(keepZoom: false, defaultZoom: 1.5f);
             // Close vanilla MapMarkerMenu ONLY if it was genuinely left open in placement mode
             if (GameReflection.InvMapMarkerMenu?.GetValue(mgr) is MapMarkerMenu mm && mm != null
@@ -465,14 +466,15 @@ namespace SilksongCollectibleMap
             _cachedVanillaMapRoots.Clear();
             _nativeCanvas?.ResetFadeGroupCache();
 
-            // Focus camera on the selected zone from WideMap (or Hornet if zooming into Hornet's current zone!)
+            // Focus camera on the selected zone from WideMap (or Hornet if zooming into Hornet's current zone or any island map!)
             MapZone heroZone = MapZone.NONE;
             try { heroZone = mgr.GetCurrentMapZone(); }
             catch { }
 
-            if (selectedZone == MapZone.NONE || selectedZone == heroZone)
+            string zoomCtx = ResolveCurrentCameraContextKey(ResolveActiveGameMap(), out bool zoomOnIsland);
+            if (zoomOnIsland || selectedZone == MapZone.NONE || selectedZone == heroZone)
             {
-                if (!_rememberMapCamera.Value || !_hasSavedCamera)
+                if (MapOverrideRules.ShouldCenterCameraOnMapOpen(_rememberMapCamera.Value, _hasSavedCamera, zoomOnIsland, zoomCtx, _savedCameraContextKey))
                     CenterCameraOnHero(keepZoom: false, defaultZoom: 1.55f);
             }
             else if (!FocusCameraOnMapZone(selectedZone))
@@ -568,6 +570,7 @@ namespace SilksongCollectibleMap
                     _camY = zones[i].My;
                     _zoom = 1.15f;
                     _hasSavedCamera = true;
+                    _savedCameraContextKey = "main";
                     return true;
                 }
             }

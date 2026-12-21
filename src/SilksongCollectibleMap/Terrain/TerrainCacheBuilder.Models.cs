@@ -5,9 +5,10 @@ namespace SilksongCollectibleMap
 {
     internal static partial class TerrainCacheBuilder
     {
-        private static readonly HashSet<string> SkipScenes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        // NOTE: "bay_island_test" is intentionally NOT listed here — Team Cherry reused that name
+        // for the real released Sea of Sorrow DLC Reef island (Fast Travel:BAY_LOCATION_REEF).
+        internal static readonly HashSet<string> SkipScenes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "bay_island_test",
             "bellshrine_lore_additive",
             "cog_09_destroyed",
             "cog_10_destroyed",

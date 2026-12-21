@@ -40,6 +40,33 @@ namespace SilksongCollectibleMap
             !useVanillaQuickMap && assetsLoaded;
 
         /// <summary>
+        /// Decides whether opening or zooming into the Full Map should recenter on Hornet.
+        /// Crossing between the main map and any detached island/sub-area (or between two different islands)
+        /// always recenters even when <c>RememberMapCamera</c> is enabled.
+        /// </summary>
+        public static bool ShouldCenterCameraOnMapOpen(
+            bool rememberMapCamera,
+            bool hasSavedCamera,
+            bool isOnIslandMap,
+            string currentCameraContextKey,
+            string savedCameraContextKey)
+        {
+            if (!rememberMapCamera || !hasSavedCamera)
+                return true;
+
+            if (!string.IsNullOrEmpty(currentCameraContextKey)
+                && !string.Equals(currentCameraContextKey, savedCameraContextKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (isOnIslandMap && string.IsNullOrEmpty(savedCameraContextKey))
+                return true;
+
+            return false;
+        }
+
+        /// <summary>
         /// Returns <c>true</c> iff a legacy config file explicitly sets <c>ReplaceQuickMap = false</c>
         /// and does not already declare <c>UseVanillaQuickMap</c>.
         /// </summary>

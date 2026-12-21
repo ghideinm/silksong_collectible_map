@@ -118,7 +118,8 @@ namespace SilksongCollectibleMap
                 }
                 else if (_fullMapOpen && IsVanillaMapZoomedIn())
                 {
-                    if (!_rememberMapCamera.Value || !_hasSavedCamera)
+                    string ctx = ResolveCurrentCameraContextKey(ResolveActiveGameMap(), out bool onIsland);
+                    if (MapOverrideRules.ShouldCenterCameraOnMapOpen(_rememberMapCamera.Value, _hasSavedCamera, onIsland, ctx, _savedCameraContextKey))
                         CenterCameraOnHero(keepZoom: false, defaultZoom: 1.55f);
                     _vanillaRootsCollected = false;
                     _cachedVanillaMapRoots.Clear();

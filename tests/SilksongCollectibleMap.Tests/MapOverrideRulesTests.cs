@@ -100,5 +100,27 @@ namespace SilksongCollectibleMap.Tests
             Assert.Equal(expected, MapOverrideRules.ShouldInterceptFullMapLifecycle(useVanilla, assetsLoaded));
             Assert.Equal(expected, MapOverrideRules.ShouldInterceptQuickMapLifecycle(useVanilla, assetsLoaded));
         }
+
+        [Theory]
+        [InlineData(false, true, false, "main", "main", true)]
+        [InlineData(true, false, false, "main", "main", true)]
+        [InlineData(true, true, false, "main", "main", false)]
+        [InlineData(true, true, true, "island:Bay_Island_Test", "main", true)]
+        [InlineData(true, true, true, "island:Bay_Island_Test", "island:Bay_Island_Clam", true)]
+        [InlineData(true, true, true, "island:Bay_Island_Test", "island:Bay_Island_Test", false)]
+        [InlineData(true, true, false, "main", "island:Bay_Island_Test", true)]
+        [InlineData(true, true, true, "island:Bay_Island_Test", null, true)]
+        [InlineData(true, true, true, "sub:bay_island_test", "main", true)]
+        [InlineData(true, true, true, "sub:bay_island_test", "sub:bay_island_test", false)]
+        public void ShouldCenterCameraOnMapOpen_RecentersWhenCrossingIslandBoundary(
+            bool rememberCamera,
+            bool hasSavedCamera,
+            bool isOnIslandMap,
+            string? currentCtx,
+            string? savedCtx,
+            bool expected)
+        {
+            Assert.Equal(expected, MapOverrideRules.ShouldCenterCameraOnMapOpen(rememberCamera, hasSavedCamera, isOnIslandMap, currentCtx, savedCtx));
+        }
     }
 }

@@ -455,6 +455,104 @@ namespace SilksongCollectibleMap.Tests
             Assert.True(violations.Count == 0, "Conditional bench violations:\n  - " + string.Join("\n  - ", violations.Distinct()));
         }
 
+        [Fact]
+        public void SkipScenes_DoesNotExcludeBayIslandTest()
+        {
+            Assert.DoesNotContain("bay_island_test", TerrainCacheBuilder.SkipScenes);
+        }
+
+        [LocalGameBenchAuditFact]
+        public void LocalInstall_AllVanillaIslandMapGroupsArePresentAndNotSkipped()
+        {
+            var (index, roomsByScene, _, _) = LoadLocalAuditContext();
+            string aaRoot = Path.Combine(FindLocalGameDir()!, "Hollow Knight Silksong_Data", "StreamingAssets", "aa");
+            string platformDir = Directory.GetDirectories(aaRoot)
+                .First(d => Directory.Exists(Path.Combine(d, "scenes_scenes_scenes")));
+            string msBundle = Directory.GetFiles(platformDir, "*_monoscripts.bundle").First();
+            string mapsBundle = Path.Combine(platformDir, "maps_assets_all.bundle");
+
+            var islandGroups = ReadVanillaIslandGroupNames(msBundle, mapsBundle);
+            Assert.True(islandGroups.Count >= 10, $"Expected >= 10 GameMapIsolatedSceneGroup entries, got {islandGroups.Count}");
+
+            var skipped = islandGroups.Where(g => TerrainCacheBuilder.SkipScenes.Contains(g)).ToList();
+            Assert.True(skipped.Count == 0, "SkipScenes mistakenly excludes real vanilla island groups: " + string.Join(", ", skipped));
+
+            var missing = new List<string>();
+            foreach (string g in islandGroups)
+            {
+                string gl = g.ToLowerInvariant();
+                bool covered = roomsByScene.ContainsKey(gl)
+                    || roomsByScene.Keys.Any(k => k.StartsWith(gl + "_", StringComparison.OrdinalIgnoreCase))
+                    || (string.Equals(gl, "kelp_forest", StringComparison.OrdinalIgnoreCase) && roomsByScene.Keys.Any(k => k.StartsWith("bay_cave_", StringComparison.OrdinalIgnoreCase)))
+                    || (string.Equals(gl, "galleon", StringComparison.OrdinalIgnoreCase) && roomsByScene.Keys.Any(k => k.StartsWith("bay_ship_", StringComparison.OrdinalIgnoreCase)));
+                if (!covered) missing.Add(g);
+            }
+            Assert.True(missing.Count == 0, "Vanilla island groups missing from terrain index: " + string.Join(", ", missing));
+
+            Assert.True(roomsByScene.TryGetValue("bay_island_test", out var reefRoom), "bay_island_test (Reef / 尖滩礁) missing from terrain index");
+            Assert.True(reefRoom!.Benches.Count >= 1, "Expected bay_island_test to include its RestBench_Boat bench");
+            Assert.True(index.Items.Any(it => string.Equals(it.SceneLower, "bay_island_test", StringComparison.OrdinalIgnoreCase)),
+                "Expected bay_island_test to include its collectible pickups");
+
+            _output.WriteLine($"Island map group audit: {islandGroups.Count}/{islandGroups.Count} covered; bay_island_test has {reefRoom.Benches.Count} bench(es) and {index.Items.Count(it => string.Equals(it.SceneLower, "bay_island_test", StringComparison.OrdinalIgnoreCase))} item(s).");
+        }
+
+        private static List<string> ReadVanillaIslandGroupNames(string msBundlePath, string mapsBundlePath)
+        {
+            var am = new AssetsManager();
+            var msMap = new Dictionary<long, string>();
+            try
+            {
+                var msBun = am.LoadBundleFile(msBundlePath, true);
+                for (int i = 0; i < msBun.file.BlockAndDirInfo.DirectoryInfos.Count; i++)
+                {
+                    if ((msBun.file.BlockAndDirInfo.DirectoryInfos[i].Flags & 4) == 0) continue;
+                    var af = am.LoadAssetsFileFromBundle(msBun, i, false);
+                    foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoScript))
+                    {
+                        var bf = am.GetBaseField(af, info);
+                        if (!bf["m_ClassName"].IsDummy)
+                            msMap[info.PathId] = bf["m_ClassName"].AsString;
+                    }
+                }
+            }
+            finally
+            {
+                am.UnloadAll(true);
+            }
+
+            var groups = new List<string>();
+            try
+            {
+                var mbun = am.LoadBundleFile(mapsBundlePath, true);
+                for (int di = 0; di < mbun.file.BlockAndDirInfo.DirectoryInfos.Count; di++)
+                {
+                    if ((mbun.file.BlockAndDirInfo.DirectoryInfos[di].Flags & 4) == 0) continue;
+                    var af = am.LoadAssetsFileFromBundle(mbun, di, false);
+                    var st = af.file.Metadata.ScriptTypes;
+                    var goNames = new Dictionary<long, string>();
+                    foreach (var gi in af.file.GetAssetsOfType(AssetClassID.GameObject))
+                        goNames[gi.PathId] = am.GetBaseField(af, gi)["m_Name"].AsString;
+
+                    foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
+                    {
+                        ushort sidx = info.GetScriptIndex(af.file);
+                        if (sidx == ushort.MaxValue || sidx >= st.Count) continue;
+                        if (!msMap.TryGetValue(st[sidx].PathId, out var cls) || cls != "GameMapIsolatedSceneGroup") continue;
+                        var bf = am.GetBaseField(af, info);
+                        long gp = bf["m_GameObject"]["m_PathID"].AsLong;
+                        if (goNames.TryGetValue(gp, out var name) && !string.IsNullOrEmpty(name))
+                            groups.Add(name);
+                    }
+                }
+            }
+            finally
+            {
+                am.UnloadAll(true);
+            }
+            return groups.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         private static (
             TerrainIndex Index,
             Dictionary<string, RoomRecord> RoomsByScene,
