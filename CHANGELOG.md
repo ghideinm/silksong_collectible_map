@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.6] - 2026-12-21
+
+### Fixed
+- **Missing Sea of Sorrow Reef Island (`Bay_Island_Test` / 尖滩礁, Schema v12)**: Removed `bay_island_test` from `TerrainCacheBuilder.SkipScenes` (Team Cherry reused that scene name for the released DLC Reef island in `GameMapIsolatedSceneGroup`). Terrain pack expands cleanly to `607` rooms (`606 -> 607`), `115` benches (`114 -> 115`, adding `RestBench_Boat`), and `731` collectibles (`728 -> 731`, adding `Fishing Hook`, `Shard Pouch`, and `Fort Cell Key`) within the `7840x3177` (`8` tiles) atlas. **Note:** First launch after updating automatically triggers a one-time background terrain pack rebuild.
+- **Island / Main-Map Auto-Recenter**: Added camera context tracking (`MapOverrideRules.ShouldCenterCameraOnMapOpen`) so crossing between the main map and any detached island/sub-area (or between two different islands) automatically centers the Full Map on Hornet even when `RememberMapCamera = true`.
+- **Late-Game State-Variant Scene Lookup Fallback**: Added `NativePinHelpers.StripStateVariantSuffix` (`_destroyed`, `_completed`, `_fixed`) as a fallback in `GameStateTracker.TryGetHeroMapPos` and `Refresh` so Hornet's position resolves accurately inside skipped state-variant rooms.
+
+### Added
+- **Vanilla Island Map Group Audit & Unit Tests (`341/341` passing locally)**: Added `10/10` vanilla `GameMapIsolatedSceneGroup` coverage checks (explicitly skipped in CI when local game files are absent) plus unit tests for `ShouldCenterCameraOnMapOpen`, `StripStateVariantSuffix`, and `SkipScenes` exclusions (`337` passing, `4` skipped in CI).
+
 ## [2.3.5] - 2026-12-20
 
 ### Added
