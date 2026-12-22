@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.7] - 2026-12-22
+
+### Fixed
+- **Third-Party `Image.set_sprite` Compatibility & Deferred UI Init (#12)**: Deferred `NativeMapCanvas` creation from `Awake()` to `Start()` (with up to 3 lazy retries in `LateUpdate()`), assigned explicit non-empty names to all procedural `Texture2D`/`Sprite` instances, wrapped every `Image.sprite` assignment in `SafeSetSprite` (`Core/SpriteAssignGuard.cs`) to isolate third-party Harmony Postfix exceptions (e.g., `CustomizerT2DOnly.TrySwap`) with per-signature deduplicated warnings, extended `OnGUI` fallback progress/toast rendering when `_nativeCanvas == null`, and added `Awake`/`Start` + `25%/50%/75%/100%` terrain rebuild milestone logs.
+- **Safe Bench Exit Before Teleport & Same-Scene Pullback Fix (#13)**: Added `Core/TeleportBenchRules.cs` and automatic bench stand-up flow in `TeleportService` before same-scene and cross-scene warps (wait transient state -> native `GET UP` -> `CANCEL BENCH` fallback with `!atBench && !controlReqlinquished && acceptingInput && Dynamic` verification -> safe abort with Toast if still locked), plus same-scene menu flag cleanup and `0.15s` landing hold so Hornet never gets pulled back or softlocked after sitting or respawning on a bench.
+- **Hanging Rosary String Threshold, Instant Refresh & Dead-Object Cleanup (#14, Schema v13)**: Fixed `RosaryCacheString` completion threshold (`doneVal = maxHits - 1` instead of `maxHits`, eliminating the need for a phantom swing at empty air; synced both in `TerrainCacheBuilder` and live runtime tracking), filtered editor-disabled zero-condition passive world currency/caches/FSM chests (removing the uncollectible ghost bead `Geo Small Persistent (1)` in `Chapel_Wanderer`, turning `念珠堆 (3颗)` into `念珠堆 (2颗)` while keeping all legitimate boss/arena/deposit rewards), added 6 optional instant-refresh Harmony Postfixes plus live `Breakable` caching, and added partial `pBoolAll` progress readouts (`已拾取 X/Y` / `Collected X/Y`) on the hover card. **Note:** First launch after updating automatically triggers a one-time background terrain pack rebuild (~80s).
+- **Room-Junction White Blocks & Dynamic Breakable Walls / Gates (#15)**: Added `ClassifyLayer8BoxCollider` to filter `9,337` wall-patch / non-slider / battle-gate colliders (reducing bright white-block main-map junctions from `920` to `0`) while retaining `3,292` real platforms rendered with air-clipped soft translucent tints; split breakable walls (`234/240` = `97.5%` dynamically tracked) and gates/doors (`95/223` = `42.6%` dynamically tracked) onto a new runtime `BarriersLayer` across Full Map, Quick Map, and Minimap that hides cleared barriers in real time and softly degrades untracked gates.
+
+### Added
+- **Expanded Unit Tests & Full-World Audits (`415/415` passing locally; `409` passing / `6` skipped in CI)**: Added `SpriteAssignGuardTests`, `TeleportBenchRulesTests`, `CollectibleAuditTests` (including full-world dead-bead & `RosaryCacheString` threshold audit), and `TerrainClassifierTests` (including dynamic barrier tracking coverage audit).
+
 ## [2.3.6] - 2026-12-21
 
 ### Fixed
