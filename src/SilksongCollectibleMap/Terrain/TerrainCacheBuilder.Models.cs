@@ -184,6 +184,16 @@ namespace SilksongCollectibleMap
             public List<ConditionRecord> Conds;
         }
 
+        internal sealed class RawBarrierData
+        {
+            public string Kind; // "breakable" | "gate"
+            public Aabb Box;
+            public long GoPid;
+            public TrackRecord Track;
+            public List<ConditionRecord> Conds;
+            public bool Tracked;
+        }
+
         internal sealed class ExtractedRoom
         {
             public string SceneKey;
@@ -199,8 +209,10 @@ namespace SilksongCollectibleMap
             public List<AdditiveSubSceneLink> AdditiveLinks = new List<AdditiveSubSceneLink>();
             public List<RawFacilityData> Facilities = new List<RawFacilityData>();
             public List<Aabb> Platforms = new List<Aabb>();
+            public List<RawBarrierData> Barriers = new List<RawBarrierData>();
             public List<Aabb> Hazards = new List<Aabb>();
             public List<Aabb> Water = new List<Aabb>();
+            public int RemovedWallPatches;
             public List<RawCollectibleItem> Collectibles = new List<RawCollectibleItem>();
             public bool HasFleaAnchor;
             public string FleaAnchorGo;

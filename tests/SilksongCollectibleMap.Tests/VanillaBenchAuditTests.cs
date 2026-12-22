@@ -587,7 +587,7 @@ namespace SilksongCollectibleMap.Tests
             return (index, roomsByScene, indoorHosts, vanillaPins);
         }
 
-        private static string? FindLocalGameDir()
+        internal static string? FindLocalGameDir()
         {
             var candidates = new[]
             {

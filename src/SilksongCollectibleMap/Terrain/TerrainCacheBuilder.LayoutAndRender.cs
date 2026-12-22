@@ -708,7 +708,7 @@ namespace SilksongCollectibleMap
             }
 
             // Draw Room Features (Water, Platforms, Spikes/Hazards) at full sub-tile scale, clipped to this tile!
-            DrawRoomFeaturesForTile(rgb, pw, ph, tx0, ty0, tw, th, scale, rooms, worldPos, roomCrops, OX, OY, TH);
+            DrawRoomFeaturesForTile(rgb, pw, ph, zoneGrid, TW, TH, tx0, ty0, tw, th, scale, rooms, worldPos, roomCrops, OX, OY);
 
             // Draw Inset Panel Borders clipped to this tile
             int borderW = Math.Max(2, scale);
@@ -731,11 +731,12 @@ namespace SilksongCollectibleMap
 
         private static void DrawRoomFeaturesForTile(
             byte[] rgb, int pw, int ph,
+            byte[] zoneGrid, int TW, int TH,
             int tx0, int ty0, int tw, int th, int scale,
             Dictionary<string, ExtractedRoom> rooms,
             Dictionary<string, (int x, int y)> worldPos,
             Dictionary<string, IntCrop> roomCrops,
-            int OX, int OY, int TH)
+            int OX, int OY)
         {
             foreach (var kv in worldPos)
             {
@@ -789,13 +790,38 @@ namespace SilksongCollectibleMap
                     if (box.X1 - box.X0 > 80f || box.Y1 - box.Y0 > 80f) continue;
                     float cx0 = Clamp(box.X0, bxMin, bxMax), cy0 = Clamp(box.Y0, byMin, byMax);
                     float cx1 = Clamp(box.X1, bxMin, bxMax), cy1 = Clamp(box.Y1, byMin, byMax);
-                    if (cx1 - cx0 < 0.4f || cy1 - cy0 < 0.15f || !TouchesAir(cx0, cy0, cx1, cy1)) continue;
-                    int px0 = (int)Math.Floor((rx + cx0 - OX - tx0) * scale);
-                    int py0 = (int)Math.Floor((TH - (ry + cy1 - OY) - ty0) * scale);
-                    int px1 = (int)Math.Floor((rx + cx1 - OX - tx0) * scale);
-                    int py1 = (int)Math.Floor((TH - (ry + cy0 - OY) - ty0) * scale);
-                    FillRectRgba(rgb, pw, ph, px0, py0, px1, py1, 168, 152, 128, 175);
-                    DrawRectOutlineRgba(rgb, pw, ph, px0, py0, px1, py1, 224, 208, 180, 220, width: 1);
+                    if (cx1 - cx0 < 0.4f || cy1 - cy0 < 0.15f) continue;
+                    int px0 = Math.Max(0, (int)Math.Floor((rx + cx0 - OX - tx0) * scale));
+                    int py0 = Math.Max(0, (int)Math.Floor((TH - (ry + cy1 - OY) - ty0) * scale));
+                    int px1 = Math.Min(pw - 1, (int)Math.Floor((rx + cx1 - OX - tx0) * scale));
+                    int py1 = Math.Min(ph - 1, (int)Math.Floor((TH - (ry + cy0 - OY) - ty0) * scale));
+                    if (px0 > px1 || py0 > py1) continue;
+
+                    // Soft, translucent, air-clipped platform rendering so platforms never look like solid white walls.
+                    for (int py = py0; py <= py1; py++)
+                    {
+                        int gy = ty0 + py / scale;
+                        if (gy < 0 || gy >= TH) continue;
+                        int lyRoom = (TH - 1 - gy) + OY - ry;
+                        if (lyRoom < 0 || lyRoom >= r.TmH) continue;
+                        int roomRowOff = lyRoom * r.TmW;
+                        int gRowOff = gy * TW;
+                        int dstRowOff = py * pw;
+                        bool isTopEdge = py == py0;
+                        for (int px = px0; px <= px1; px++)
+                        {
+                            int gx = tx0 + px / scale;
+                            if (gx < 0 || gx >= TW) continue;
+                            if (zoneGrid[gRowOff + gx] == 0) continue;
+                            int lxRoom = gx + OX - rx;
+                            if (lxRoom < 0 || lxRoom >= r.TmW || r.AirGrid[roomRowOff + lxRoom] == 0) continue;
+                            int dst = (dstRowOff + px) * 3;
+                            if (isTopEdge)
+                                BlendPixel(rgb, dst, 186, 178, 164, 120);
+                            else
+                                BlendPixel(rgb, dst, 142, 134, 122, 86);
+                        }
+                    }
                 }
 
                 foreach (var box in r.Hazards)

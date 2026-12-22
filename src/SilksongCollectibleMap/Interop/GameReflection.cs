@@ -156,6 +156,24 @@ namespace SilksongCollectibleMap
             null,
             new[] { typeof(float) },
             null);
+        internal static readonly MethodInfo? HeroStartAnimationControl = typeof(HeroController).GetMethod(
+            "StartAnimationControl",
+            AnyInstance,
+            null,
+            Type.EmptyTypes,
+            null);
+        internal static readonly MethodInfo? HeroAffectedByGravity = typeof(HeroController).GetMethod(
+            "AffectedByGravity",
+            AnyInstance,
+            null,
+            new[] { typeof(bool) },
+            null);
+        internal static readonly MethodInfo? HeroRegainControl = typeof(HeroController).GetMethod(
+            "RegainControl",
+            AnyInstance,
+            null,
+            Type.EmptyTypes,
+            null);
         // Optional post-1.0.30000 HeroControllerStates fields (absent in Silksong.GameLibs 1.2.0-silksong1.0.30000).
         internal static readonly FieldInfo? HeroStateIsHarpoonDashing = typeof(HeroControllerStates).GetField("isHarpoonDashing", AnyInstance);
         internal static readonly FieldInfo? HeroStateIsCaptured = typeof(HeroControllerStates).GetField("isCaptured", AnyInstance);
@@ -169,16 +187,28 @@ namespace SilksongCollectibleMap
         internal static readonly FieldInfo? GeoRockHitsInt = typeof(GeoRock).GetField("hitsInt", AnyInstance);
         internal static readonly PropertyInfo? RosaryCacheIsCompleted = typeof(RosaryCache).GetProperty("IsCompleted", AnyInstance);
         internal static readonly PropertyInfo? RosaryCacheState = typeof(RosaryCache).GetProperty("State", AnyInstance);
+        internal static readonly PropertyInfo? RosaryCacheHitCount = typeof(RosaryCache).GetProperty("HitCount", AnyInstance);
         internal static readonly FieldInfo? RosaryCachePersistent = typeof(RosaryCache).GetField("persistent", AnyInstance);
         internal static readonly FieldInfo? BreakableHolderHitsLeft = typeof(BreakableHolder).GetField("hitsLeft", AnyInstance);
         internal static readonly FieldInfo? BreakableHolderIsBroken = typeof(BreakableHolder).GetField("isBroken", AnyInstance);
         internal static readonly FieldInfo? BreakableHolderPersistent = typeof(BreakableHolder).GetField("persistent", AnyInstance);
+        internal static readonly FieldInfo? BreakableIsBroken = typeof(Breakable).GetField("isBroken", AnyInstance);
+        internal static readonly FieldInfo? BreakableWasAlreadyBroken = typeof(Breakable).GetField("wasAlreadyBroken", AnyInstance);
+        internal static readonly FieldInfo? BreakablePersistent = typeof(Breakable).GetField("persistent", AnyInstance);
         internal static readonly FieldInfo? CollectablePickupActivatedSave = typeof(CollectableItemPickup).GetField("activatedSave", AnyInstance);
         internal static readonly FieldInfo? CollectablePickupActivatedRead = typeof(CollectableItemPickup).GetField("activatedRead", AnyInstance);
         internal static readonly FieldInfo? CollectablePickupPersistent = typeof(CollectableItemPickup).GetField("persistent", AnyInstance);
         internal static readonly FieldInfo? CurrencyObjActivated = typeof(CurrencyObjectBase).GetField("activated", AnyInstance);
         internal static readonly FieldInfo? CurrencyObjIsBroken = typeof(CurrencyObjectBase).GetField("isBroken", AnyInstance);
         internal static readonly FieldInfo? CurrencyObjPersistent = typeof(CurrencyObjectBase).GetField("persistent", AnyInstance);
+
+        // --- Instant-refresh hook targets (#14) ---
+        internal static readonly MethodInfo? RosaryCacheHit = typeof(RosaryCache).GetMethod("Hit", AnyInstance);
+        internal static readonly MethodInfo? CurrencyObjDoCollect = typeof(CurrencyObjectBase).GetMethod("DoCollect", AnyInstance);
+        internal static readonly MethodInfo? CollectablePickupDoAction = typeof(CollectableItemPickup).GetMethod("DoPickupAction", AnyInstance);
+        internal static readonly MethodInfo? BreakableHolderHit = typeof(BreakableHolder).GetMethod("Hit", AnyInstance);
+        internal static readonly MethodInfo? BreakableBreak = typeof(Breakable).GetMethod("Break", AnyInstance, null, new[] { typeof(float), typeof(float), typeof(float) }, null);
+        internal static readonly MethodInfo? BreakableBreakSelf = typeof(Breakable).GetMethod("BreakSelf", AnyInstance, null, Type.EmptyTypes, null);
 
         internal static void ValidateAndLog(ManualLogSource? log)
         {
@@ -263,21 +293,34 @@ namespace SilksongCollectibleMap
                 ("MapPin.parentScene", MapPinParentScene, false),
                 ("HeroController.acceptingInput", HeroAcceptingInput, false),
                 ("HeroController.StartInvulnerable(float)", HeroStartInvulnerable, false),
+                ("HeroController.StartAnimationControl()", HeroStartAnimationControl, false),
+                ("HeroController.AffectedByGravity(bool)", HeroAffectedByGravity, false),
+                ("HeroController.RegainControl()", HeroRegainControl, false),
                 ("HeroControllerStates.isHarpoonDashing", HeroStateIsHarpoonDashing, false),
                 ("HeroControllerStates.isCaptured", HeroStateIsCaptured, false),
                 ("GeoRock.hitsInt", GeoRockHitsInt, false),
                 ("RosaryCache.IsCompleted", RosaryCacheIsCompleted, false),
                 ("RosaryCache.State", RosaryCacheState, false),
+                ("RosaryCache.HitCount", RosaryCacheHitCount, false),
                 ("RosaryCache.persistent", RosaryCachePersistent, false),
                 ("BreakableHolder.hitsLeft", BreakableHolderHitsLeft, false),
                 ("BreakableHolder.isBroken", BreakableHolderIsBroken, false),
                 ("BreakableHolder.persistent", BreakableHolderPersistent, false),
+                ("Breakable.isBroken", BreakableIsBroken, false),
+                ("Breakable.wasAlreadyBroken", BreakableWasAlreadyBroken, false),
+                ("Breakable.persistent", BreakablePersistent, false),
                 ("CollectableItemPickup.activatedSave", CollectablePickupActivatedSave, false),
                 ("CollectableItemPickup.activatedRead", CollectablePickupActivatedRead, false),
                 ("CollectableItemPickup.persistent", CollectablePickupPersistent, false),
                 ("CurrencyObjectBase.activated", CurrencyObjActivated, false),
                 ("CurrencyObjectBase.isBroken", CurrencyObjIsBroken, false),
                 ("CurrencyObjectBase.persistent", CurrencyObjPersistent, false),
+                ("RosaryCache.Hit", RosaryCacheHit, false),
+                ("CurrencyObjectBase.DoCollect", CurrencyObjDoCollect, false),
+                ("CollectableItemPickup.DoPickupAction", CollectablePickupDoAction, false),
+                ("BreakableHolder.Hit", BreakableHolderHit, false),
+                ("Breakable.Break", BreakableBreak, false),
+                ("Breakable.BreakSelf", BreakableBreakSelf, false),
             };
 
             var missingRequired = new List<string>();

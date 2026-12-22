@@ -19,7 +19,9 @@ namespace SilksongCollectibleMap
     /// </summary>
     internal static partial class TerrainCacheBuilder
     {
-        public const int CurrentSchemaVersion = 12;
+        private static readonly int[] ProgressMilestones = { 25, 50, 75, 100 };
+
+        public const int CurrentSchemaVersion = 13;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>
@@ -126,8 +128,16 @@ namespace SilksongCollectibleMap
                         int done = Interlocked.Increment(ref doneCount);
                         if (done % 25 == 0 || done == totalBundles)
                             reportProgress?.Invoke($"解析场景资源 ({done}/{totalBundles})...");
-                        if (done % 200 == 0)
-                            logInfo?.Invoke($"[真实地形重建] 场景解析进度: {done}/{totalBundles} ({sw.Elapsed.TotalSeconds:F1}s)");
+                        if (totalBundles > 0)
+                        {
+                            int prevPct = ((done - 1) * 100) / totalBundles;
+                            int curPct = (done * 100) / totalBundles;
+                            foreach (int mark in ProgressMilestones)
+                            {
+                                if (prevPct < mark && curPct >= mark)
+                                    logInfo?.Invoke($"[真实地形重建] 场景解析里程碑: {mark}% ({done}/{totalBundles}, {sw.Elapsed.TotalSeconds:F1}s)");
+                            }
+                        }
                         return localAm;
                     },
                     localAm => SafeUnload(localAm));
@@ -648,6 +658,8 @@ namespace SilksongCollectibleMap
 
                 var zoneAirPts = new Dictionary<string, List<(double x, double y, int w)>>(StringComparer.Ordinal);
                 int totalBenches = 0;
+                int totalKeptPlatforms = 0, totalRemovedWallPatches = 0;
+                int bwTotal = 0, bwTracked = 0, gateTotal = 0, gateTracked = 0;
 
                 for (int rid = 0; rid < orderedRooms.Count; rid++)
                 {
@@ -760,6 +772,47 @@ namespace SilksongCollectibleMap
                         }
                     }
 
+                    totalKeptPlatforms += r.Platforms?.Count ?? 0;
+                    totalRemovedWallPatches += r.RemovedWallPatches;
+                    var barriersOut = new List<DynamicBarrierRecord>();
+                    if (r.Barriers != null && r.Barriers.Count > 0)
+                    {
+                        bool hasCropBar = roomCrops.TryGetValue(sc, out var bcr);
+                        float bxMin = hasCropBar ? bcr.X0 : 0f;
+                        float byMin = hasCropBar ? bcr.Y0 : 0f;
+                        float bxMax = hasCropBar ? bcr.X1 : r.TmW;
+                        float byMax = hasCropBar ? bcr.Y1 : r.TmH;
+                        foreach (var br in r.Barriers)
+                        {
+                            float cx0 = Clamp(br.Box.X0, bxMin, bxMax);
+                            float cy0 = Clamp(br.Box.Y0, byMin, byMax);
+                            float cx1 = Clamp(br.Box.X1, bxMin, bxMax);
+                            float cy1 = Clamp(br.Box.Y1, byMin, byMax);
+                            if (cx1 - cx0 < 0.2f || cy1 - cy0 < 0.2f) continue;
+
+                            float bmx0 = Round2(pos.x + cx0 - OX);
+                            float bmx1 = Round2(pos.x + cx1 - OX);
+                            float bmy0 = Round2(TH - (pos.y + cy1 - OY));
+                            float bmy1 = Round2(TH - (pos.y + cy0 - OY));
+
+                            bool isBw = string.Equals(br.Kind, "breakable", StringComparison.Ordinal);
+                            if (isBw) { bwTotal++; if (br.Tracked) bwTracked++; }
+                            else { gateTotal++; if (br.Tracked) gateTracked++; }
+
+                            barriersOut.Add(new DynamicBarrierRecord
+                            {
+                                Kind = br.Kind,
+                                Mx0 = bmx0,
+                                My0 = bmy0,
+                                Mx1 = bmx1,
+                                My1 = bmy1,
+                                Tracked = br.Tracked,
+                                Track = br.Track,
+                                Conds = (br.Conds != null && br.Conds.Count > 0) ? br.Conds : null,
+                            });
+                        }
+                    }
+
                     indexObj.Rooms.Add(new RoomRecord
                     {
                         Id = rid,
@@ -780,6 +833,7 @@ namespace SilksongCollectibleMap
                         Benches = benchesOut,
                         Transitions = transOut,
                         Facilities = facilitiesOut,
+                        Barriers = barriersOut.Count > 0 ? barriersOut : null,
                     });
                 }
 
@@ -867,6 +921,7 @@ namespace SilksongCollectibleMap
                 sw.Stop();
                 string skippedNote = skippedEmptyTiles > 0 ? $", 剔除空块={skippedEmptyTiles}" : "";
                 logInfo?.Invoke($"[真实地形重建] 完成！画布={TW}x{TH} ({scale}x, {tileRecords.Count}块, 单块<={MaxTilePixelSize}px{skippedNote}), 房间={indexObj.Rooms.Count}, 长椅={totalBenches}, 收集物={indexObj.Items.Count}, 耗时={sw.Elapsed.TotalSeconds:F1}s");
+                logInfo?.Invoke($"[真实地形重建] 碰撞体分流：保留平台={totalKeptPlatforms}, 剔除补墙/防滑/战斗闸={totalRemovedWallPatches}; 可破坏墙动态追踪={bwTracked}/{bwTotal}, 机关门/铁闸动态追踪={gateTracked}/{gateTotal}");
 
                 return new BuildResult
                 {

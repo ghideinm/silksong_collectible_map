@@ -43,6 +43,7 @@ namespace SilksongCollectibleMap
         private GeoRock[] _liveGeoRocks = Array.Empty<GeoRock>();
         private RosaryCache[] _liveRosaryCaches = Array.Empty<RosaryCache>();
         private BreakableHolder[] _liveBreakableHolders = Array.Empty<BreakableHolder>();
+        private Breakable[] _liveBreakables = Array.Empty<Breakable>();
         private CollectableItemPickup[] _liveItemPickups = Array.Empty<CollectableItemPickup>();
         private CurrencyObjectBase[] _liveCurrencyObjs = Array.Empty<CurrencyObjectBase>();
         private PersistentBoolItem[] _livePersistentBools = Array.Empty<PersistentBoolItem>();
@@ -118,6 +119,7 @@ namespace SilksongCollectibleMap
         // Cached visible pins, unexplored exits, and room transition connectors
         public List<MapPinTarget> VisiblePins { get; } = new List<MapPinTarget>(256);
         public List<UnexploredExitMarker> UnexploredExits { get; } = new List<UnexploredExitMarker>(64);
+        public List<DynamicBarrierMarker> VisibleBarriers { get; } = new List<DynamicBarrierMarker>(256);
         public List<RoomConnectorEdge> RoomConnectors { get; } = new List<RoomConnectorEdge>(128);
         public int PinsVersion { get; private set; }
 
@@ -464,10 +466,18 @@ namespace SilksongCollectibleMap
                 string catLabel = MapLocale.CategoryName(isChineseUi, it.Cat);
                 string displayName = ResolveLocalizedItemName(it, isChineseUi);
 
+                int subCollected = 0, subTotal = 0;
+                if (it.Track != null && string.Equals(it.Track.Kind, "pBoolAll", StringComparison.Ordinal) && it.Track.Ids != null)
+                {
+                    CountMultiBoolProgress(it.Track.Ids, it.Track.Scene ?? it.SceneLower, _pBoolSnap, out subCollected, out subTotal);
+                }
+
                 VisiblePins.Add(new MapPinTarget
                 {
                     IsBench = false,
                     IsCollected = collected,
+                    CollectedSubCount = subCollected,
+                    TotalSubCount = subTotal,
                     HasPrecomputedSafeSpot = true,
                     Key = it.PreviewKey ?? PreviewCaptureService.MakeKey(it.RawScene, false, string.IsNullOrEmpty(it.Go) ? it.Name : it.Go, it.Lx, it.Ly),
                     RawScene = it.RawScene,
@@ -498,6 +508,42 @@ namespace SilksongCollectibleMap
             {
                 AppendNativePoiPins(gameMap, pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
                 AppendPlayerCustomMarkers(gameMap, pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
+            }
+
+            // Build dynamic breakable wall & gate indicators (hide broken/opened barriers in real time)
+            VisibleBarriers.Clear();
+            for (int i = 0; i < rCount; i++)
+            {
+                var r = rooms[i];
+                if (r.Barriers == null || r.Barriers.Count == 0) continue;
+                bool showRoom = revealAllTerrain || RoomHasZoneMap[i] || RoomVisited[i];
+                if (!showRoom) continue;
+
+                float fogAlpha = RoomFogTier[i] switch
+                {
+                    FogMaskCodec.TierBright => 1f,
+                    FogMaskCodec.TierUnvisitedRoom => Mathf.Clamp01(unvisitedRoomOpacity),
+                    _ => Mathf.Clamp01(unmappedZoneOpacity),
+                };
+                if (fogAlpha <= 0.02f) continue;
+
+                for (int bi = 0; bi < r.Barriers.Count; bi++)
+                {
+                    var br = r.Barriers[bi];
+                    if (IsBarrierCleared(br, tr => IsTrackSatisfied(tr, pd), cs => EvaluateConditions(cs, pd)))
+                        continue;
+
+                    VisibleBarriers.Add(new DynamicBarrierMarker
+                    {
+                        Mx0 = br.Mx0,
+                        My0 = br.My0,
+                        Mx1 = br.Mx1,
+                        My1 = br.My1,
+                        IsBreakable = string.Equals(br.Kind, "breakable", StringComparison.Ordinal),
+                        IsTracked = br.Tracked,
+                        FogAlpha = fogAlpha,
+                    });
+                }
             }
 
             // Build Unexplored Exits (strictly frontier doors of ACTUALLY VISITED rooms!) & Room Connectors

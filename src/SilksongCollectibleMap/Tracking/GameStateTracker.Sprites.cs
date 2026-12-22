@@ -7,8 +7,10 @@ namespace SilksongCollectibleMap
 {
     public sealed partial class GameStateTracker
     {
-        private Sprite RegisterOwnedSprite(Texture2D tex, Sprite sprite)
+        private Sprite RegisterOwnedSprite(Texture2D tex, Sprite sprite, string baseName)
         {
+            tex.name = baseName + "Tex";
+            sprite.name = baseName + "Sprite";
             _ownedTextures.Add(tex);
             _ownedSprites.Add(sprite);
             return sprite;
@@ -17,19 +19,19 @@ namespace SilksongCollectibleMap
 
         private void BuildFallbackSprites()
         {
-            _fallbackSprites["core"] = CreateDiamondSprite(new Color(1.00f, 0.37f, 0.49f, 1f), new Color(0.22f, 0.04f, 0.08f, 1f));
-            _fallbackSprites["relic"] = CreateHexSprite(new Color(0.73f, 0.51f, 1.00f, 1f), new Color(0.16f, 0.06f, 0.30f, 1f));
-            _fallbackSprites["flea"] = CreateRingCircleSprite(new Color(0.29f, 0.91f, 0.60f, 1f), new Color(0.92f, 1.00f, 0.96f, 1f), new Color(0.04f, 0.24f, 0.14f, 1f));
-            _fallbackSprites["rosary"] = CreateRingCircleSprite(new Color(1.00f, 0.58f, 0.26f, 1f), new Color(1.00f, 0.86f, 0.72f, 1f), new Color(0.28f, 0.10f, 0.02f, 1f));
-            _fallbackSprites["shards"] = CreateDiamondSprite(new Color(0.37f, 0.77f, 1.00f, 1f), new Color(0.06f, 0.18f, 0.28f, 1f));
-            _fallbackSprites["quest"] = CreateDiamondSprite(new Color(1.00f, 0.88f, 0.44f, 1f), new Color(0.28f, 0.16f, 0.04f, 1f));
-            _fallbackSprites["poi"] = CreateRingCircleSprite(new Color(0.76f, 0.88f, 1.00f, 1f), new Color(0.96f, 0.98f, 1.00f, 1f), new Color(0.10f, 0.18f, 0.28f, 1f));
-            _fallbackSprites["marker"] = CreateDiamondSprite(new Color(0.95f, 0.78f, 0.42f, 1f), new Color(0.24f, 0.14f, 0.04f, 1f));
+            _fallbackSprites["core"] = CreateDiamondSprite(new Color(1.00f, 0.37f, 0.49f, 1f), new Color(0.22f, 0.04f, 0.08f, 1f), "SCM_Fallback_Core");
+            _fallbackSprites["relic"] = CreateHexSprite(new Color(0.73f, 0.51f, 1.00f, 1f), new Color(0.16f, 0.06f, 0.30f, 1f), "SCM_Fallback_Relic");
+            _fallbackSprites["flea"] = CreateRingCircleSprite(new Color(0.29f, 0.91f, 0.60f, 1f), new Color(0.92f, 1.00f, 0.96f, 1f), new Color(0.04f, 0.24f, 0.14f, 1f), "SCM_Fallback_Flea");
+            _fallbackSprites["rosary"] = CreateRingCircleSprite(new Color(1.00f, 0.58f, 0.26f, 1f), new Color(1.00f, 0.86f, 0.72f, 1f), new Color(0.28f, 0.10f, 0.02f, 1f), "SCM_Fallback_Rosary");
+            _fallbackSprites["shards"] = CreateDiamondSprite(new Color(0.37f, 0.77f, 1.00f, 1f), new Color(0.06f, 0.18f, 0.28f, 1f), "SCM_Fallback_Shards");
+            _fallbackSprites["quest"] = CreateDiamondSprite(new Color(1.00f, 0.88f, 0.44f, 1f), new Color(0.28f, 0.16f, 0.04f, 1f), "SCM_Fallback_Quest");
+            _fallbackSprites["poi"] = CreateRingCircleSprite(new Color(0.76f, 0.88f, 1.00f, 1f), new Color(0.96f, 0.98f, 1.00f, 1f), new Color(0.10f, 0.18f, 0.28f, 1f), "SCM_Fallback_Poi");
+            _fallbackSprites["marker"] = CreateDiamondSprite(new Color(0.95f, 0.78f, 0.42f, 1f), new Color(0.24f, 0.14f, 0.04f, 1f), "SCM_Fallback_Marker");
 
-            BenchSprite = CreateRingCircleSprite(new Color(1.00f, 0.82f, 0.28f, 1f), new Color(1.00f, 0.96f, 0.82f, 1f), new Color(0.22f, 0.14f, 0.03f, 1f));
+            BenchSprite = CreateRingCircleSprite(new Color(1.00f, 0.82f, 0.28f, 1f), new Color(1.00f, 0.96f, 0.82f, 1f), new Color(0.22f, 0.14f, 0.03f, 1f), "SCM_Fallback_Bench");
             _fallbackHornetSprite = CreateHornetMaskSprite();
             HornetSprite = _fallbackHornetSprite;
-            CocoonSprite = CreateRingCircleSprite(new Color(0.95f, 0.96f, 1.00f, 1f), new Color(0.75f, 0.88f, 1.00f, 1f), new Color(0.10f, 0.14f, 0.24f, 1f));
+            CocoonSprite = CreateRingCircleSprite(new Color(0.95f, 0.96f, 1.00f, 1f), new Color(0.75f, 0.88f, 1.00f, 1f), new Color(0.10f, 0.14f, 0.24f, 1f), "SCM_Fallback_Cocoon");
         }
 
         public void TryLoadNativeSprites(GameMap gameMap)
@@ -404,7 +406,7 @@ namespace SilksongCollectibleMap
             outTex.Apply(false, true);
             UnityEngine.Object.Destroy(rawTex);
 
-            return RegisterOwnedSprite(outTex, Sprite.Create(outTex, new Rect(0, 0, outW, outH), new Vector2(0.5f, 0.5f), 100f));
+            return RegisterOwnedSprite(outTex, Sprite.Create(outTex, new Rect(0, 0, outW, outH), new Vector2(0.5f, 0.5f), 100f), "SCM_Tk2dHornet");
         }
 
         public Sprite GetCategoryIconSprite(string cat)
@@ -501,10 +503,10 @@ namespace SilksongCollectibleMap
                     }
                 }
             tex.Apply();
-            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f), "SCM_Fallback_Hornet");
         }
 
-        private Sprite CreateDiamondSprite(Color fill, Color border)
+        private Sprite CreateDiamondSprite(Color fill, Color border, string baseName)
         {
             const int S = 32;
             var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
@@ -518,10 +520,10 @@ namespace SilksongCollectibleMap
                     else tex.SetPixel(x, y, Color.clear);
                 }
             tex.Apply();
-            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f), baseName);
         }
 
-        private Sprite CreateHexSprite(Color fill, Color border)
+        private Sprite CreateHexSprite(Color fill, Color border, string baseName)
         {
             const int S = 32;
             var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
@@ -536,10 +538,10 @@ namespace SilksongCollectibleMap
                     else tex.SetPixel(x, y, Color.clear);
                 }
             tex.Apply();
-            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f), baseName);
         }
 
-        private Sprite CreateRingCircleSprite(Color fill, Color center, Color border)
+        private Sprite CreateRingCircleSprite(Color fill, Color center, Color border, string baseName)
         {
             const int S = 32;
             var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
@@ -555,7 +557,7 @@ namespace SilksongCollectibleMap
                     else tex.SetPixel(x, y, Color.clear);
                 }
             tex.Apply();
-            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f));
+            return RegisterOwnedSprite(tex, Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f), baseName);
         }
     }
 }

@@ -24,7 +24,7 @@ namespace SilksongCollectibleMap
                 }
             }
             ringTex.Apply();
-            _ringSprite = RegisterSprite(ringTex);
+            _ringSprite = RegisterSprite(ringTex, "SCM_Ring");
 
             // 2. Soft 32x32 radial glow disc for silk breadcrumbs & high-value pulse halo
             var discTex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
@@ -38,7 +38,7 @@ namespace SilksongCollectibleMap
                 }
             }
             discTex.Apply();
-            _glowDiscSprite = RegisterSprite(discTex);
+            _glowDiscSprite = RegisterSprite(discTex, "SCM_GlowDisc");
 
             // 3. Crisp 24x24 emerald checkmark badge for collected items
             const int C = 24;
@@ -63,7 +63,7 @@ namespace SilksongCollectibleMap
                 }
             }
             chkTex.Apply();
-            _checkBadgeSprite = RegisterSprite(chkTex);
+            _checkBadgeSprite = RegisterSprite(chkTex, "SCM_CheckBadge");
 
             // 4. Crisp 24x24 diamond for unexplored exits & waypoint beacon
             var diaTex = new Texture2D(C, C, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
@@ -78,7 +78,7 @@ namespace SilksongCollectibleMap
                 }
             }
             diaTex.Apply();
-            _diamondSprite = RegisterSprite(diaTex);
+            _diamondSprite = RegisterSprite(diaTex, "SCM_Diamond");
 
             // 5. Crisp 24x24 upward-pointing compass arrow (rotated at runtime toward waypoint)
             var arrTex = new Texture2D(C, C, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
@@ -94,7 +94,7 @@ namespace SilksongCollectibleMap
                 }
             }
             arrTex.Apply();
-            _arrowSprite = RegisterSprite(arrTex);
+            _arrowSprite = RegisterSprite(arrTex, "SCM_Arrow");
 
             // 6. Soft 64x64 radial screen-edge vignette for gentle silk teleport arrival flash
             const int V = 64;
@@ -115,7 +115,7 @@ namespace SilksongCollectibleMap
                 }
             }
             vigTex.Apply();
-            _vignetteFlashSprite = RegisterSprite(vigTex);
+            _vignetteFlashSprite = RegisterSprite(vigTex, "SCM_VignetteFlash");
         }
 
         private static float DistToSegment(float px, float py, float ax, float ay, float bx, float by)
@@ -221,6 +221,10 @@ namespace SilksongCollectibleMap
                 StretchFull(w.ConnectorsLayer);
             }
 
+            var barGo = CreateUiChild(vpGo.transform, "BarriersLayer");
+            w.BarriersLayer = barGo.GetComponent<RectTransform>();
+            StretchFull(w.BarriersLayer);
+
             var trailGo = CreateUiChild(vpGo.transform, "TrailLayer");
             w.TrailLayer = trailGo.GetComponent<RectTransform>();
             StretchFull(w.TrailLayer);
@@ -247,17 +251,17 @@ namespace SilksongCollectibleMap
             w.HoverRing.Root.SetActive(false);
 
             w.WaypointRing = CreateSpriteImage(w.PinsLayer, "WaypointRing");
-            w.WaypointRing.sprite = _ringSprite;
+            SafeSetSprite(w.WaypointRing, _ringSprite, "WaypointRing");
             w.WaypointRing.gameObject.SetActive(false);
 
             w.WaypointImage = CreateSpriteImage(w.PinsLayer, "WaypointBeacon");
-            w.WaypointImage.sprite = _diamondSprite;
+            SafeSetSprite(w.WaypointImage, _diamondSprite, "WaypointBeacon");
             w.WaypointImage.gameObject.SetActive(false);
 
             if (withWaypointArrow)
             {
                 w.WaypointArrow = CreateSpriteImage(w.PinsLayer, "WaypointArrow");
-                w.WaypointArrow.sprite = _arrowSprite;
+                SafeSetSprite(w.WaypointArrow, _arrowSprite, "WaypointArrow");
                 w.WaypointArrow.gameObject.SetActive(false);
             }
 

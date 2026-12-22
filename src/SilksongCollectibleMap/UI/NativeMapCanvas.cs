@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using BepInEx.Logging;
 using Coffee.UISoftMask;
 using TeamCherry.NestedFadeGroup;
 using UnityEngine;
@@ -202,6 +203,8 @@ namespace SilksongCollectibleMap
             public readonly List<SoftMaskable> TileMaskables = new List<SoftMaskable>();
             public RectTransform ConnectorsLayer;
             public readonly List<ImageSlot> ConnectorPool = new List<ImageSlot>();
+            public RectTransform BarriersLayer;
+            public readonly List<ImageSlot> BarrierPool = new List<ImageSlot>();
             public RectTransform TrailLayer;
             public readonly List<ImageSlot> TrailPool = new List<ImageSlot>();
             public RectTransform ExitsLayer;
@@ -229,6 +232,8 @@ namespace SilksongCollectibleMap
         }
 
         private readonly GameObject _rootGo;
+        private readonly ManualLogSource _log;
+        private readonly HashSet<string> _loggedSpriteErrSignatures = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<Texture2D> _ownedTextures = new List<Texture2D>();
         private readonly List<Sprite> _ownedSprites = new List<Sprite>();
         private Sprite _ringSprite;
@@ -305,9 +310,10 @@ namespace SilksongCollectibleMap
 
         public RectTransform FullViewportRect => _fullViewport?.ViewportRect;
 
-        public NativeMapCanvas(Font initialFont)
+        public NativeMapCanvas(Font initialFont, ManualLogSource log = null)
         {
             _font = initialFont;
+            _log = log;
             _rootGo = new GameObject("SCM_NativeMapRoot");
             UnityEngine.Object.DontDestroyOnLoad(_rootGo);
             _rootGo.layer = UiLayer;
@@ -317,6 +323,30 @@ namespace SilksongCollectibleMap
             BuildQuickMapCanvas();
             BuildMinimapCanvas();
             HideAll();
+        }
+
+        /// <summary>
+        /// Assigns Image.sprite while isolating exceptions thrown by third-party Harmony Postfixes
+        /// on Image.set_sprite (e.g., CustomizerT2DOnly.TrySwap). Unity applies the sprite before
+        /// Postfixes execute, so swallowing and logging once per signature keeps the map UI healthy.
+        /// </summary>
+        private void SafeSetSprite(Image img, Sprite sprite, string context)
+        {
+            if (img == null || img.sprite == sprite)
+                return;
+
+            try
+            {
+                img.sprite = sprite;
+            }
+            catch (Exception ex)
+            {
+                string sig = SpriteAssignGuard.FormatExceptionSignature(ex, context);
+                if (SpriteAssignGuard.ShouldLogSignature(_loggedSpriteErrSignatures, sig))
+                {
+                    _log?.LogWarning($"[真实地形地图] 设置 UI 贴图时捕获第三方补丁异常（已隔离，同类异常仅记录一次）[{context}]: {ex}");
+                }
+            }
         }
 
         public void SetFont(Font font)
@@ -374,9 +404,11 @@ namespace SilksongCollectibleMap
         // PROCEDURAL CRISP UI SPRITES (RINGS, GLOW, CHECKMARK, DIAMOND, COMPASS ARROW)
         // =========================================================================
 
-        private Sprite RegisterSprite(Texture2D tex)
+        private Sprite RegisterSprite(Texture2D tex, string baseName)
         {
+            tex.name = baseName + "Tex";
             var sp = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
+            sp.name = baseName + "Sprite";
             _ownedTextures.Add(tex);
             _ownedSprites.Add(sp);
             return sp;
@@ -548,7 +580,41 @@ namespace SilksongCollectibleMap
             return true;
         }
 
-        private static void UpdateRoomConnectors(TerrainViewportWidget w, GameStateTracker tracker, bool show, float camX, float camY, float effZoom, float s)
+        private void UpdateDynamicBarriers(TerrainViewportWidget w, GameStateTracker tracker, float camX, float camY, float effZoom, float s, float alpha)
+        {
+            if (w.BarriersLayer == null) return;
+            int used = 0;
+            var barriers = tracker != null ? tracker.VisibleBarriers : null;
+            if (barriers != null && barriers.Count > 0)
+            {
+                Vector2 vp = w.ViewportRect.sizeDelta;
+                float cullX = vp.x * 0.5f + 40f * s;
+                float cullY = vp.y * 0.5f + 40f * s;
+                float minThick = Mathf.Max(2f, 2.2f * s);
+                for (int i = 0; i < barriers.Count; i++)
+                {
+                    var br = barriers[i];
+                    float vx = ((br.Mx0 + br.Mx1) * 0.5f - camX) * effZoom;
+                    float vy = (camY - (br.My0 + br.My1) * 0.5f) * effZoom;
+                    float bw = Mathf.Max(minThick, Mathf.Abs(br.Mx1 - br.Mx0) * effZoom);
+                    float bh = Mathf.Max(minThick, Mathf.Abs(br.My1 - br.My0) * effZoom);
+                    if (Mathf.Abs(vx) - bw * 0.5f > cullX || Mathf.Abs(vy) - bh * 0.5f > cullY)
+                        continue;
+
+                    float a = alpha * br.FogAlpha;
+                    Color col = br.IsBreakable
+                        ? new Color(0.92f, 0.68f, 0.38f, (br.IsTracked ? 0.52f : 0.30f) * a)
+                        : new Color(0.68f, 0.78f, 0.90f, (br.IsTracked ? 0.48f : 0.26f) * a);
+
+                    var slot = AcquireImageSlot(w.BarrierPool, w.BarriersLayer, "Bar", used++, null);
+                    SetRectIfChanged(slot.Rect, new Vector2(vx, vy), new Vector2(bw, bh));
+                    SetColorIfChanged(slot.Img, col);
+                }
+            }
+            HideUnusedImages(w.BarrierPool, used);
+        }
+
+        private void UpdateRoomConnectors(TerrainViewportWidget w, GameStateTracker tracker, bool show, float camX, float camY, float effZoom, float s)
         {
             if (w.ConnectorsLayer == null) return;
             int used = 0;
@@ -712,14 +778,14 @@ namespace SilksongCollectibleMap
 
                 var haloGo = CreateUiChild(root.transform, "Halo");
                 var halo = haloGo.AddComponent<Image>();
-                halo.sprite = _glowDiscSprite;
+                SafeSetSprite(halo, _glowDiscSprite, "PinHalo");
                 halo.color = new Color(0.02f, 0.02f, 0.03f, 0.55f);
                 halo.raycastTarget = false;
                 StretchFull(halo.rectTransform);
 
                 var ringGo = CreateUiChild(root.transform, "Ring");
                 var ring = ringGo.AddComponent<Image>();
-                ring.sprite = _ringSprite;
+                SafeSetSprite(ring, _ringSprite, "PinRing");
                 ring.raycastTarget = false;
                 ring.gameObject.SetActive(false);
 
@@ -728,7 +794,7 @@ namespace SilksongCollectibleMap
 
                 var chkGo = CreateUiChild(root.transform, "CheckBadge");
                 var chk = chkGo.AddComponent<Image>();
-                chk.sprite = _checkBadgeSprite;
+                SafeSetSprite(chk, _checkBadgeSprite, "PinCheckBadge");
                 chk.raycastTarget = false;
                 chk.gameObject.SetActive(false);
 
@@ -747,14 +813,14 @@ namespace SilksongCollectibleMap
             }
         }
 
-        private static ImageSlot AcquireImageSlot(List<ImageSlot> pool, Transform parent, string prefix, int index, Sprite sprite)
+        private ImageSlot AcquireImageSlot(List<ImageSlot> pool, Transform parent, string prefix, int index, Sprite sprite)
         {
             while (pool.Count <= index)
             {
                 var go = CreateUiChild(parent, $"{prefix}_{pool.Count}");
                 var img = go.AddComponent<Image>();
                 img.raycastTarget = false;
-                if (sprite != null) img.sprite = sprite;
+                if (sprite != null) SafeSetSprite(img, sprite, prefix);
                 pool.Add(new ImageSlot { Root = go, Rect = go.GetComponent<RectTransform>(), Img = img });
             }
             var slot = pool[index];
@@ -801,13 +867,13 @@ namespace SilksongCollectibleMap
 
                 var bgGo = CreateUiChild(root.transform, "Bg");
                 var bg = bgGo.AddComponent<Image>();
-                bg.sprite = _glowDiscSprite;
+                SafeSetSprite(bg, _glowDiscSprite, "EdgeIndBg");
                 bg.color = new Color(0.02f, 0.03f, 0.05f, 0.82f);
                 bg.raycastTarget = false;
 
                 var icon = CreateSpriteImage(root.transform, "Icon");
                 var arrow = CreateSpriteImage(root.transform, "Arrow");
-                arrow.sprite = _arrowSprite;
+                SafeSetSprite(arrow, _arrowSprite, "EdgeIndArrow");
 
                 w.EdgeIndicatorPool.Add(new EdgeIndicatorSlot { Root = root, Rect = rt, Bg = bg, Icon = icon, Arrow = arrow });
             }
@@ -867,7 +933,7 @@ namespace SilksongCollectibleMap
             var slot = AcquireEdgeIndicator(w, used++);
             SetRectIfChanged(slot.Rect, new Vector2(ex, ey), new Vector2(iconSz * 1.6f, iconSz * 1.6f));
             SetRectIfChanged(slot.Bg.rectTransform, Vector2.zero, new Vector2(iconSz * 1.45f, iconSz * 1.45f));
-            if (slot.Icon.sprite != iconSprite) slot.Icon.sprite = iconSprite;
+            SafeSetSprite(slot.Icon, iconSprite, "EdgeIndIcon");
             SetColorIfChanged(slot.Icon, new Color(1f, 1f, 1f, 0.96f));
             SetRectIfChanged(slot.Icon.rectTransform, Vector2.zero, new Vector2(iconSz, iconSz));
 
@@ -876,7 +942,7 @@ namespace SilksongCollectibleMap
             SetColorIfChanged(slot.Arrow, arrowTint);
         }
 
-        private static void UpdateHeroAndCocoon(TerrainViewportWidget w, GameStateTracker tracker, float camX, float camY, float effZoom, float heroSize, float alpha, bool pulseHornet)
+        private void UpdateHeroAndCocoon(TerrainViewportWidget w, GameStateTracker tracker, float camX, float camY, float effZoom, float heroSize, float alpha, bool pulseHornet)
         {
             Vector2 vp = w.ViewportRect.sizeDelta;
             float halfW = vp.x * 0.5f + heroSize;
@@ -891,7 +957,7 @@ namespace SilksongCollectibleMap
                 if (vis)
                 {
                     float cs = heroSize * 1.35f;
-                    if (w.CocoonImage.sprite != tracker.CocoonSprite) w.CocoonImage.sprite = tracker.CocoonSprite;
+                    SafeSetSprite(w.CocoonImage, tracker.CocoonSprite, "Cocoon");
                     SetColorIfChanged(w.CocoonImage, new Color(1f, 1f, 1f, alpha));
                     SetRectIfChanged(w.CocoonImage.rectTransform, new Vector2(vx, vy), new Vector2(cs, cs));
                 }
@@ -910,7 +976,7 @@ namespace SilksongCollectibleMap
                 if (vis)
                 {
                     float hs = pulseHornet ? heroSize * (1f + Mathf.Sin(Time.unscaledTime * 4.5f) * 0.06f) : heroSize;
-                    if (w.HornetImage.sprite != tracker.HornetSprite) w.HornetImage.sprite = tracker.HornetSprite;
+                    SafeSetSprite(w.HornetImage, tracker.HornetSprite, "Hornet");
                     SetColorIfChanged(w.HornetImage, new Color(1f, 1f, 1f, alpha));
                     SetRectIfChanged(w.HornetImage.rectTransform, new Vector2(vx, vy), new Vector2(hs, hs));
                 }

@@ -253,6 +253,7 @@ namespace SilksongCollectibleMap
                 var af = am.LoadAssetsFileFromBundle(bun, di, false);
                 if (af?.file?.Metadata == null) continue;
                 int benchStartIdx = room.Benches.Count;
+                int barrierStartIdx = room.Barriers.Count;
 
                 // Extract exact scene name from AssetBundle container
                 foreach (var info in af.file.GetAssetsOfType(AssetClassID.AssetBundle))
@@ -378,6 +379,7 @@ namespace SilksongCollectibleMap
                 var colMbs = new List<CachedMono>();
                 var fsmInfosByGo = new Dictionary<long, List<AssetFileInfo>>();
                 var healthManagerGoPids = new HashSet<long>();
+                var breakableGoPids = new HashSet<long>();
                 var scriptTypes = af.file.Metadata.ScriptTypes;
                 int scriptTypeCount = scriptTypes != null ? scriptTypes.Count : 0;
 
@@ -437,20 +439,23 @@ namespace SilksongCollectibleMap
                         continue;
                     }
 
-                    if (cls == "HealthManager")
+                    if (cls == "HealthManager" || cls == "Breakable")
                     {
-                        long hmGoPid;
+                        long targetGoPid;
                         if (bf != null)
                         {
-                            hmGoPid = bf["m_GameObject"]["m_PathID"].AsLong;
+                            targetGoPid = bf["m_GameObject"]["m_PathID"].AsLong;
                         }
                         else
                         {
                             af.file.Reader.Position = info.GetAbsoluteByteOffset(af.file) + 4;
-                            hmGoPid = af.file.Reader.ReadInt64();
+                            targetGoPid = af.file.Reader.ReadInt64();
                         }
-                        if (hmGoPid != 0)
-                            healthManagerGoPids.Add(hmGoPid);
+                        if (targetGoPid != 0)
+                        {
+                            if (cls == "HealthManager") healthManagerGoPids.Add(targetGoPid);
+                            else breakableGoPids.Add(targetGoPid);
+                        }
                         continue;
                     }
 
@@ -699,12 +704,46 @@ namespace SilksongCollectibleMap
                         }
                         else if (goi.Layer == 8 && !isTrig)
                         {
-                            string lname = (goi.Name ?? "").ToLowerInvariant();
-                            if (lname.Contains("chunk") || lname.Contains("bound") || lname.Contains("cam")) continue;
                             var aabb = BoxWorldAabb(wt, ox, oy, bw, bh);
                             float aw = aabb.X1 - aabb.X0, ah = aabb.Y1 - aabb.Y0;
-                            if (aw >= 0.4f && aw <= W * 0.95f && ah >= 0.1f && ah <= H * 0.95f)
-                                room.Platforms.Add(aabb);
+                            if (aw < 0.4f || aw > W * 0.95f || ah < 0.1f || ah > H * 0.95f) continue;
+
+                            var ancNames = GetAncestorAndSelfNames(trPid);
+                            ancNames.Reverse();
+                            string fullPath = string.Join("/", ancNames);
+
+                            int ix0 = Math.Max(0, (int)Math.Floor(aabb.X0));
+                            int ix1 = Math.Min(W, (int)Math.Ceiling(aabb.X1));
+                            int iy0 = Math.Max(0, (int)Math.Floor(aabb.Y0));
+                            int iy1 = Math.Min(H, (int)Math.Ceiling(aabb.Y1));
+                            int totalCells = 0, airCells = 0;
+                            for (int cy = iy0; cy < iy1; cy++)
+                            {
+                                int rowOff = cy * W;
+                                for (int cx = ix0; cx < ix1; cx++)
+                                {
+                                    totalCells++;
+                                    if (room.AirGrid[rowOff + cx] != 0) airCells++;
+                                }
+                            }
+                            float airFrac = totalCells > 0 ? (float)airCells / totalCells : 0f;
+
+                            var kind = ClassifyLayer8BoxCollider(goi.Name, fullPath, breakableGoPids.Contains(goPid), aw, ah, airFrac);
+                            switch (kind)
+                            {
+                                case Layer8BoxKind.Platform:
+                                    room.Platforms.Add(aabb);
+                                    break;
+                                case Layer8BoxKind.BreakableWall:
+                                    room.Barriers.Add(new RawBarrierData { Kind = "breakable", Box = aabb, GoPid = goPid });
+                                    break;
+                                case Layer8BoxKind.Gate:
+                                    room.Barriers.Add(new RawBarrierData { Kind = "gate", Box = aabb, GoPid = goPid });
+                                    break;
+                                default:
+                                    room.RemovedWallPatches++;
+                                    break;
+                            }
                         }
                     }
                 }
@@ -713,7 +752,7 @@ namespace SilksongCollectibleMap
                 // Isolate collectible/FSM parsing faults so older/modified game builds never discard room terrain & doorway topology.
                 try
                 {
-                    ExtractSceneCollectibles(am, af, room, sceneKey, externals, gos, trs, goToTr, GetWorld, colMbs, fsmInfosByGo, healthManagerGoPids, assetIndex, benchStartIdx);
+                    ExtractSceneCollectibles(am, af, room, sceneKey, externals, gos, trs, goToTr, GetWorld, colMbs, fsmInfosByGo, healthManagerGoPids, assetIndex, benchStartIdx, barrierStartIdx);
                 }
                 catch (Exception ex)
                 {
@@ -728,6 +767,92 @@ namespace SilksongCollectibleMap
                 room.Benches = DeduplicateBenches(room.Benches);
 
             return room;
+        }
+
+        internal enum Layer8BoxKind
+        {
+            Ignore,
+            Platform,
+            BreakableWall,
+            Gate,
+        }
+
+        private static readonly string[] IgnoredLayer8Keywords =
+        {
+            "chunk",
+            "bound",
+            "cam",
+            "non slider",
+            "nonslider",
+            "terrain saver",
+            "battle gate",
+            "boss gate",
+            "arena gate",
+            "demo gate",
+            "demo pieces",
+            "submersible",
+            "door_fasttravel",
+            "door_arrivebyboat",
+            "door_tubeenter",
+            "pirate_cannon",
+        };
+
+        private static readonly string[] NamedPlatformKeywords =
+        {
+            "plat",
+            "lift",
+            "floor",
+            "bridge",
+            "grate",
+            "shelf",
+            "step",
+            "beam",
+        };
+
+        internal static Layer8BoxKind ClassifyLayer8BoxCollider(
+            string goName,
+            string fullPath,
+            bool hasBreakableComp,
+            float width,
+            float height,
+            float airFraction)
+        {
+            string pl = (fullPath ?? goName ?? "").ToLowerInvariant();
+            for (int i = 0; i < IgnoredLayer8Keywords.Length; i++)
+            {
+                if (pl.Contains(IgnoredLayer8Keywords[i]))
+                    return Layer8BoxKind.Ignore;
+            }
+
+            bool isCrumblePlat = pl.Contains("crumble") && (pl.Contains("plat") || width > height * 1.5f);
+            bool isTrapdoorPlat = pl.Contains("trapdoor") && height <= 1.2f && width >= height * 2.5f;
+            if (isCrumblePlat || isTrapdoorPlat)
+                return airFraction >= 0.30f ? Layer8BoxKind.Platform : Layer8BoxKind.Ignore;
+
+            bool isBreakable = hasBreakableComp
+                || pl.Contains("breakable")
+                || pl.Contains("one way")
+                || pl.Contains("one_way")
+                || pl.Contains("collapser")
+                || pl.Contains("secret wall");
+            if (isBreakable)
+                return airFraction > 0.05f ? Layer8BoxKind.BreakableWall : Layer8BoxKind.Ignore;
+
+            bool isGate = !pl.Contains("battle scene") && (pl.Contains("gate") || pl.Contains("door") || pl.Contains("shutter"));
+            if (isGate)
+                return airFraction > 0.05f ? Layer8BoxKind.Gate : Layer8BoxKind.Ignore;
+
+            if (airFraction < 0.30f)
+                return Layer8BoxKind.Ignore;
+
+            for (int i = 0; i < NamedPlatformKeywords.Length; i++)
+            {
+                if (pl.Contains(NamedPlatformKeywords[i]))
+                    return Layer8BoxKind.Platform;
+            }
+
+            bool isHorizontalThin = height <= 2.4f && width >= height * 1.4f;
+            return isHorizontalThin ? Layer8BoxKind.Platform : Layer8BoxKind.Ignore;
         }
 
         private static readonly string[] ExcludedInactiveBenchKeywords =

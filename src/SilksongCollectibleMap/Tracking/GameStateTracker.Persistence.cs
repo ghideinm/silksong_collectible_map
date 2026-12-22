@@ -116,6 +116,9 @@ namespace SilksongCollectibleMap
             try { _liveBreakableHolders = UnityEngine.Object.FindObjectsByType<BreakableHolder>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
             catch (Exception ex) { _liveBreakableHolders = Array.Empty<BreakableHolder>(); LogProbeDebug("缓存当前房间 BreakableHolder", ex); }
 
+            try { _liveBreakables = UnityEngine.Object.FindObjectsByType<Breakable>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
+            catch (Exception ex) { _liveBreakables = Array.Empty<Breakable>(); LogProbeDebug("缓存当前房间 Breakable", ex); }
+
             try { _liveItemPickups = UnityEngine.Object.FindObjectsByType<CollectableItemPickup>(FindObjectsInactive.Include, FindObjectsSortMode.None); }
             catch (Exception ex) { _liveItemPickups = Array.Empty<CollectableItemPickup>(); LogProbeDebug("缓存当前房间 CollectableItemPickup", ex); }
 
@@ -209,12 +212,21 @@ namespace SilksongCollectibleMap
                     if (string.IsNullOrEmpty(id)) continue;
 
                     bool completed = GameReflection.RosaryCacheIsCompleted?.GetValue(rc) is bool c && c;
+                    int? liveState = GameReflection.RosaryCacheState?.GetValue(rc) is int sVal ? sVal : (int?)null;
+                    if (!completed && rc is RosaryCacheString && liveState.HasValue &&
+                        GameReflection.RosaryCacheHitCount?.GetValue(rc) is int hitCnt && hitCnt > 0 &&
+                        liveState.Value >= hitCnt - 1)
+                    {
+                        // RosaryCacheString drops its final beads at State == maxHits - 1; avoid forcing an extra air swing!
+                        completed = true;
+                    }
                     if (completed)
                     {
                         _pIntSnap[(sc, id)] = int.MaxValue;
                     }
-                    else if (GameReflection.RosaryCacheState?.GetValue(rc) is int st)
+                    else if (liveState.HasValue)
                     {
+                        int st = liveState.Value;
                         if (!_pIntSnap.TryGetValue((sc, id), out int prev) || st > prev)
                             _pIntSnap[(sc, id)] = st;
                     }
@@ -243,6 +255,26 @@ namespace SilksongCollectibleMap
                 }
             }
             catch (Exception ex) { LogProbeDebug("实时同步当前房间 BreakableHolder", ex); }
+
+            // 3b. Live Breakable walls (dynamic barrier hiding immediately on break before leaving the room)
+            try
+            {
+                var brks = _liveBreakables;
+                for (int i = 0; i < brks.Length; i++)
+                {
+                    var brk = brks[i];
+                    if (brk == null) continue;
+                    bool broken = (GameReflection.BreakableIsBroken?.GetValue(brk) is bool b1 && b1)
+                               || (GameReflection.BreakableWasAlreadyBroken?.GetValue(brk) is bool b2 && b2);
+                    if (!broken) continue;
+                    var pi = (GameReflection.BreakablePersistent?.GetValue(brk) as PersistentBoolItem) ?? brk.GetComponent<PersistentBoolItem>();
+                    if (pi == null) continue;
+                    ResolvePersistentKey(pi, activeScene, brk.name, out string sc, out string id);
+                    if (!string.IsNullOrEmpty(id))
+                        _pBoolSnap[(sc, id)] = true;
+                }
+            }
+            catch (Exception ex) { LogProbeDebug("实时同步当前房间 Breakable", ex); }
 
             // 4. Live CollectableItemPickup (ground pickups)
             try
@@ -374,6 +406,52 @@ namespace SilksongCollectibleMap
                         onItem(sc, id, val);
                 }
             }
+        }
+
+        internal static void CountMultiBoolProgress(
+            IReadOnlyList<string> ids,
+            string sceneLower,
+            IReadOnlyDictionary<(string, string), bool> snap,
+            out int collectedCount,
+            out int totalCount)
+        {
+            collectedCount = 0;
+            totalCount = ids?.Count ?? 0;
+            if (ids == null || snap == null || totalCount == 0) return;
+            string sc = (sceneLower ?? "").ToLowerInvariant();
+            for (int k = 0; k < totalCount; k++)
+            {
+                if (snap.TryGetValue((sc, (ids[k] ?? "").ToLowerInvariant()), out bool each) && each)
+                    collectedCount++;
+            }
+        }
+
+        internal static bool IsBarrierCleared(
+            DynamicBarrierRecord barrier,
+            Func<TrackRecord, bool> evalTrack,
+            Func<List<ConditionRecord>, bool> evalConds)
+        {
+            if (barrier == null) return true;
+            if (barrier.Track != null && evalTrack != null && evalTrack(barrier.Track))
+                return true;
+            if (barrier.Conds != null && barrier.Conds.Count > 0 && evalConds != null && !evalConds(barrier.Conds))
+                return true;
+            return false;
+        }
+
+        private bool IsTrackSatisfied(TrackRecord tr, PlayerData pd)
+        {
+            if (tr == null) return false;
+            string scLower = (tr.Scene ?? "").ToLowerInvariant();
+            string idLower = (tr.Id ?? "").ToLowerInvariant();
+            return tr.Kind switch
+            {
+                "pBool" => _pBoolSnap.TryGetValue((scLower, idLower), out bool bv) && bv,
+                "pInt" => _pIntSnap.TryGetValue((scLower, idLower), out int iv) && (tr.Mode == "ge" ? iv >= tr.DoneVal : iv <= tr.DoneVal),
+                "geoRock" => _geoRockSnap.TryGetValue((scLower, idLower), out int hl) && hl <= 0,
+                "pdBool" => !string.IsNullOrEmpty(tr.Field) && GetPdBool(pd, tr.Field),
+                _ => false,
+            };
         }
 
         private bool IsCollected(ItemRecord item, PlayerData pd)

@@ -585,6 +585,34 @@ namespace SilksongCollectibleMap
             }
         }
 
+        internal static int ComputeRosaryCacheDoneVal(string className, int serializedHitStateCount, int maxHits)
+        {
+            // RosaryCacheString.Awake inserts (maxHits - 1) duplicates and binds the final bead drop
+            // (FlingRosaries(isLast: true)) to hitStates[maxHits - 1]. Reaching State == maxHits - 1
+            // empties the entire string; requiring maxHits forces a phantom swing at empty air!
+            if (string.Equals(className, "RosaryCacheString", StringComparison.Ordinal) && maxHits > 0)
+                return Math.Max(0, maxHits - 1);
+            return Math.Max(0, serializedHitStateCount - 1);
+        }
+
+        internal static bool ShouldSkipDisabledCollectible(string className, bool selfActive, int conditionCount)
+        {
+            if (selfActive || conditionCount > 0)
+                return false;
+
+            if (string.IsNullOrEmpty(className))
+                return false;
+
+            // Only filter passive world currency/caches/FSM chests when editor-disabled with zero activation conditions.
+            // Spawned rewards (CollectableItemPickup, SavedItemTrackerMarker, TreasureTrackerItemProxy,
+            // PersistentEnemyItemDrop) are legitimately editor-disabled until a boss/arena/deposit spawns them.
+            return className == "GeoControl"
+                || className == "GeoRock"
+                || className == "BreakableHolder"
+                || className == "PlayMakerFSM"
+                || className.StartsWith("RosaryCache", StringComparison.Ordinal);
+        }
+
         private static void ExtractSceneCollectibles(
             AssetsManager am,
             AssetsFileInstance af,
@@ -599,7 +627,8 @@ namespace SilksongCollectibleMap
             Dictionary<long, List<AssetFileInfo>> fsmInfosByGo,
             HashSet<long> healthManagerGoPids,
             Dictionary<(string cabLower, long pathId), AssetMeta> assetIndex,
-            int benchStartIdx = 0)
+            int benchStartIdx = 0,
+            int barrierStartIdx = 0)
         {
             // Determine best scene display name from Persistent*/GeoRock metadata (matches scan_world.py)
             string sceneName = !string.IsNullOrEmpty(room.RawSceneFromContainer) ? room.RawSceneFromContainer : sceneKey;
@@ -797,6 +826,9 @@ namespace SilksongCollectibleMap
                     wy = wt.Wy;
                 }
                 var conds = CollectConditions(gp);
+                bool selfActive = !gos.TryGetValue(gp, out var selfGo) || selfGo.Active;
+                if (ShouldSkipDisabledCollectible(cls, selfActive, conds.Count))
+                    continue;
 
                 // A. CollectableItemPickup
                 if (cls == "CollectableItemPickup")
@@ -1105,13 +1137,8 @@ namespace SilksongCollectibleMap
 
                     var hsArr = bf["hitStates"]["Array"];
                     int stateCount = hsArr.IsDummy ? 0 : hsArr.Children.Count;
-                    if (cls == "RosaryCacheString" && !bf["maxHits"].IsDummy)
-                    {
-                        int maxHits = bf["maxHits"].AsInt;
-                        if (maxHits > 1)
-                            stateCount += maxHits - 1;
-                    }
-                    int doneVal = Math.Max(0, stateCount - 1);
+                    int maxHits = (cls == "RosaryCacheString" && !bf["maxHits"].IsDummy) ? bf["maxHits"].AsInt : -1;
+                    int doneVal = ComputeRosaryCacheDoneVal(cls, stateCount, maxHits);
                     string dedup = $"rc|{pinfo.Id}";
                     if (!seenKeys.Add(dedup)) continue;
 
@@ -1225,7 +1252,7 @@ namespace SilksongCollectibleMap
                 }
                 var conds = CollectConditions(gp);
                 // Skip editor-disabled objects unless controlled by a PlayMaker/PlayerData condition
-                if (goExists && !gi.Active && conds.Count == 0) continue;
+                if (goExists && ShouldSkipDisabledCollectible("PlayMakerFSM", gi.Active, conds.Count)) continue;
                 var finfos = kv.Value;
 
                 for (int fi = 0; fi < finfos.Count; fi++)
@@ -1487,6 +1514,91 @@ namespace SilksongCollectibleMap
                         b.Conds = bConds;
                         room.Benches[bi] = b;
                     }
+                }
+            }
+
+            // Populate dynamic persistence tracking on breakable walls & gates (self -> ancestors -> parent's children)
+            if (room.Barriers != null && barrierStartIdx < room.Barriers.Count)
+            {
+                var childrenByTr = new Dictionary<long, List<long>>();
+                foreach (var tkv in trs)
+                {
+                    long f = tkv.Value.FatherPid;
+                    if (f == 0) continue;
+                    if (!childrenByTr.TryGetValue(f, out var cl))
+                    {
+                        cl = new List<long>(4);
+                        childrenByTr[f] = cl;
+                    }
+                    cl.Add(tkv.Key);
+                }
+
+                for (int bi = Math.Max(0, barrierStartIdx); bi < room.Barriers.Count; bi++)
+                {
+                    var br = room.Barriers[bi];
+                    if (br.GoPid == 0) continue;
+
+                    TrackRecord foundTrack = null;
+                    if (TryGetPersistentInfo(null, br.GoPid, out var selfPi))
+                    {
+                        foundTrack = new TrackRecord
+                        {
+                            Kind = selfPi.IsBool ? "pBool" : "pInt",
+                            Scene = selfPi.Scene,
+                            Id = selfPi.Id,
+                            Mode = "ge",
+                            DoneVal = 1,
+                        };
+                    }
+
+                    var bConds = CollectConditions(br.GoPid);
+                    if (foundTrack == null && goToTr.TryGetValue(br.GoPid, out long startTr))
+                    {
+                        long cur = trs.TryGetValue(startTr, out var stInfo) ? stInfo.FatherPid : 0;
+                        int depth = 0;
+                        var seenTr = new HashSet<long>();
+                        while (cur != 0 && seenTr.Add(cur) && trs.TryGetValue(cur, out var ancTr) && depth < 6)
+                        {
+                            if (TryGetPersistentInfo(null, ancTr.GoPid, out var ancPi))
+                            {
+                                foundTrack = new TrackRecord
+                                {
+                                    Kind = ancPi.IsBool ? "pBool" : "pInt",
+                                    Scene = ancPi.Scene,
+                                    Id = ancPi.Id,
+                                    Mode = "ge",
+                                    DoneVal = 1,
+                                };
+                                break;
+                            }
+                            if (childrenByTr.TryGetValue(cur, out var sibs))
+                            {
+                                for (int si = 0; si < sibs.Count; si++)
+                                {
+                                    if (!trs.TryGetValue(sibs[si], out var sibTr)) continue;
+                                    if (TryGetPersistentInfo(null, sibTr.GoPid, out var sibPi))
+                                    {
+                                        foundTrack = new TrackRecord
+                                        {
+                                            Kind = sibPi.IsBool ? "pBool" : "pInt",
+                                            Scene = sibPi.Scene,
+                                            Id = sibPi.Id,
+                                            Mode = "ge",
+                                            DoneVal = 1,
+                                        };
+                                        break;
+                                    }
+                                }
+                                if (foundTrack != null) break;
+                            }
+                            cur = ancTr.FatherPid;
+                            depth++;
+                        }
+                    }
+
+                    br.Track = foundTrack;
+                    br.Conds = bConds.Count > 0 ? bConds : null;
+                    br.Tracked = foundTrack != null || bConds.Count > 0;
                 }
             }
         }

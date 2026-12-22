@@ -72,6 +72,30 @@ namespace SilksongCollectibleMap
         [JsonProperty("benches")] public List<BenchRecord> Benches = new List<BenchRecord>();
         [JsonProperty("transitions")] public List<TransitionRecord> Transitions = new List<TransitionRecord>();
         [JsonProperty("facilities")] public List<FacilityRecord> Facilities = new List<FacilityRecord>();
+        [JsonProperty("barriers", NullValueHandling = NullValueHandling.Ignore)] public List<DynamicBarrierRecord> Barriers;
+    }
+
+    public class DynamicBarrierRecord
+    {
+        [JsonProperty("kind")] public string Kind; // "breakable" | "gate"
+        [JsonProperty("mx0")] public float Mx0;
+        [JsonProperty("my0")] public float My0;
+        [JsonProperty("mx1")] public float Mx1;
+        [JsonProperty("my1")] public float My1;
+        [JsonProperty("tracked")] public bool Tracked;
+        [JsonProperty("track", NullValueHandling = NullValueHandling.Ignore)] public TrackRecord Track;
+        [JsonProperty("conds", NullValueHandling = NullValueHandling.Ignore)] public List<ConditionRecord> Conds;
+    }
+
+    public struct DynamicBarrierMarker
+    {
+        public float Mx0;
+        public float My0;
+        public float Mx1;
+        public float My1;
+        public bool IsBreakable;
+        public bool IsTracked;
+        public float FogAlpha;
     }
 
     public class FacilityRecord
@@ -189,6 +213,8 @@ namespace SilksongCollectibleMap
         public bool IsCocoon;
         public bool IsExit;
         public bool IsCollected;
+        public int CollectedSubCount;
+        public int TotalSubCount;
         public bool HasPrecomputedSafeSpot;
         public string Key; // Unique stable key for preview snapshot caching (e.g. "bench_0" or item Go/Id)
         public string RawScene;

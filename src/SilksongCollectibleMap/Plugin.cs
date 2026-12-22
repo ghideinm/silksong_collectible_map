@@ -115,6 +115,9 @@ namespace SilksongCollectibleMap
         private TeleportService _teleport;
         private PreviewCaptureService _previews;
         private NativeMapCanvas _nativeCanvas;
+        private int _canvasInitAttempts;
+        private float _nextCanvasRetryTime;
+        private const int MaxCanvasInitAttempts = 3;
 
         // --- Map open state & vanilla suppression ---
         private bool _anyInventoryOpen;
@@ -215,30 +218,33 @@ namespace SilksongCollectibleMap
             _previews = new PreviewCaptureService(this, _dataDir, Logger);
             _cnFont = ResolveWorkingChineseFont();
             _hasVerifiedCnFont = (_cnFont != null);
-            _nativeCanvas = new NativeMapCanvas(_cnFont);
 
+            string bootStatus;
             if (_assets.Load(_dataDir, Logger))
             {
                 _tracker = new GameStateTracker(_assets, Logger);
-                _nativeCanvas.NotifyAssetsReloaded();
                 _camX = _assets.Index.ImgW * 0.35f;
                 _camY = _assets.Index.ImgH * 0.5f;
+                bootStatus = $"loaded {_assets.Index.Rooms?.Count ?? 0} rooms ({_assets.LoadedScale}x, schema v{_assets.Index.SchemaVersion})";
 
                 if (_assets.CatalogHashMismatch && _autoRebuildOnUpdate.Value)
                 {
                     StartBackgroundRebuild(MapLocale.T(IsChineseUi, "Game version updated", "检测到游戏资源版本变化"));
+                    bootStatus += ", rebuild triggered (catalog hash)";
                 }
                 else if (_assets.SchemaMismatch)
                 {
                     StartBackgroundRebuild(MapLocale.T(IsChineseUi,
                         $"Upgrading terrain pack to v{TerrainCacheBuilder.CurrentSchemaVersion}",
                         $"升级地形底包格式至 v{TerrainCacheBuilder.CurrentSchemaVersion}"));
+                    bootStatus += $", rebuild triggered (schema -> v{TerrainCacheBuilder.CurrentSchemaVersion})";
                 }
                 else if (_assets.LoadedScale != (int)_mapResolutionScale.Value)
                 {
                     StartBackgroundRebuild(MapLocale.T(IsChineseUi,
                         $"Upgrading terrain resolution to {(int)_mapResolutionScale.Value}x",
                         $"升级地形清晰度至 {(int)_mapResolutionScale.Value}x"));
+                    bootStatus += $", rebuild triggered (scale -> {(int)_mapResolutionScale.Value}x)";
                 }
             }
             else
@@ -246,6 +252,7 @@ namespace SilksongCollectibleMap
                 StartBackgroundRebuild(MapLocale.T(IsChineseUi,
                     "Initial terrain cache build",
                     "未找到地形底包，自动首次生成"));
+                bootStatus = "no terrain pack yet, initial rebuild started";
             }
 
             _teleport = new TeleportService(this, Logger, () => _anyInventoryOpen || _fullMapOpen || _quickMapOpen);
@@ -255,7 +262,41 @@ namespace SilksongCollectibleMap
 
             SceneManager.sceneLoaded += OnSceneLoaded;
 
-            Logger.LogInfo($"[SilksongCollectibleMap v{MyPluginInfo.PLUGIN_VERSION}] Initialized. Press F9 for minimap, F1 for config.");
+            Logger.LogInfo($"[SilksongCollectibleMap v{MyPluginInfo.PLUGIN_VERSION}] Awake 完成 ({bootStatus})；UI 将在 Start() 延迟初始化。Press F9 for minimap, F1 for config.");
+        }
+
+        [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
+        private void Start()
+        {
+            EnsureNativeCanvas();
+        }
+
+        private bool EnsureNativeCanvas()
+        {
+            if (_nativeCanvas != null)
+                return true;
+
+            if (_canvasInitAttempts >= MaxCanvasInitAttempts || Time.unscaledTime < _nextCanvasRetryTime)
+                return false;
+
+            _canvasInitAttempts++;
+            try
+            {
+                var canvas = new NativeMapCanvas(_cnFont, Logger);
+                if (_cnFont != null)
+                    canvas.SetFont(_cnFont);
+                if (_assets != null && _assets.IsLoaded)
+                    canvas.NotifyAssetsReloaded();
+                _nativeCanvas = canvas;
+                Logger.LogInfo($"[真实地形地图] NativeMapCanvas 初始化完成 (attempt={_canvasInitAttempts}, assetsLoaded={_assets != null && _assets.IsLoaded}).");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _nextCanvasRetryTime = Time.unscaledTime + 2.0f;
+                Logger.LogError($"[真实地形地图] NativeMapCanvas 初始化失败 (attempt={_canvasInitAttempts}/{MaxCanvasInitAttempts}): {ex}");
+                return false;
+            }
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -347,6 +388,11 @@ namespace SilksongCollectibleMap
             if (!keepZoom) _zoom = defaultZoom;
             _hasSavedCamera = true;
             _savedCameraContextKey = ResolveCurrentCameraContextKey(ResolveCurrentGameMap(), out _);
+        }
+
+        internal void RequestImmediateStateRefresh()
+        {
+            _nextRefreshTime = 0f;
         }
 
         private void RefreshGameStateNow()
@@ -591,7 +637,8 @@ namespace SilksongCollectibleMap
         [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
         private void LateUpdate()
         {
-            if (_nativeCanvas == null) return;
+            if (_nativeCanvas == null && !EnsureNativeCanvas())
+                return;
 
             UpdateNativeHudMetrics();
             if (!_hasVerifiedCnFont && _fontRetryAttempts < MaxFontRetryAttempts && Time.unscaledTime >= _nextFontRetryTime)
@@ -855,13 +902,21 @@ namespace SilksongCollectibleMap
         [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
         private void OnGUI()
         {
-            if (_rebuildRunning && !string.IsNullOrEmpty(_rebuildProgressText) &&
-                (GameCameras.instance == null || GameCameras.instance.hudCamera == null))
+            bool noNativeUi = _nativeCanvas == null || GameCameras.instance == null || GameCameras.instance.hudCamera == null;
+            if (!noNativeUi) return;
+
+            string fallbackMsg = null;
+            if (_rebuildRunning && !string.IsNullOrEmpty(_rebuildProgressText))
+                fallbackMsg = _rebuildProgressText;
+            else if (_nativeCanvas == null && !string.IsNullOrEmpty(_teleport?.LastToastMessage) && Time.unscaledTime < _teleport.ToastExpireTime)
+                fallbackMsg = _teleport.LastToastMessage;
+
+            if (!string.IsNullOrEmpty(fallbackMsg))
             {
                 EnsureFallbackToastGui();
                 UpdateNativeHudMetrics();
                 GUI.depth = -20;
-                DrawFallbackToast(_rebuildProgressText);
+                DrawFallbackToast(fallbackMsg);
             }
         }
 

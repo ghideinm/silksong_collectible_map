@@ -111,6 +111,7 @@ namespace SilksongCollectibleMap
             float qZoom = quickZoom * s;
 
             bool moved = UpdateTerrainTiles(_quickViewport, assets, cx, cy, qZoom, quickOpacity);
+            UpdateDynamicBarriers(_quickViewport, tracker, cx, cy, qZoom, s, quickOpacity);
             UpdateBreadcrumbTrail(_quickViewport, trail, showBreadcrumbTrail, cx, cy, qZoom, 6.5f * s, quickOpacity);
             UpdateUnexploredExits(_quickViewport, tracker, highlightUnexploredExits, cx, cy, qZoom, 11f * s, quickOpacity, animatePulse: true);
 
@@ -143,7 +144,7 @@ namespace SilksongCollectibleMap
                         SetColorIfChanged(slot.Ring, GetCategoryRingColor(p.Cat, p.IsBench));
                     }
 
-                    if (slot.Icon.sprite != p.Sprite) slot.Icon.sprite = p.Sprite;
+                    SafeSetSprite(slot.Icon, p.Sprite, "QuickMapPin");
                     SetColorIfChanged(slot.Icon, p.IsCollected ? colTint : pinTint);
 
                     if (slot.CheckBadge.gameObject.activeSelf != p.IsCollected) slot.CheckBadge.gameObject.SetActive(p.IsCollected);
@@ -227,6 +228,7 @@ namespace SilksongCollectibleMap
 
             float mZoom = p.CfgZoom * s;
             bool moved = UpdateTerrainTiles(_miniViewport, p.Assets, p.MiniCamX, p.MiniCamY, mZoom, p.CfgOpacity);
+            UpdateDynamicBarriers(_miniViewport, p.Tracker, p.MiniCamX, p.MiniCamY, mZoom, s, p.CfgOpacity);
 
             UpdateBreadcrumbTrail(_miniViewport, p.BreadcrumbTrail, p.ShowBreadcrumbTrail, p.MiniCamX, p.MiniCamY, mZoom, 4.8f * s, p.CfgOpacity);
             UpdateUnexploredExits(_miniViewport, p.Tracker, p.HighlightUnexploredExits, p.MiniCamX, p.MiniCamY, mZoom, 8.5f * s, p.CfgOpacity, animatePulse: false);
@@ -265,7 +267,7 @@ namespace SilksongCollectibleMap
                         SetColorIfChanged(slot.Ring, new Color(rc.r, rc.g, rc.b, rc.a * p.CfgOpacity));
                     }
 
-                    if (slot.Icon.sprite != pin.Sprite) slot.Icon.sprite = pin.Sprite;
+                    SafeSetSprite(slot.Icon, pin.Sprite, "MinimapPin");
                     SetColorIfChanged(slot.Icon, pin.IsCollected ? colTint : tint);
 
                     if (slot.CheckBadge.gameObject.activeSelf != pin.IsCollected) slot.CheckBadge.gameObject.SetActive(pin.IsCollected);

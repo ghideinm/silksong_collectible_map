@@ -53,7 +53,7 @@ namespace SilksongCollectibleMap
             var flashGo = CreateUiChild(_overlayCanvas.transform, "ArrivalFlash");
             StretchFull(flashGo.GetComponent<RectTransform>());
             _arrivalFlashImg = flashGo.AddComponent<Image>();
-            _arrivalFlashImg.sprite = _vignetteFlashSprite;
+            SafeSetSprite(_arrivalFlashImg, _vignetteFlashSprite, "ArrivalFlash");
             _arrivalFlashImg.raycastTarget = false;
             flashGo.SetActive(false);
         }
@@ -173,8 +173,9 @@ namespace SilksongCollectibleMap
             // 1. Seamless 1x/2x/3x Terrain Tiles + GPU SoftMask Fog of War
             UpdateTerrainTiles(_fullViewport, p.Assets, p.CamX, p.CamY, effZoom, 0.96f);
 
-            // 1b. Room Transition Connectors + Hornet Breadcrumb Trail + Unexplored Exits
+            // 1b. Room Transition Connectors + Dynamic Barriers + Hornet Breadcrumb Trail + Unexplored Exits
             UpdateRoomConnectors(_fullViewport, p.Tracker, p.ShowRoomConnectors, p.CamX, p.CamY, effZoom, s);
+            UpdateDynamicBarriers(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, s, 1f);
             UpdateBreadcrumbTrail(_fullViewport, p.BreadcrumbTrail, p.ShowBreadcrumbTrail, p.CamX, p.CamY, effZoom, 7.5f * s, 1f);
             UpdateUnexploredExits(_fullViewport, p.Tracker, p.HighlightUnexploredExits, p.CamX, p.CamY, effZoom, 12f * s, 1f, animatePulse: true);
 
@@ -309,7 +310,7 @@ namespace SilksongCollectibleMap
                 }
 
                 // Main icon (dimmed if already collected)
-                if (slot.Icon.sprite != pin.Sprite) slot.Icon.sprite = pin.Sprite;
+                SafeSetSprite(slot.Icon, pin.Sprite, "FullMapPin");
                 SetColorIfChanged(slot.Icon, pin.IsCollected ? new Color(0.85f, 0.88f, 0.86f, 0.46f) : Color.white);
 
                 // Emerald checkmark badge for collected items
@@ -566,7 +567,7 @@ namespace SilksongCollectibleMap
                 {
                     if (_hoverSnapshotImg.gameObject.activeSelf) _hoverSnapshotImg.gameObject.SetActive(false);
                     if (!_hoverArtworkImg.gameObject.activeSelf) _hoverArtworkImg.gameObject.SetActive(true);
-                    if (_hoverArtworkImg.sprite != pin.Sprite) _hoverArtworkImg.sprite = pin.Sprite;
+                    SafeSetSprite(_hoverArtworkImg, pin.Sprite, "HoverArtwork");
                     SetColorIfChanged(_hoverArtworkImg, pin.IsExit ? pin.Tint : Color.white);
                     float artSz = Mathf.Round(68f * s);
                     SetRectIfChanged(_hoverArtworkImg.rectTransform, Vector2.zero, new Vector2(artSz, artSz));
@@ -577,7 +578,7 @@ namespace SilksongCollectibleMap
             float topY = cardH * 0.5f - pad;
             float iconSz = Mathf.Round(30f * s);
 
-            if (_hoverSmallIcon.sprite != pin.Sprite) _hoverSmallIcon.sprite = pin.Sprite;
+            SafeSetSprite(_hoverSmallIcon, pin.Sprite, "HoverSmallIcon");
             SetColorIfChanged(_hoverSmallIcon, pin.IsExit ? pin.Tint : Color.white);
             SetRectIfChanged(_hoverSmallIcon.rectTransform, new Vector2(rightLeft + iconSz * 0.5f, topY - iconSz * 0.5f), new Vector2(iconSz, iconSz));
 
@@ -598,7 +599,10 @@ namespace SilksongCollectibleMap
             }
 
             SetFontSizeIfChanged(_hoverSubText, Mathf.Max(9, Mathf.RoundToInt(12f * s)));
-            SetTextIfChanged(_hoverSubText, pin.Subtitle);
+            string subText = (!pin.IsCollected && pin.TotalSubCount > 1)
+                ? $"{pin.Subtitle} · {MapLocale.T(zh, $"Collected {pin.CollectedSubCount}/{pin.TotalSubCount}", $"已拾取 {pin.CollectedSubCount}/{pin.TotalSubCount}")}"
+                : pin.Subtitle;
+            SetTextIfChanged(_hoverSubText, subText);
             float subTop = showSceneLine ? (topY - 54f * s) : (topY - 46f * s);
             SetRectIfChanged(_hoverSubText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, subTop), new Vector2(rightW, 28f * s));
 

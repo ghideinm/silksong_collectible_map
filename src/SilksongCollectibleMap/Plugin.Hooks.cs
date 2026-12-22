@@ -100,11 +100,31 @@ namespace SilksongCollectibleMap
 
                 if (GameReflection.PaneListOnClosing != null)
                     _harmony.Patch(GameReflection.PaneListOnClosing, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_ClosingInventory)));
+
+                // Lightweight instant-refresh hooks for instant collectible checkmark & dynamic barrier updates (#14/#15)
+                var instantRefreshPostfix = new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_InstantStateRefresh));
+                if (GameReflection.RosaryCacheHit != null)
+                    _harmony.Patch(GameReflection.RosaryCacheHit, postfix: instantRefreshPostfix);
+                if (GameReflection.CurrencyObjDoCollect != null)
+                    _harmony.Patch(GameReflection.CurrencyObjDoCollect, postfix: instantRefreshPostfix);
+                if (GameReflection.CollectablePickupDoAction != null)
+                    _harmony.Patch(GameReflection.CollectablePickupDoAction, postfix: instantRefreshPostfix);
+                if (GameReflection.BreakableHolderHit != null)
+                    _harmony.Patch(GameReflection.BreakableHolderHit, postfix: instantRefreshPostfix);
+                if (GameReflection.BreakableBreak != null)
+                    _harmony.Patch(GameReflection.BreakableBreak, postfix: instantRefreshPostfix);
+                if (GameReflection.BreakableBreakSelf != null)
+                    _harmony.Patch(GameReflection.BreakableBreakSelf, postfix: instantRefreshPostfix);
             }
             catch (Exception ex)
             {
                 Logger.LogError($"[真实地形地图] Harmony Hook 挂载异常: {ex}");
             }
+        }
+
+        private static void Postfix_InstantStateRefresh()
+        {
+            Instance?.RequestImmediateStateRefresh();
         }
 
         private bool IsVanillaMapZoomedIn()

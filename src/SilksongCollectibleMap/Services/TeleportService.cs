@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using BepInEx.Logging;
 using UnityEngine;
@@ -123,14 +124,44 @@ namespace SilksongCollectibleMap
                     yield return null;
                 }
 
+                // Safely stand up from any RestBench before warping (fixes #13 sitting softlock & same-scene pullback).
+                if (IsHeroAtBenchOrBenchFsmActive())
+                {
+                    bool exitedBench = false;
+                    yield return TryExitBenchBeforeTeleport(ok => exitedBench = ok);
+                    if (!exitedBench)
+                    {
+                        ShowToast(MapLocale.T(
+                            IsChineseUi,
+                            "Could not leave bench automatically; please stand up first",
+                            "无法自动离开长椅，请先手动起身再传送"), 3.6f);
+                        yield break;
+                    }
+                    gm = GameManager.instance;
+                    hc = HeroController.instance;
+                    if (gm == null || hc == null) yield break;
+                }
+
                 string curScene = gm.sceneName ?? "";
                 bool sameScene = string.Equals(curScene, target.RawScene, StringComparison.OrdinalIgnoreCase);
 
                 if (sameScene)
                 {
+                    ResetInventoryMapAndPaneFlags(sendWideMapEvent: false);
                     Vector2 landPos = ResolveRuntimeSafeLanding(target);
                     _log.LogInfo($"[真实地形地图] 落地校准 -> {target.RawScene} ({landPos.x:F2}, {landPos.y:F2}) (rawSafe={target.SafeX:F1},{target.SafeY:F1}, item={target.Lx:F1},{target.Ly:F1})");
                     PlaceHeroSafely(hc, landPos.x, landPos.y, invulnSeconds);
+                    float holdUntil = Time.unscaledTime + 0.15f;
+                    while (Time.unscaledTime < holdUntil)
+                    {
+                        yield return null;
+                        gm = GameManager.instance;
+                        hc = HeroController.instance;
+                        if (hc == null || IsAnyMenuOrPauseOpen(gm))
+                            break;
+                        PlaceHeroSafely(hc, landPos.x, landPos.y, invulnSeconds);
+                    }
+                    VerifyHeroDynamicAfterWarp(HeroController.instance, "同房间传送");
                     if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
                     ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
                     _log.LogInfo($"[真实地形地图] 同房间传送 -> {target.RawScene} ({landPos.x:F1}, {landPos.y:F1}) [{target.Title}]");
@@ -226,6 +257,7 @@ namespace SilksongCollectibleMap
                             _log.LogWarning($"[真实地形地图] 传送后恢复控制异常: {ex.Message}");
                         }
                     }
+                    VerifyHeroDynamicAfterWarp(HeroController.instance, "跨房间传送");
 
                     if (EnableArrivalFlash) ArrivalFlashUntil = Time.unscaledTime + 0.55f;
                     ShowToast(MapLocale.T(IsChineseUi, $"Teleported to: {target.Title}", $"已传送至：{target.Title}"));
@@ -401,6 +433,252 @@ namespace SilksongCollectibleMap
             // 6. Post-close sweep: guarantee zero orphaned zoomRoutine & CanSwitchPanes=true before warping or landing
             ResetInventoryMapAndPaneFlags(sendWideMapEvent: false);
             yield return null;
+        }
+
+        private static List<PlayMakerFSM> FindActiveBenchControlFsms()
+        {
+            var result = new List<PlayMakerFSM>();
+            var benches = UnityEngine.Object.FindObjectsByType<RestBench>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            for (int i = 0; i < benches.Length; i++)
+            {
+                var b = benches[i];
+                if (b == null || !b.gameObject.activeInHierarchy) continue;
+                var fsms = b.GetComponents<PlayMakerFSM>();
+                for (int j = 0; j < fsms.Length; j++)
+                {
+                    if (fsms[j] != null && string.Equals(fsms[j].FsmName, "Bench Control", StringComparison.Ordinal))
+                        result.Add(fsms[j]);
+                }
+            }
+            return result;
+        }
+
+        private static bool IsHeroAtBenchOrBenchFsmActive()
+        {
+            if (PlayerData.instance != null && PlayerData.instance.atBench)
+                return true;
+
+            var fsms = FindActiveBenchControlFsms();
+            for (int i = 0; i < fsms.Count; i++)
+            {
+                if (!TeleportBenchRules.IsBenchFsmInactiveState(fsms[i].ActiveStateName ?? ""))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool ReadHeroBenchReady(HeroController hc, out bool atBench, out bool relinq, out bool accepting, out bool isDynamic, out string bodyTypeStr)
+        {
+            atBench = PlayerData.instance != null && PlayerData.instance.atBench;
+            relinq = hc != null && hc.controlReqlinquished;
+            accepting = hc != null && GameReflection.HeroAcceptingInput?.GetValue(hc) is bool acc && acc;
+            var rb = hc != null ? hc.GetComponent<Rigidbody2D>() : null;
+            isDynamic = rb == null || rb.bodyType == RigidbodyType2D.Dynamic;
+            bodyTypeStr = rb != null ? rb.bodyType.ToString() : "null";
+            return TeleportBenchRules.IsHeroReadyAfterBenchExit(atBench, relinq, accepting, isDynamic);
+        }
+
+        private static bool AllBenchFsmsInactive(List<PlayMakerFSM> fsms, out string activeStates)
+        {
+            activeStates = "";
+            for (int i = 0; i < fsms.Count; i++)
+            {
+                var f = fsms[i];
+                if (f == null || !f.gameObject.activeInHierarchy) continue;
+                string st = f.ActiveStateName ?? "";
+                if (!TeleportBenchRules.IsBenchFsmInactiveState(st))
+                {
+                    activeStates = activeStates.Length == 0 ? st : activeStates + "," + st;
+                }
+            }
+            return activeStates.Length == 0;
+        }
+
+        private IEnumerator TryExitBenchBeforeTeleport(Action<bool> onComplete)
+        {
+            var fsms = FindActiveBenchControlFsms();
+            string initialStates = string.Join(",", fsms.ConvertAll(f => f != null ? (f.ActiveStateName ?? "") : "null"));
+            _log.LogInfo($"[真实地形地图] 检测到坐长椅状态，准备自动安全起身 (atBench={PlayerData.instance?.atBench}, fsm=[{initialStates}])");
+
+            // Phase A: Wait up to 0.7s for map-close or death-respawn bench transition to settle into Resting or exit.
+            float phaseAEnd = Time.unscaledTime + 0.7f;
+            while (Time.unscaledTime < phaseAEnd)
+            {
+                var hc = HeroController.instance;
+                if (hc == null) { onComplete?.Invoke(false); yield break; }
+
+                bool heroReady = ReadHeroBenchReady(hc, out _, out _, out _, out _, out _);
+                bool fsmsIdle = AllBenchFsmsInactive(fsms, out _);
+                if (heroReady && fsmsIdle)
+                {
+                    _log.LogInfo("[真实地形地图] 长椅过渡完成，角色已脱离坐姿。");
+                    onComplete?.Invoke(true);
+                    yield break;
+                }
+
+                bool anyTransient = false;
+                for (int i = 0; i < fsms.Count; i++)
+                {
+                    var f = fsms[i];
+                    if (f == null || !f.gameObject.activeInHierarchy) continue;
+                    string st = f.ActiveStateName ?? "";
+                    if (TeleportBenchRules.IsBenchFsmTransientState(st))
+                    {
+                        anyTransient = true;
+                        break;
+                    }
+                }
+                if (!anyTransient)
+                    break;
+
+                yield return null;
+            }
+
+            // Phase B: Trigger native stand-up event on active Bench Control FSM(s).
+            bool sentCloseMap = false;
+            bool sentGetUp = false;
+            for (int i = 0; i < fsms.Count; i++)
+            {
+                var f = fsms[i];
+                if (f == null || !f.gameObject.activeInHierarchy) continue;
+                string st = f.ActiveStateName ?? "";
+                if (TeleportBenchRules.IsBenchFsmMapState(st))
+                {
+                    sentCloseMap = true;
+                    try { f.SendEvent("CLOSE MAP"); f.SendEvent("CANCEL"); }
+                    catch (Exception ex) { _log.LogDebug($"[真实地形地图] 发送长椅关图事件跳过: {ex.Message}"); }
+                }
+            }
+            if (sentCloseMap)
+            {
+                yield return null;
+                yield return null;
+            }
+
+            for (int i = 0; i < fsms.Count; i++)
+            {
+                var f = fsms[i];
+                if (f == null || !f.gameObject.activeInHierarchy) continue;
+                string st = f.ActiveStateName ?? "";
+                if (TeleportBenchRules.IsBenchFsmRestingState(st) || TeleportBenchRules.IsBenchFsmMapState(st))
+                {
+                    sentGetUp = true;
+                    try { f.SendEvent("GET UP"); }
+                    catch (Exception ex) { _log.LogDebug($"[真实地形地图] 发送长椅起身事件跳过: {ex.Message}"); }
+                }
+            }
+
+            float phaseBEnd = Time.unscaledTime + (sentGetUp ? 1.1f : 0.25f);
+            while (Time.unscaledTime < phaseBEnd)
+            {
+                var hc = HeroController.instance;
+                if (hc == null) { onComplete?.Invoke(false); yield break; }
+
+                bool heroReady = ReadHeroBenchReady(hc, out _, out _, out _, out _, out _);
+                bool fsmsIdle = AllBenchFsmsInactive(fsms, out _);
+                if (heroReady && fsmsIdle)
+                {
+                    _log.LogInfo("[真实地形地图] 已自动离开长椅并恢复控制权（原版 GET UP）。");
+                    onComplete?.Invoke(true);
+                    yield break;
+                }
+                yield return null;
+            }
+
+            // Phase C: Controlled fallback via CANCEL BENCH + restoring HeroController animation/gravity/body.
+            _log.LogWarning("[真实地形地图] 原版长椅起身超时，尝试 CANCEL BENCH 兜底复位...");
+            for (int i = 0; i < fsms.Count; i++)
+            {
+                var f = fsms[i];
+                if (f == null || !f.gameObject.activeInHierarchy) continue;
+                string st = f.ActiveStateName ?? "";
+                if (!TeleportBenchRules.IsBenchFsmInactiveState(st))
+                {
+                    try { f.SendEvent("CANCEL BENCH"); }
+                    catch (Exception ex) { _log.LogDebug($"[真实地形地图] 发送 CANCEL BENCH 跳过: {ex.Message}"); }
+                }
+            }
+            yield return null;
+            yield return null;
+
+            var curHc = HeroController.instance;
+            var curGm = GameManager.instance;
+            if (curHc != null && curGm != null && !IsAnyMenuOrPauseOpen(curGm))
+            {
+                try
+                {
+                    if (PlayerData.instance != null)
+                        PlayerData.instance.atBench = false;
+                    GameReflection.HeroStartAnimationControl?.Invoke(curHc, null);
+                    GameReflection.HeroAffectedByGravity?.Invoke(curHc, new object[] { true });
+                    var rb = curHc.GetComponent<Rigidbody2D>();
+                    if (rb != null && rb.bodyType != RigidbodyType2D.Dynamic)
+                        rb.bodyType = RigidbodyType2D.Dynamic;
+                    if (curHc.controlReqlinquished)
+                    {
+                        if (GameReflection.HeroRegainControl != null)
+                            GameReflection.HeroRegainControl.Invoke(curHc, null);
+                        else
+                            curHc.RegainControl();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log.LogWarning($"[真实地形地图] 长椅兜底复位异常: {ex.Message}");
+                }
+            }
+
+            float phaseCEnd = Time.unscaledTime + 0.35f;
+            while (Time.unscaledTime < phaseCEnd)
+            {
+                curHc = HeroController.instance;
+                curGm = GameManager.instance;
+                if (curHc == null || curGm == null) { onComplete?.Invoke(false); yield break; }
+
+                bool heroReady = ReadHeroBenchReady(curHc, out _, out _, out _, out _, out _);
+                bool fsmsIdle = AllBenchFsmsInactive(fsms, out _);
+                if (heroReady && fsmsIdle && !IsAnyMenuOrPauseOpen(curGm))
+                {
+                    _log.LogInfo("[真实地形地图] 已通过 CANCEL BENCH 兜底脱离长椅并恢复控制权。");
+                    onComplete?.Invoke(true);
+                    yield break;
+                }
+                yield return null;
+            }
+
+            // Phase D (Option C): Abort safely instead of warping while stuck at a bench.
+            ReadHeroBenchReady(HeroController.instance, out bool fAtBench, out bool fRelinq, out bool fAcc, out _, out string fBody);
+            AllBenchFsmsInactive(fsms, out string fStates);
+            _log.LogWarning($"[真实地形地图] 中止传送：无法安全离开长椅 (atBench={fAtBench}, controlRelinquished={fRelinq}, acceptingInput={fAcc}, bodyType={fBody}, fsm=[{fStates}])");
+            onComplete?.Invoke(false);
+        }
+
+        private void VerifyHeroDynamicAfterWarp(HeroController hc, string context)
+        {
+            if (hc == null) return;
+            if (PlayerData.instance != null && PlayerData.instance.atBench)
+            {
+                _log.LogWarning($"[真实地形地图] {context}后检测到残留 atBench=true，执行安全清理。");
+                PlayerData.instance.atBench = false;
+                try
+                {
+                    GameReflection.HeroStartAnimationControl?.Invoke(hc, null);
+                    GameReflection.HeroAffectedByGravity?.Invoke(hc, new object[] { true });
+                }
+                catch (Exception ex)
+                {
+                    _log.LogDebug($"[真实地形地图] 清理残留 atBench 异常: {ex.Message}");
+                }
+            }
+
+            var rb = hc.GetComponent<Rigidbody2D>();
+            if (rb != null && rb.bodyType != RigidbodyType2D.Dynamic)
+            {
+                _log.LogWarning($"[真实地形地图] {context}后检测到刚体为 {rb.bodyType}，已恢复为 Dynamic。");
+                rb.bodyType = RigidbodyType2D.Dynamic;
+                try { GameReflection.HeroAffectedByGravity?.Invoke(hc, new object[] { true }); }
+                catch { /* best effort */ }
+            }
         }
 
         private void TrySendFallbackPaneCancel()
