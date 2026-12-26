@@ -1,31 +1,34 @@
-name: Bug Report
-description: Report a bug or visual/compatibility issue in SilksongCollectibleMap
+name: Bug Report / 问题反馈
+description: Report a bug or visual/compatibility issue in SilksongCollectibleMap / 报告地图显示、功能或兼容性问题
 title: "[Bug]: "
+type: "Bug"
 labels: ["bug"]
+assignees: ["ghideinm"]
 body:
   - type: input
     id: mod_version
     attributes:
-      label: Mod Version
-      placeholder: e.g. 2.2.0
+      label: Mod Version / Mod 版本
+      placeholder: e.g. v2.3.7
     validations:
       required: true
   - type: input
     id: game_version
     attributes:
-      label: Game Version & Platform
-      placeholder: e.g. Silksong 1.0.30000 / Windows 11 or Linux Proton
+      label: Game Version & Platform / 游戏版本与平台
+      placeholder: e.g. Silksong 1.0.30000 / Windows 11, Xbox PC, or Linux Proton
     validations:
       required: true
   - type: textarea
     id: description
     attributes:
-      label: What happened?
-      description: Describe the issue and steps to reproduce.
+      label: What happened? / 问题描述与复现步骤
+      description: Describe the issue, map area/scene if relevant, and clear steps to reproduce. / 请描述问题现象、涉及的地图区域或场景，以及复现步骤。
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: BepInEx LogOutput.log (relevant excerpt)
+      label: BepInEx Log / BepInEx 日志 (LogOutput.log)
+      description: Paste the relevant excerpt from BepInEx/LogOutput.log if available. / 如有报错或异常，请粘贴 BepInEx/LogOutput.log 中的相关日志片段。
       render: text

@@ -1,18 +1,21 @@
-name: Feature Request
-description: Suggest a new map feature, UX improvement, or configuration option
+name: Feature Request / 功能建议
+description: Suggest a new map feature, UX improvement, or configuration option / 提出新功能、交互体验或配置项建议
 title: "[Feature]: "
+type: "Feature"
 labels: ["enhancement"]
+assignees: ["ghideinm"]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: Problem or Use Case
-      description: What gameplay or map navigation pain point does this solve?
+      label: Problem or Use Case / 需求场景与痛点
+      description: What gameplay or map navigation pain point does this solve? / 希望解决什么游玩或看图导航时的痛点？
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed Solution
+      label: Proposed Solution / 期望方案
+      description: Describe the expected behavior or configuration option. / 描述期望的交互效果或配置方式。
     validations:
       required: true

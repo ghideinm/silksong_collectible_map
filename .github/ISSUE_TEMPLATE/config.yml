@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: README & Usage Guide / 安装说明与使用指南
+    url: https://github.com/ghideinm/silksong_collectible_map#readme
+    about: Check installation steps, hotkeys, and troubleshooting before opening an issue. / 提交问题前可先查阅安装步骤、快捷键与常见排查说明。
