@@ -16,14 +16,14 @@
 
 ## 核心特性
 
-- **无缝融合原版大地图**：1x 概览完整保留游戏原版 `Wide Map` 区域方块总览与翻页滑动；放大零闪屏平滑进入 `1x / 2x / 3x` 高清拼接真实物理地形，按 `Esc / B` 平滑淡出回 `Wide Map`。
-- **原版原生图标全覆盖（零硬编码表）**：动态提取游戏原版 `tk2dSprite` 大黄蜂罗盘图标、死亡丝茧（`Shade_Pin`，悬停显示房间与内含念珠数）、全部激活的主/支线任务图钉（`QuestMapMarker`）、钟道车站 / 传运站 / 商人 / 温泉（`MapPin`）、玩家自插图钉（`placedMarkers`）、全收集物与长椅，自动兼容后续 DLC。
-- **视野外边缘指向箭头**：大地图上当死亡丝茧、激活任务或自定义信标位于当前视野外时，自动在视口边缘贴附带方向的原生图标箭头。
+- **无缝融合原版大地图 & 5 色图钉菜单**：1x 概览完整保留游戏原版 `Wide Map` 区域方块总览与翻页滑动；放大零闪屏平滑进入 `1x / 2x / 3x` 高清拼接真实物理地形，直接复用原版 5 色 `MapMarkerMenu`（选色、库存计数与 `placedMarkers` 双向同步），按 `Esc / B` 平滑淡出回 `Wide Map`。
+- **原版原生图标全覆盖（零硬编码表）**：动态提取游戏原版 `tk2dSprite` 大黄蜂罗盘图标、死亡丝茧（`Shade_Pin`，悬停显示房间与内含念珠数）、全部激活的主/支线任务图钉（`QuestMapMarker`）、钟道车站 / 传运站 / 商人 / 温泉（`MapPin`）、玩家自插图钉、全收集物与长椅，并在主地图门口自动投射室内子房间长椅（`ShowIndoorBenchesOnMainMap`）；支持按房聚合高亮**已接取未完成祈愿的目标怪物与掉落点**（`ShowActiveWishTargets`）以及**可钓鱼区域与所需鱼饵/渔获清单**（`ShowFishingSpots`，已钓获自动打勾），自动兼容后续 DLC。
+- **动态暗墙/机关门图层 & 双迷雾滑块**：实时追踪并渲染可破坏墙与机关门，打通后在大地图、快捷预览与小地图中同步隐藏；支持独立调节「未进入房间不透明度」与「未购图区域不透明度」，并在大地图视口边缘为离屏任务、死亡丝茧与自定义信标贴附方向箭头。
 - **角落实时小地图 & 快捷预览图**：支持 4 角落停靠（`TopLeft` 自动避让血量与灵丝 HUD）、3 种边框风格（经典细框 / 丝绸四角标 / 无边框漂浮）、3 档 GPU `SoftMask` 迷雾画质、实时房间剩余数与丝绸探索足迹。
-- **原版地图独立切换开关**：F1 `01. 常规与语言` 提供相互独立的 `UseVanillaFullMap`（切换为原版大地图）与 `UseVanillaQuickMap`（切换为原版快捷预览地图），开启任一项即完全交还该视图给原版逻辑（不影响另一视图与小地图；旧版 `ReplaceQuickMap = false` 会自动无感迁移）。
-- **16:9 实景悬停预览卡 & 三档安全传送**：进房后台无感离屏抓拍实景缩略图，支持「仅长椅 / 全图标 / 任意空降」3 档传送模式，附带安全落点防卡墙计算、落地无敌保护与柔和金色丝绸边缘光晕。
+- **纯缩放驱动的原版地图双向平滑切换**：零额外界面按钮与冗余热键——在真实地形大地图缩至最低倍率后继续向外拉远（手柄右摇杆下推 / `-` 持续 `0.52s`，或鼠标滚轮向下连滚 4 格），以 `0.32s` SmoothStep 双向交叉淡入淡出无缝切至原版手绘地图；在原版手绘态持续向上放大（右摇杆上推 / `+` 持续 `0.48s`，或滚轮向上连滚 3 格）即平滑淡入真实地形，附带冷却防抖与松手防弹跳保护，且快捷预览地图自动跟随大地图当前图层模式（F1 `01. 常规与语言` 仍保留独立的 `UseVanillaFullMap` / `UseVanillaQuickMap` 永久开关）；大地图严格保持单光标互斥（手柄/键盘态仅显示中心十字准星、鼠标态仅显示系统指针）。
+- **16:9 实景悬停预览卡 & 意图驱动交互**：进房后台无感离屏抓拍长椅、收集物与**未探索出口**的 16:9 实景缩略图（悬停青色出口菱形可查看目标房间与实景）；支持「仅长椅 / 全图标 / 任意空降」3 档安全传送（含室内长椅一步直传、坐姿长椅自动起身防回弹、离岛自动居中与防卡墙落点校准），对着未解锁长椅/收集物连按 3 次确认、或在房间空地用**鼠标左键 / `Enter`** 连按 4 次即可**本次游戏临时解锁**（空地短按 `Z` / 手柄 `A` 保留给原版 5 色图钉菜单，互不冲突），长按确认键（`0.65s` 圆形蓄力环）可自然循环切换迷雾模式。
 - **地图语言与 F1 面板语言独立解耦**：`Map UI Language` 与 `F1 Menu Language` 均支持 `Auto / English / Chinese` 实时热切。
-- **纯 C# 后台建包与热重载**：首次运行、检测到游戏资源版本变化或切换清晰度档位时，自动在后台线程解析场景资源并带进度条热重载。
+- **纯 C# 后台建包与第三方 Mod 兼容**：首次运行、检测到游戏资源版本变化或切换清晰度档位时，自动在后台线程解析场景资源并带进度条热重载；内置 `Image.sprite` 赋值异常隔离与延迟 UI 初始化，兼容修改原生贴图的第三方 Mod。
 
 ---
 
@@ -48,20 +48,18 @@
    ```
 3. 启动游戏即可。首次进入时插件会在后台自动解析本地游戏资源并生成地形缓存（右上角/屏幕提示带进度条），无需任何手工脚本。
 
-> **配置文件迁移说明**：若你曾使用早期本地开发版（`local.silksong.collectiblemap.cfg`），插件会在首次启动时自动复制并迁移到新配置文件 `BepInEx/config/io.github.ghideinm.silksong.collectiblemap.cfg`。
-
 ---
 
 ## 快捷键与手柄操作（大地图放大态）
 
 | 操作 | 键盘 / 鼠标 | 手柄 |
 | :--- | :--- | :--- |
-| 平移地图 | 鼠标左键拖拽 / `WASD` / 方向键 | 左摇杆 / 十字键 |
+| 平移地图 | 鼠标左键拖拽 / 游戏内移动键 / 方向键 | 左摇杆 / 十字键 |
 | 缩放地图 | 鼠标滚轮 / `+` `-` | 右摇杆上下 |
 | 居中大黄蜂 | `Space` | `MenuSuper` |
-| 传送到悬停目标 / 空降 | 左键点击 / `Enter` / `T` | `A`（确认 / 跳跃） |
-| 切换迷雾 / 透视模式 | `G` | `X`（攻击） |
-| 切换传送权限档位 | `V` | `RT`（冲刺） |
+| 传送 / 连点临时解锁 / 打开原版图钉菜单 | 短按左键 / `Enter` / 确认键（默认 `Z`；空地 4 连点解锁任意空降仅限鼠标左键 / `Enter`，空地按 `Z` 始终打开原版图钉菜单） | 短按 `A`（`MenuSubmit`；图标 3 连点临时解锁，空地直接打开原版图钉菜单） |
+| 循环切换迷雾 / 透视模式 | **长按左键（不拖拽）或 `Enter` / `Z`（`0.65s` 圆形蓄力环）** | **长按 `A`（`0.65s` 圆形蓄力环）** |
+| 原版手绘大地图 ↔ 真实地形切换 | 缩至最低倍率后向下连滚 4 格或按住 `-` `0.52s` 淡出至原版手绘；原版态向上连滚 3 格或按住 `+` `0.48s` 淡入真实地形（`0.32s` 双向交叉淡入淡出，快捷预览自动跟随） | 缩至最低倍率后右摇杆持续下推 `0.52s` 淡出至原版手绘；原版态右摇杆持续上推 `0.48s` 淡入真实地形 |
 | 插 / 清除自定义信标 | 鼠标右键 / `B` | `R3`（右摇杆按下 / 挑衅） |
 | 缩回原版区域总览（Wide Map） | `Esc` | `B`（取消） |
 | 开关角落小地图（全局） | `F9` | — |
@@ -74,7 +72,7 @@
 - **Linux / Steam Deck 下按 `F1` 中文配置名显示为方块（`口口口`）？**
   - 这是 Steam Linux `pressure-vessel` 容器隔离系统字体导致的 Unity IMGUI 已知限制。只需在 `F1` 中将 `Map UI Language` 设为 `Chinese`、将 `F1 Menu Language` 设为 `English`，即可让游戏内地图全部显示高清中文，同时 F1 面板清爽无乱码。
 - **更新游戏或安装 DLC 后地图缺失新房间？**
-  - 插件默认开启 `Auto Rebuild On Update`，检测到 `catalog.hash` 变动时会自动后台重建；也可在 F1 的 `Cache & Performance` 分组里一键手动触发重建。
+  - 插件默认开启 `Auto Rebuild on Game Update`（`AutoRebuildOnGameUpdate` / `游戏更新时自动重建底包`），检测到 `catalog.hash` 变动时会自动后台重建；也可在 F1 的 `06. Cache & Performance`（`06. 缓存与性能`）分组里勾选 `Rebuild Terrain Cache Now`（`ManualRebuildNow` / `立即重建地形底包（触发）`）手动重建。
 
 ---
 
@@ -93,39 +91,48 @@ silksong_collectible_map/
 ├── src/
 │   └── SilksongCollectibleMap/
 │       ├── SilksongCollectibleMap.csproj
-│       ├── Plugin.cs                         # 插件生命周期、配置项绑定、平滑缩放与重建调度
+│       ├── Plugin.cs                         # 插件生命周期、延迟 UI 初始化、平滑缩放与主循环调度
+│       ├── Plugin.Config.cs                  # 6 大分组中英双语 F1 配置项绑定与热切回调
 │       ├── Plugin.FullMap.cs                 # 大地图键鼠与全手柄交互调度
 │       ├── Plugin.GuiStyles.cs               # 字体探测、HUD 度量与冷启动兜底提示
-│       ├── Plugin.Hooks.cs                   # Harmony 钩子（零闪屏 ZoomIn / 平滑 ZoomOut）
+│       ├── Plugin.Hooks.cs                   # Harmony 钩子（零闪屏 ZoomIn / 平滑 ZoomOut / 图钉菜单复用）
+│       ├── Plugin.Rebuild.cs                 # 后台地形缓存重建调度、进度上报与热重载
 │       ├── Core/
 │       │   ├── FogMaskCodec.cs               # 纯 C# RLE 编解码、Gamma 迷雾与面板描边算法
+│       │   ├── FullMapGestureRules.cs        # 意图驱动确认键手势（连点解锁、长按迷雾蓄力与防误触规则）
+│       │   ├── IndoorBenchResolver.cs        # 室内子房间长椅到主地图门口的投射匹配规则
 │       │   ├── Localization.cs               # 中英单语动态热切与 ConfigurationManager 刷新
 │       │   ├── MapData.cs                    # 地图索引数据结构与 Alpha8 迷雾纹理管理
-│       │   ├── MapOverrideRules.cs           # 原版大地图/快捷预览独立开关与旧配置迁移规则
+│       │   ├── MapOverrideRules.cs           # 原版大地图/快捷预览开关、离岛自动居中与旧配置迁移规则
 │       │   ├── MinimapVisibilityRules.cs     # 角落小地图冲刺/过场显隐规则
-│       │   └── PngWriter.cs                  # 零依赖纯 C# 后台线程 PNG 编码器
+│       │   ├── PngWriter.cs                  # 零依赖纯 C# 后台线程 PNG 编码器
+│       │   ├── SpriteAssignGuard.cs          # 第三方 Image.sprite Hook 异常隔离与日志去重
+│       │   ├── TeleportBenchRules.cs         # 坐姿长椅起身判定与传送前状态校验规则
+│       │   └── WishAndFishingRules.cs        # 祈愿目标按房聚合与可钓鱼区域渔获格式化规则
 │       ├── Interop/
 │       │   └── GameReflection.cs             # 游戏反射成员集中注册表与启动健康自检
 │       ├── Tracking/
 │       │   ├── GameStateTracker.cs           # 探索进度、收集物状态与刷新主流程
 │       │   ├── GameStateTracker.Sprites.cs   # 原生 tk2d/UI 图标提取与程序化兜底图标
 │       │   ├── GameStateTracker.NativePins.cs # 空间投影、任务图钉、原生 POI、自插图钉与丝茧
-│       │   └── GameStateTracker.Persistence.cs # SceneData 快照与 PlayerData 条件求值
+│       │   ├── GameStateTracker.Persistence.cs # SceneData 快照与 PlayerData 条件求值
+│       │   └── GameStateTracker.WishAndFishing.cs # 已接取祈愿目标点与可钓鱼区域实时追踪
 │       ├── Terrain/
 │       │   ├── TerrainCacheBuilder.cs        # 纯 C# 跨平台底包重建流水线与安全落点计算
 │       │   ├── TerrainCacheBuilder.Models.cs # 区域配色表、过滤规则与内部数据结构
 │       │   ├── TerrainCacheBuilder.Extractor.cs # AssetsTools.NET 场景资源包并行解析
 │       │   ├── TerrainCacheBuilder.Collectibles.cs # 纯 C# 收集物与迷途跳蚤提取
-│       │   └── TerrainCacheBuilder.LayoutAndRender.cs # 图拉普拉斯 CG 拼接、分块渲染与 RLE
+│       │   └── TerrainCacheBuilder.LayoutAndRender.cs # 图拉普拉斯 CG 拼接、FFD 排版、分块渲染与 RLE
 │       ├── Services/
-│       │   ├── PreviewCaptureService.cs      # 进房无感离屏实景抓拍与 O(1) LRU 缓存
-│       │   └── TeleportService.cs            # 安全跨房传送、落地无敌保护与边缘光晕
+│       │   ├── PreviewCaptureService.cs      # 进房无感离屏实景抓拍（含未探索出口）与 O(1) LRU 缓存
+│       │   └── TeleportService.cs            # 安全跨房传送、坐姿长椅起身、落地无敌保护与边缘光晕
 │       └── UI/
-│           ├── NativeMapCanvas.cs            # 原生 HudCamera Canvas、SoftMask 合成与边缘箭头
-│           ├── NativeMapCanvas.FullMap.cs    # 大地图渲染、实景悬停预览卡与极简底栏
-│           └── NativeMapCanvas.MiniAndQuick.cs # 快捷预览图、角落小地图与重建进度条
+│           ├── NativeMapCanvas.cs            # 原生 HudCamera Canvas、SoftMask 合成、动态障碍图层与边缘箭头
+│           ├── NativeMapCanvas.FullMap.cs    # 大地图渲染与 16:9 实景悬停预览卡
+│           ├── NativeMapCanvas.MiniAndQuick.cs # 快捷预览图、角落小地图与重建进度条
+│           └── NativeMapCanvas.Widgets.cs    # 通用 UGUI 面板、描边、圆环与图元辅助组件
 └── tests/
-    └── SilksongCollectibleMap.Tests/         # xUnit 单元测试（PNG 编码、RLE/迷雾算法、本地化等）
+    └── SilksongCollectibleMap.Tests/         # xUnit 单元测试与全图审计（地形分类、长椅/收集物、传送规则、本地化等）
 ```
 
 ---

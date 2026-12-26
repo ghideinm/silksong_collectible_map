@@ -51,6 +51,6 @@ SILKSONG_GAME_DIR="/path/to/Hollow Knight Silksong" \
 
 ## Releasing a New Version
 
-1. Bump `<Version>` in `Directory.Build.props`, `"version"` in `package.json`, and update `CHANGELOG.md`.
+1. Bump `<Version>` in `Directory.Build.props`, `"version"` in `package.json`, `versionNumber` in `thunderstore/thunderstore.toml`, and update `CHANGELOG.md`.
 2. Push to `main` and create an annotated tag matching `v<Version>` (e.g. `v2.3.0`).
 3. GitHub Actions `.github/workflows/release.yml` automatically validates version parity, runs tests, packages the ZIP + `SHA256SUMS.txt`, and publishes the GitHub Release.

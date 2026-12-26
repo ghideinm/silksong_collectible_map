@@ -29,9 +29,9 @@ Hollow Knight Silksong/
 正常启动后，日志中应依次看到以下三条关键信息：
 
 ```text
-[SilksongCollectibleMap] Reflection health check OK (83/83 bindings verified).
+[SilksongCollectibleMap] Reflection health check OK (116/116 bindings verified).
 [真实地形地图] 底包加载成功: ...
-[SilksongCollectibleMap v...] Initialized. Press F9 for minimap, F1 for config.
+[SilksongCollectibleMap v...] Awake 完成 (...); UI 将在 Start() 延迟初始化。Press F9 for minimap, F1 for config.
 ```
 
 - 如果出现 `Missing ... required game reflection binding(s)` 警告，通常表示游戏刚刚推送了较大版本更新，请附上完整日志提交 Bug Report。
@@ -42,7 +42,7 @@ Hollow Knight Silksong/
 | 现象 | 原因与解决方法 |
 | :--- | :--- |
 | **Linux / Steam Deck 下按 `F1` 中文显示方块（`口口口`）** | Steam `pressure-vessel` 容器隔离系统字体导致 Unity IMGUI 缺字。建议安装原版英文 `ConfigurationManager`，并在 `F1` 中将 `Map UI Language` 设为 `Chinese`、`F1 Menu Language` 设为 `English`。 |
-| **游戏更新或装了 DLC 后缺少新房间/收集物** | 插件默认开启 `Auto Rebuild On Update` 会自动检测 `catalog.hash` 重建；也可在 `F1` → `Cache & Performance` 手动勾选 `Manual Rebuild Now` 强制重建。 |
+| **游戏更新或装了 DLC 后缺少新房间/收集物** | 插件默认开启 `Auto Rebuild on Game Update`（`AutoRebuildOnGameUpdate`）会自动检测 `catalog.hash` 重建；也可在 `F1` → `06. Cache & Performance`（`06. 缓存与性能`）手动勾选 `Rebuild Terrain Cache Now`（`ManualRebuildNow`）强制重建。 |
 | **出现双小地图、大地图重叠或按键冲突** | 请检查是否同时安装了其他接管原版大地图或常驻小地图的 Mod；可按 `F9` 临时隐藏小地图或在 `F1` 面板中排查冲突项。 |
 | **旧版配置去哪了？** | 早期 `BepInEx/config/local.silksong.collectiblemap.cfg` 会在首次启动时自动复制迁移为 `io.github.ghideinm.silksong.collectiblemap.cfg`。 |
 
@@ -52,7 +52,7 @@ Hollow Knight Silksong/
 
 为了能最快复现并修复问题，提交 [Bug Report](https://github.com/ghideinm/silksong_collectible_map/issues/new?template=bug_report.yml) 时请尽量提供：
 
-1. **Mod 版本号**（如 `2.2.0`）与 **游戏版本 / 平台**（Windows / Linux Proton / Linux 原生 / Steam Deck）
+1. **Mod 版本号**（如 `2.4.0`）与 **游戏版本 / 平台**（Windows / Linux Proton / Linux 原生 / Steam Deck）
 2. **复现步骤**（具体操作、所在房间名、键鼠还是手柄）
 3. **`BepInEx/LogOutput.log` 中相关日志片段**（重点包含 `SilksongCollectibleMap`、`Warning`、`Error`、`Exception` 行）
 4. 若为画面/图标错位问题，附上一张游戏内截图会极大加快排查速度。

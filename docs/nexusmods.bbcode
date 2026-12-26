@@ -9,14 +9,14 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 
 [size=3][b]Key Features[/b][/size]
 [list]
-[*][b]Seamless Vanilla Map Integration:[/b] Preserves vanilla [i]Wide Map[/i] zone overview & paging when zoomed out; zooms cleanly with [b]zero vanilla flash[/b] into tiled 1x / 2x / 3x real terrain and smoothly cross-fades back out on [b]Esc / B[/b].
-[*][b]Full Native Icon Parity:[/b] Dynamically extracts vanilla [b]tk2dSprite[/b] Hornet compass icon, death cocoon ([b]Shade_Pin[/b], with room & rosary hover card), active main/side quest pins ([b]QuestMapMarker[/b]), Bellway / Ventrica / Vendor / Hot Spring landmarks ([b]MapPin[/b]), player-placed custom markers, collectibles, and benches.
-[*][b]Off-Screen Edge Arrows:[/b] Automatically shows directional native-icon arrows along the full-map border when active quests, death cocoon, or custom waypoints are off-screen.
+[*][b]Seamless Vanilla Map & 5-Color Marker Menu Integration:[/b] Preserves vanilla [i]Wide Map[/i] zone overview & paging when zoomed out; zooms cleanly with [b]zero vanilla flash[/b] into tiled 1x / 2x / 3x real terrain, natively reuses Silksong's 5-color [b]MapMarkerMenu[/b] (color switching, stock counters, and bidirectional sync), and smoothly cross-fades back out on [b]Esc / B[/b].
+[*][b]Full Native Icon Parity, Active Wish Targets & Fishing Spots:[/b] Dynamically extracts vanilla [b]tk2dSprite[/b] Hornet compass icon, death cocoon ([b]Shade_Pin[/b], with room & rosary hover card), active main/side quest pins ([b]QuestMapMarker[/b]), Bellway / Ventrica / Vendor / Hot Spring landmarks ([b]MapPin[/b]), player-placed custom markers, collectibles, and benches—projects indoor sub-room benches onto main-map entrances ([b]ShowIndoorBenchesOnMainMap[/b]), highlights per-room target enemies & drop spots for active uncompleted Wishes ([b]ShowActiveWishTargets[/b]), and marks fishable waters with required lures & catchable species/items ([b]ShowFishingSpots[/b]).
+[*][b]Dynamic Breakable Walls / Gates & Dual Fog Sliders:[/b] Live runtime layer tracks breakable walls and gates across Full Map, Quick Map, and Minimap (hiding cleared barriers in real time); independently adjust [b]UnvisitedRoomOpacity[/b] and [b]UnmappedZoneOpacity[/b], with off-screen directional edge arrows for active quests, death cocoon, and custom waypoints.
 [*][b]Live Corner Minimap & Quick Map Replacement:[/b] 4 corner anchors ([b]TopLeft[/b] auto-avoids HUD), 3 frame styles (Classic / Corner Brackets / Frameless), 3 GPU SoftMask fog quality tiers, live room remaining counter, and silk breadcrumb trail.
-[*][b]Independent Vanilla Map Switches:[/b] F1 [i]01. General & Language[/i] offers separate [b]UseVanillaFullMap[/b] and [b]UseVanillaQuickMap[/b] toggles to fully revert either view back to vanilla Silksong without affecting the other view or the minimap (legacy [b]ReplaceQuickMap = false[/b] migrates automatically).
-[*][b]16:9 In-Game Hover Snapshots & 3-Tier Safe Teleport:[/b] Subtly captures off-screen room previews while exploring; supports Bench-Only / All-Icon / Free-Drop teleport with collision-safe landing, brief invulnerability, and golden arrival vignette.
+[*][b]Pure Zoom-Driven Vanilla / Real-Terrain Cross-Fade:[/b] Zero extra buttons or hotkeys—at minimum Real-Terrain zoom, hold zoom-out (Right Stick Down / [b]-[/b] for [b]0.52s[/b], or scroll down 4 notches) to smoothly [b]0.32s[/b] cross-fade into the vanilla hand-drawn full map, and hold zoom-in (Right Stick Up / [b]+[/b] for [b]0.48s[/b], or scroll up 3 notches) to return; Quick Map follows automatically, with strict single-cursor exclusivity (crosshair XOR mouse pointer).
+[*][b]16:9 Hover Snapshots (Including Unexplored Exits) & Intent-Driven Interactions:[/b] Subtly captures off-screen room previews for benches, collectibles, and unexplored exits while exploring; supports 3-tier safe teleport (1-step indoor bench warps, safe bench stand-up, automatic island recentering, collision-safe landing, and arrival invulnerability)—tap Confirm 3× on a locked bench/pin or [b]Left-click / Enter 4×[/b] on empty room space to temporarily unlock for this session (empty-space [b]Z / A[/b] opens the vanilla 5-color marker menu), and [b]hold Confirm (0.65s radial ring)[/b] to cycle fog modes naturally.
 [*][b]Decoupled Map UI & F1 Menu Languages:[/b] Independently configure [b]Map UI Language[/b] and [b]F1 Menu Language[/b] ([b]Auto / English / Chinese[/b]) with live hot-switching.
-[*][b]Pure-C# Automatic Cache Builder:[/b] Parses game Addressables on a background thread with a live progress bar—no external scripts or texture packs needed.
+[*][b]Pure-C# Automatic Cache Builder & Mod Compatibility:[/b] Parses game Addressables on a background thread with a live progress bar, and isolates third-party [b]Image.sprite[/b] hook conflicts automatically.
 [/list]
 
 [size=3][b]Installation[/b][/size]
@@ -29,12 +29,12 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [size=3][b]Controls (Keyboard, Mouse & Controller)[/b][/size]
 [spoiler]
 [list]
-[*][b]Pan:[/b] Left-drag / [b]WASD[/b] / Arrow keys / Left Stick / D-Pad
+[*][b]Pan:[/b] Left-drag / Bound movement keys / Arrow keys / Left Stick / D-Pad
 [*][b]Zoom:[/b] Mouse wheel / [b]+ -[/b] / Right Stick Up & Down
 [*][b]Center on Hornet:[/b] [b]Space[/b] / [b]MenuSuper[/b]
-[*][b]Teleport to Hovered Target / Free-Drop:[/b] Left-click / [b]Enter[/b] / [b]T[/b] / Controller [b]A[/b]
-[*][b]Toggle Fog / Reveal All:[/b] [b]G[/b] / Controller [b]X[/b]
-[*][b]Cycle Teleport Mode:[/b] [b]V[/b] / Controller [b]RT[/b]
+[*][b]Teleport / Multi-Tap Temp Unlock / Vanilla 5-Color Markers:[/b] Short Left-click / [b]Enter[/b] / Confirm ([b]Z[/b]) / Controller [b]A[/b]
+[*][b]Cycle Fog / Reveal All:[/b] [b]Hold Confirm (0.65s radial ring)[/b] — stationary Left-click / [b]Enter[/b] / [b]Z[/b] / Controller [b]A[/b]
+[*][b]Flip Vanilla Map ↔ Real Terrain:[/b] At min zoom, keep zooming out (Right Stick Down / [b]-[/b] 0.52s, or wheel down 4 notches) to cross-fade into Vanilla Map; in Vanilla Map, hold zoom-in (Right Stick Up / [b]+[/b] 0.48s, or wheel up 3 notches) to return (0.32s smooth cross-fade; Quick Map follows automatically)
 [*][b]Place / Clear Custom Waypoint:[/b] Right-click / [b]B[/b] / Controller [b]R3[/b]
 [*][b]Zoom Out to Wide Map:[/b] [b]Esc[/b] / Controller [b]B[/b]
 [*][b]Toggle Corner Minimap / Open Config:[/b] [b]F9[/b] / [b]F1[/b]
@@ -45,7 +45,7 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [spoiler]
 [list]
 [*][b]Chinese labels show as boxes in F1 menu on Linux / Steam Deck?[/b] Set [b]Map UI Language = Chinese[/b] and [b]F1 Menu Language = English[/b] with the original English ConfigurationManager—the map stays full Chinese while F1 stays crisp.
-[*][b]Game updated or new DLC installed?[/b] [b]Auto Rebuild On Update[/b] detects [i]catalog.hash[/i] changes automatically, or trigger [b]Manual Rebuild Now[/b] under [i]Cache & Performance[/i] in F1.
+[*][b]Game updated or new DLC installed?[/b] [b]Auto Rebuild on Game Update[/b] ([i]AutoRebuildOnGameUpdate[/i]) detects [i]catalog.hash[/i] changes automatically, or trigger [b]Rebuild Terrain Cache Now[/b] ([i]ManualRebuildNow[/i]) under [i]06. Cache & Performance[/i] in F1.
 [*][b]Why are some connected rooms slightly offset?[/b] Silksong's world is non-Euclidean at 1:1 physical scale, so the layout stitcher offsets overlapping rooms to keep every room readable without overlapping terrain.
 [*][b]Found a bug?[/b] Please check the [b]BUGS[/b] tab or open an issue on [url=https://github.com/ghideinm/silksong_collectible_map/issues]GitHub Issues[/url] with your mod version and [i]BepInEx/LogOutput.log[/i].
 [/list]
@@ -58,13 +58,13 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 
 [size=3][b]核心特性[/b][/size]
 [list]
-[*][b]无缝融合原版大地图：[/b]1x 缩略总览完整保留原版 [b]Wide Map[/b] 区域方块与翻页交互；放大[b]零帧闪屏[/b]切入 1x / 2x / 3x 高清拼接真实物理地形，按 [b]Esc / B[/b] 平滑交叉淡出回总览。
-[*][b]原版原生图标全覆盖：[/b]动态提取游戏原生 [b]tk2dSprite[/b] 大黄蜂罗盘头像、死亡丝茧（[b]Shade_Pin[/b]，悬停显示房间与留存念珠数）、全部激活的主/支线任务图钉、钟道车站/传运站/商人/温泉设施、玩家自插图钉、全收集物与长椅。
-[*][b]三向离屏边缘箭头：[/b]视野外的激活任务、死亡丝茧与自定义信标会自动在屏幕边缘贴附带方向的原生图标箭头。
+[*][b]无缝融合原版大地图 & 5 色图钉菜单：[/b]1x 缩略总览完整保留原版 [b]Wide Map[/b] 区域方块与翻页交互；放大[b]零帧闪屏[/b]切入 1x / 2x / 3x 高清拼接真实物理地形，直接复用原版 5 色 [b]MapMarkerMenu[/b]（选色、库存计数与双向同步），按 [b]Esc / B[/b] 平滑交叉淡出回总览。
+[*][b]原版原生图标全覆盖、祈愿目标点 & 可钓鱼水域：[/b]动态提取游戏原生 [b]tk2dSprite[/b] 大黄蜂罗盘头像、死亡丝茧（[b]Shade_Pin[/b]，悬停显示房间与留存念珠数）、全部激活的主/支线任务图钉、钟道车站/传运站/商人/温泉设施、玩家自插图钉、全收集物与长椅，支持主地图门口投射室内长椅（[b]ShowIndoorBenchesOnMainMap[/b]）、按房聚合高亮已接取未完成祈愿的目标怪物与掉落点（[b]ShowActiveWishTargets[/b]），以及标识可钓鱼区域与所需鱼饵/渔获清单（[b]ShowFishingSpots[/b]）。
+[*][b]动态暗墙/机关门图层 & 双迷雾滑块：[/b]实时追踪可破坏墙与机关门，打通后在大地图、快捷预览与小地图同步消失；支持独立调节「未进入房间不透明度」与「未购图区域不透明度」，并在屏幕边缘为离屏任务、死亡丝茧与自定义信标贴附方向箭头。
 [*][b]角落实时小地图 & 快捷预览图：[/b]支持 4 角落停靠（左上角自动避让血条 HUD）、3 种边框风格、3 档 GPU SoftMask 迷雾画质、实时房间剩余数与丝绸探索足迹。
-[*][b]原版地图独立切换开关：[/b]F1 [i]01. 常规与语言[/i] 提供相互独立的 [b]UseVanillaFullMap[/b]（切换为原版大地图）与 [b]UseVanillaQuickMap[/b]（切换为原版快捷预览地图），开启后对应视图 100% 退回原版逻辑，互不影响（旧版 [b]ReplaceQuickMap = false[/b] 自动无感迁移）。
-[*][b]16:9 实景悬停预览卡 & 三档安全传送：[/b]进房后台无感抓拍实景缩略图；支持「仅长椅 / 全图标 / 任意空降」3 档传送，附带安全落点防卡墙计算、落地无敌保护与金色丝绸边缘光晕。
-[*][b]地图语言与 F1 面板语言独立解耦：[/b]支持地图中文 + 英文 F1 并行，彻底规避 Linux / Steam Deck 下 F1 面板中文方块问题。
+[*][b]纯缩放驱动的原版地图双向平滑切换：[/b]零额外按钮与冗余热键——在真实地形缩至最低倍率后继续拉远（右摇杆下推 / [b]-[/b] 持续 [b]0.52s[/b]，或滚轮向下连滚 4 格），以 [b]0.32s[/b] 双向交叉淡入淡出切至原版手绘地图；在原版态持续向上放大（右摇杆上推 / [b]+[/b] 持续 [b]0.48s[/b]，或滚轮向上连滚 3 格）即可平滑淡入真实地形；快捷预览自动跟随大地图当前模式，且大地图严格保持单光标互斥（手柄/键盘仅十字准星、鼠标仅系统指针）。
+[*][b]16:9 实景悬停预览卡（含未探索出口）& 意图驱动交互：[/b]进房后台无感抓拍长椅、收集物与未探索出口的实景缩略图；支持「仅长椅 / 全图标 / 任意空降」3 档安全传送（含室内长椅一步直传、坐姿起身防回弹、离岛自动居中与防卡墙落点校准）——连点未解锁长椅/图标 3 次或用[b]鼠标左键 / Enter[/b] 连点空地 4 次可[b]本次游戏临时解锁[/b]（空地短按 [b]Z / A[/b] 保留打开原版图钉菜单），[b]长按确认键（0.65s 圆形蓄力环）[/b]可自然循环切换迷雾模式。
+[*][b]地图语言解耦 & 第三方 Mod 兼容：[/b]支持地图中文 + 英文 F1 并行，彻底规避 Linux / Steam Deck 下 F1 面板中文方块问题；内置 [b]Image.sprite[/b] Hook 异常隔离，兼容修改原生贴图的第三方 Mod。
 [/list]
 
 [size=3][b]安装方法[/b][/size]
@@ -77,12 +77,12 @@ A pure-C# BepInEx 5 plugin for [i]Hollow Knight: Silksong[/i] that dynamically e
 [size=3][b]完整键鼠与手柄快捷键[/b][/size]
 [spoiler]
 [list]
-[*][b]平移地图：[/b]鼠标左键拖拽 / [b]WASD[/b] / 方向键 / 手柄左摇杆或十字键
+[*][b]平移地图：[/b]鼠标左键拖拽 / 游戏内移动键 / 方向键 / 手柄左摇杆或十字键
 [*][b]缩放地图：[/b]鼠标滚轮 / [b]+ -[/b] / 手柄右摇杆上下
 [*][b]居中大黄蜂：[/b][b]Space[/b] / 手柄 [b]MenuSuper[/b]
-[*][b]传送到悬停目标 / 任意空降：[/b]左键点击 / [b]Enter[/b] / [b]T[/b] / 手柄 [b]A[/b]
-[*][b]切换迷雾 / 全图透视：[/b][b]G[/b] / 手柄 [b]X[/b]
-[*][b]切换传送权限档位：[/b][b]V[/b] / 手柄 [b]RT[/b]
+[*][b]传送 / 连点临时解锁 / 打开原版 5 色图钉：[/b]短按左键 / [b]Enter[/b] / 确认键（默认 [b]Z[/b]） / 手柄 [b]A[/b]
+[*][b]循环切换迷雾 / 全图透视：[/b][b]长按确认键（0.65s 圆形蓄力环）[/b]——静止按住左键 / [b]Enter[/b] / [b]Z[/b] / 手柄 [b]A[/b]
+[*][b]原版地图 ↔ 真实地形切换：[/b]缩至最低倍率后继续缩小（右摇杆下推 / [b]-[/b] 持续 0.52s，或滚轮向下连滚 4 格）淡出至原版手绘；原版态持续放大（右摇杆上推 / [b]+[/b] 持续 0.48s，或滚轮向上连滚 3 格）返回真实地形（0.32s 双向交叉淡入淡出，快捷预览自动跟随）
 [*][b]插 / 清除自定义信标：[/b]鼠标右键 / [b]B[/b] / 手柄 [b]R3[/b]
 [*][b]缩回原版区域总览：[/b][b]Esc[/b] / 手柄 [b]B[/b]
 [*][b]开关角落小地图 / 打开 F1 配置：[/b][b]F9[/b] / [b]F1[/b]

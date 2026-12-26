@@ -16,14 +16,14 @@ A pure-C#, cross-platform **real-terrain collectible map** BepInEx 5 plugin for 
 
 ## Features
 
-- **Seamless Vanilla Map Integration**: Preserves the vanilla `Wide Map` zone overview and paging when zoomed out; zooms smoothly with zero vanilla-map flash into tiled `1x / 2x / 3x` stitched physical terrain, and cross-fades back to `Wide Map` on `Esc / B`.
-- **Full Native Icon Parity (Zero Hardcoded Tables)**: Dynamically extracts vanilla `tk2dSprite` Hornet compass icon, death cocoon (`Shade_Pin`, with hover card showing room & rosaries), all active main/side quest markers (`QuestMapMarker`), Bellway / Ventrica / Vendor / Hot Spring pins (`MapPin`), player-placed custom markers (`placedMarkers`), collectibles, and benches—automatically future-proof for DLCs.
-- **Off-Screen Directional Edge Arrows**: Automatically clamps directional indicator arrows along the full-map viewport border for off-screen active quests, death cocoon, and custom waypoints.
+- **Seamless Vanilla Map & 5-Color Marker Menu Integration**: Preserves the vanilla `Wide Map` zone overview and paging when zoomed out; zooms smoothly with zero vanilla-map flash into tiled `1x / 2x / 3x` stitched physical terrain, natively reuses Silksong's 5-color `MapMarkerMenu` (color switching, stock counters, and bidirectional `placedMarkers` sync), and cross-fades back to `Wide Map` on `Esc / B`.
+- **Full Native Icon Parity (Zero Hardcoded Tables)**: Dynamically extracts vanilla `tk2dSprite` Hornet compass icon, death cocoon (`Shade_Pin`, with hover card showing room & rosaries), all active main/side quest markers (`QuestMapMarker`), Bellway / Ventrica / Vendor / Hot Spring pins (`MapPin`), player-placed custom markers, collectibles, and benches—plus projects indoor sub-room benches onto their main-map entrances (`ShowIndoorBenchesOnMainMap`), highlights per-room **active Wish target enemies & drop spots** (`ShowActiveWishTargets`), and marks **fishing spots with required lures & catch pools** (`ShowFishingSpots`, with caught `✓` checkmarks)—automatically future-proof for DLCs.
+- **Dynamic Breakable Walls / Gates & Dual Fog Sliders**: Tracks breakable walls and gates on a live runtime layer across Full Map, Quick Map, and Minimap (hiding cleared barriers in real time); independently tune `UnvisitedRoomOpacity` and `UnmappedZoneOpacity`, with directional edge arrows clamped along the full-map border for off-screen active quests, death cocoon, and custom waypoints.
 - **Live Corner Minimap & Quick Map Replacement**: Supports 4 corner anchors (`TopLeft` auto-avoids health/silk HUD), 3 frame styles (Classic Border / Corner Brackets / Frameless), 3 GPU `SoftMask` fog quality tiers, live room remaining counter, and silk breadcrumb trail.
-- **Independent Vanilla Map Switches**: F1 `01. General & Language` provides independent `UseVanillaFullMap` and `UseVanillaQuickMap` toggles to hand either view completely back to vanilla Silksong without affecting the other view or the minimap (legacy `ReplaceQuickMap = false` migrates automatically).
-- **16:9 In-Game Hover Snapshots & 3-Tier Safe Teleport**: Captures subtle off-screen room previews upon exploration and supports Bench-Only, All-Icon, and Free-Drop teleport modes with collision-safe landing calculation, brief invulnerability, and a soft golden arrival vignette.
+- **Pure Zoom-Driven Vanilla / Real-Terrain Cross-Fade**: Zero extra overlay buttons or redundant hotkeys—when zoomed all the way out in Real Terrain, keep pushing zoom-out (hold Right Stick Down / `-` for `0.52s`, or scroll wheel down 4 notches) to smoothly `0.32s` cross-fade into the vanilla hand-drawn full map; keep pushing zoom-in (hold Right Stick Up / `+` for `0.48s`, or scroll wheel up 3 notches) to cross-fade seamlessly back into real terrain with cooldown & release-latch anti-bounce protection. Quick Map automatically follows the Full Map's active layer mode (permanent `UseVanillaFullMap` / `UseVanillaQuickMap` defaults remain in F1 `01. General & Language`), and the Full Map strictly enforces single-cursor exclusivity (center crosshair for controller/keyboard XOR OS pointer for mouse).
+- **16:9 In-Game Hover Snapshots & Intent-Driven Interactions**: Silently captures off-screen 16:9 room previews for benches, collectibles, and **unexplored exits** (hover cyan exit diamonds to preview the doorway and target room); supports 3-tier safe teleport (including 1-step indoor bench warps, safe bench stand-up before warping, automatic recentering across main map and DLC islands, collision-safe landing, and arrival invulnerability)—tap Confirm 3× on a locked bench/collectible or **Left-click / `Enter` 4×** on empty room space to **temporarily unlock** that tier for the current session (empty-space `Z` / Controller `A` stays dedicated to the vanilla 5-color marker menu), and **hold Confirm (`0.65s` radial charge ring)** to cycle fog modes naturally without hotkey clutter.
 - **Decoupled Map UI & F1 Menu Languages**: Configure `Map UI Language` and `F1 Menu Language` independently (`Auto / English / Chinese`) with instant live switching.
-- **Pure-C# Background Cache Builder**: Automatically parses game Addressables scenes on a background thread with live progress indicator whenever the game updates or resolution tier changes.
+- **Pure-C# Background Cache Builder & Mod Compatibility**: Automatically parses game Addressables scenes on a background thread with a live progress indicator whenever the game updates or resolution tier changes; uses deferred UI init and `Image.sprite` guard isolation for compatibility with third-party sprite-swapping mods.
 
 ---
 
@@ -48,20 +48,18 @@ A pure-C#, cross-platform **real-terrain collectible map** BepInEx 5 plugin for 
    ```
 3. Launch the game. On first run, the plugin automatically builds the terrain cache in the background with a progress indicator.
 
-> **Config Migration**: Legacy config files (`local.silksong.collectiblemap.cfg`) are automatically copied to `BepInEx/config/io.github.ghideinm.silksong.collectiblemap.cfg` on first startup.
-
 ---
 
 ## Controls (Zoomed Full Map)
 
 | Action | Keyboard / Mouse | Controller |
 | :--- | :--- | :--- |
-| Pan map | Left-drag / `WASD` / Arrow keys | Left Stick / D-Pad |
+| Pan map | Left-drag / Bound movement keys / Arrow keys | Left Stick / D-Pad |
 | Zoom map | Mouse wheel / `+` `-` | Right Stick Up/Down |
 | Center on Hornet | `Space` | `MenuSuper` |
-| Teleport to hovered target / drop | Left-click / `Enter` / `T` | `A` (Confirm / Jump) |
-| Toggle fog / reveal-all mode | `G` | `X` (Attack) |
-| Cycle teleport permission tier | `V` | `RT` (Dash) |
+| Teleport / Multi-tap temp unlock / Vanilla 5-color markers | Short Left-click / `Enter` / Confirm (`Z`; empty-space 4-tap Free Drop unlock is Left-click / `Enter` only; empty-space `Z` opens vanilla markers) | Short `A` (`MenuSubmit`; 3-tap pin unlock, empty-space opens vanilla markers) |
+| Cycle fog / reveal-all mode | **Hold Left-click (stationary) or `Enter` / `Z` (`0.65s` radial ring)** | **Hold `A` (`0.65s` radial ring)** |
+| Flip Vanilla Hand-Drawn Map ↔ Real Terrain | At min zoom, scroll down 4 notches or hold `-` (`0.52s`) to fade into Vanilla Map; in Vanilla Map, scroll up 3 notches or hold `+` (`0.48s`) to fade back (`0.32s` smooth cross-fade; Quick Map follows automatically) | At min zoom, hold Right Stick Down (`0.52s`) to fade into Vanilla Map; in Vanilla Map, hold Right Stick Up (`0.48s`) to fade back |
 | Place / clear custom waypoint | Right-click / `B` | `R3` (Right Stick Press) |
 | Zoom back out to `Wide Map` | `Esc` | `B` (Cancel) |
 | Toggle corner minimap (global) | `F9` | — |
@@ -74,7 +72,7 @@ A pure-C#, cross-platform **real-terrain collectible map** BepInEx 5 plugin for 
 - **Why do Chinese labels in the `F1` menu appear as tofu boxes (`口口口`) on Linux / Steam Deck?**
   - Steam's `pressure-vessel` container isolates system fonts scanned by Unity's legacy IMGUI renderer. Set `Map UI Language = Chinese` and `F1 Menu Language = English` to keep full Chinese text inside the map while keeping the `F1` panel clean and readable.
 - **How do I rebuild the map after a game update or DLC?**
-  - `Auto Rebuild On Update` is enabled by default and detects `catalog.hash` changes automatically. You can also trigger a manual rebuild under `Cache & Performance` in `F1`.
+  - `Auto Rebuild on Game Update` (`AutoRebuildOnGameUpdate`) is enabled by default and detects `catalog.hash` changes automatically. You can also trigger `Rebuild Terrain Cache Now` (`ManualRebuildNow`) under `06. Cache & Performance` in `F1`.
 
 ---
 

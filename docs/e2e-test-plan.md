@@ -181,3 +181,40 @@
 4. **增量真机执行策略**：
    - 日常修复与小版本发布按「第二节映射表」仅选命中的 2–4 条核心真机用例回归（无需每次全量重跑 30 条）。
    - 仅当修改跨越核心渲染管线、输入状态机、反射基座或准备大版本合并时，才执行全量 19 条 P0 基线验证。
+
+---
+
+## 五、#17–#22 增量 E2E 专项用例（MTC-31 ~ MTC-38）
+
+- **`MTC-31`（P0）Schema v15 冷启动重建、反射健康全绿与新索引校验（R1 / `#20` `#22`）**
+  - **前置**：已部署最新 Release 版 `SilksongCollectibleMap.dll` 与 `AssetsTools.NET.dll`，安装目录保留旧版 `v13` 地形底包（或删除 `data/terrain_index.json`），使用独立 `1280x720` `ZH` `prefs` 沙盒冷启动。
+  - **步骤**：`linux-game-e2e` 冷启动进入标题/读档并等待后台重建线程自动完成热重载 → 进大地图截 `mtc31_01_rebuilt_v15_map.png` → 检查 `BepInEx/LogOutput.log` 与生成的 `data/terrain_index.json`。
+  - **PASS 标准**：日志确认 `[SilksongCollectibleMap] Reflection health check OK (116/116 bindings verified).`、触发 `升级地形底包格式至 v15，启动内置纯 C# 后台重建线程` 并完成 `[真实地形重建] 完成！` 与 `[真实地形地图] 地形底包已重建并热重载 (2x)`，且后续冷启动 `schema v15` 加载无误；`0` 条反射缺失或异常报错；`data/terrain_index.json` 含 `"schemaVersion": 15`、非空 `fishingSpots` 与 `wishSources`；随后 `dotnet test SilksongCollectibleMap.sln -c Release` 全量通过（0 skipped）。
+- **`MTC-32`（P0）意图驱动手势：手柄 `B` 退出防误触、3/4 连点临时解锁与 `MapMarkerMenu` 静默防冲突（`#21`）**
+  - **前置**：启用 `uinput` Xbox 360 手柄（`gamepad: true`），`AllowBenchTeleport=false`、`AllowIconTeleport=false`、`AllowFreeTeleport=false`，存档含已购 5 色图钉（`hasMarker_a..e=true`）。
+  - **步骤**：`record_start` → 大地图悬停长椅/收集物连按 2 次确认键后停顿（`mtc32_01_multitap_hint.png`），再于 `1.25s` 内连点 3 次验证临时解锁（`mtc32_02_temp_unlock_bench.png`）；悬停空地用左键或 `Return` 连点 4 次验证临时解锁自由空降（`mtc32_03_temp_unlock_free.png`）；空地短按 `Z`/手柄 `A`（`MenuSubmit`）直接进入 5 色 `MapMarkerMenu`（`mtc32_04_marker_menu_silent.png`）；大地图内按手柄 `B`（`MenuCancel`）退出 → `record_stop`。
+  - **PASS 标准**：关闭传送时悬停长椅/收集物连点 3 次、空地由左键/`Return` 连点 4 次弹出渐进提示（`未开启 — 再连按 N 次确认临时解锁`）并完成本次游戏临时解锁；空地按 `Z`/手柄 `A` 第 1 次即打开原版 5 色 `MapMarkerMenu`，开启期间 Mod 悬停卡/十字准星/蓄力环完全静默；手柄 `B`（`MenuCancel`）与 `MenuSubmit` 严格分离，退出大地图绝不误触切换迷雾、开菜单、插信标或传送。
+- **`MTC-33`（P0）长按确认键 `Radial360` 迷雾蓄力环（`0.18s`/`0.65s`）、鼠标左键拖拽抗冲突与单光标严格互斥（`#21`）**
+  - **前置**：已打开真实地形大地图（含未探/已探区域），启用虚拟 Xbox 360 手柄。
+  - **步骤**：`record_start` → 默认手柄/键盘态截单光标基线（仅十字准星、无系统鼠标指针，`mtc33_01_gamepad_single_cursor.png`）→ 静止按住确认键（`Z`/手柄 `A`）`0.30s` 截 `Radial360` 蓄力环显现（`mtc33_02_radial_charging.png`）→ 持续按满 `>= 0.65s` 触发 `CycleRevealMode()` 切换迷雾并松手（`mtc33_03_fog_cycled.png`）→ 鼠标左键按住拖拽平移 `> 5px` 截鼠标态单光标（仅系统指针、隐藏十字准星，`mtc33_04_mouse_drag_single_cursor.png`）→ 再次推动手柄左摇杆/方向键切回手柄态并截单光标恢复（仅十字准星、系统指针立即隐藏，`mtc33_05_back_to_gamepad_cursor.png`）→ `record_stop`。
+  - **PASS 标准**：按住静止超过 `0.18s` 后显示 `FogHoldCharge`（`Radial360`），满 `0.65s` 触发迷雾模式切换提示且松手后**绝不**误触传送或打开 `MapMarkerMenu`；左键拖拽超出 `5px * s` 阈值时立即清除按住态，全程不显示蓄力环、松手不触发点击传送；手柄/键盘态与鼠标态**绝不**同时出现十字准星与系统鼠标指针，切回手柄/键盘输入瞬间立即隐藏系统指针。
+- **`MTC-34`（P0）纯缩放驱动原版大地图 ↔ 真实地形 `0.32s` 双向平滑交叉淡入淡出（右摇杆过冲缩放 / 无右上角按钮）（`#18`）**
+  - **前置**：默认进入真实地形大地图（`UseVanillaFullMap=false`），启用虚拟 Xbox 360 手柄（`gamepad: true`）。
+  - **步骤**：`record_start` → 放大进入真实地形大地图（`mtc34_01_real_terrain.png`，确认无右上角切换按钮且手柄态仅单十字准星）→ 持续下推手柄右摇杆（`ry`）缩至最低倍率 `0.16x` 并保持 `>= 0.52s` 过冲阻尼触发切换至原版手绘大地图（`mtc34_02_vanilla_switched.png`）→ 在原版手绘大地图态持续上推手柄右摇杆 `>= 0.48s` 放大返回真实地形（`mtc34_03_fade_back_real.png`）→ 再次验证鼠标滚轮向下至 `0.16x` 后额外连滚 4 格切入原版手绘、向上连滚 3 格切回真实地形 → `record_stop`。
+  - **PASS 标准**：大地图右上角无任何额外切换按钮；右摇杆持续下推缩至 `0.16x` 并过冲 `0.52s`（或滚轮在 `0.16x` 额外向下连滚 4 格）后，先在底层恢复原版手绘地图再将真实地形画布经 `0.32s` SmoothStep 缓动从 `1→0` 平滑交叉淡出并提示 `原版手绘地图（持续放大返回真实地形）`；在原版态右摇杆持续上推 / `+` 达 `0.48s` 或滚轮向上连滚 3 格时底层保持原版手绘可见，真实地形画布经 `0.32s` SmoothStep 从 `0→1` 平滑淡入（叠加 `0.94→1.00` 轻微缩放）后再隐藏原版地图与相机，附带 `0.50s` 防抖冷却与松手重置保护，全程无黑闪、无误触弹跳，且手柄态始终保持单十字准星（无系统鼠标指针）。
+- **`MTC-35`（P0）快捷预览地图（`Tab`）自动跟随大地图当前图层模式（`#18`）**
+  - **前置**：`UseVanillaFullMap=false`、`UseVanillaQuickMap=false`，Hornet 位于可打开快捷地图的站立态。
+  - **步骤**：`record_start` → 按住 `Tab` `0.8s` 截默认真实地形快捷预览（`mtc35_01_quick_real.png`）→ 打开大地图并切换为原版手绘地图后退出回到跑图态 → 按住 `Tab` `0.8s` 验证快捷预览已自动跟随为原版手绘（`mtc35_02_quick_follows_vanilla.png`）→ 再次打开大地图放大回真实地形后退出 → 按住 `Tab` `0.8s` 验证快捷预览同步恢复为真实地形（`mtc35_03_quick_restored_real.png`）→ `record_stop`。
+  - **PASS 标准**：快捷预览无独立双击切换手势，始终精准跟随大地图当前的真实地形 / 原版手绘图层模式，零闪屏、零卡死。
+- **`MTC-36`（P0）小地图防闪烁（冲刺 / 飞针 / 爬墙 / 滑翔）（`#17`）**
+  - **前置**：Hornet 处于含垂直墙面与开阔空间的房间（如 `Ant_17` / `Bone_01`），存档 `silk: 10` 且已解锁 `hasDash`、`hasNeedleThrow`、`hasWalljump`、`hasBrolly`，开启角落小地图（`F9`）。
+  - **步骤**：`record_start` → 房间内依次实际触发冲刺（`C`）、飞针投掷（`F`，确认灵丝消耗与投掷动作生效）、贴墙爬墙/蹬墙跳（贴墙连按 `Z`）、空中长按 `Z` 滑翔伞漂浮，覆盖上述动作连续录制 10–15 秒（`mtc36_01_dash_spear.png` / `mtc36_02_wall_glide.png`）→ `record_stop`。
+  - **PASS 标准**：录制全过程每项能力均真实触发（动作与状态生效），同时利用 `MinimapVisibilityRules` 新增移动状态与 `0.20s` `controlReqlinquished` 防抖，右上角小地图保持持续稳定显示，**0 帧异常闪烁消失**；仅过场/切图/死亡才立即隐藏。
+- **`MTC-37`（P1）相邻区域重构配色区分度视觉抽检（`#19`）**
+  - **前置**：`Schema v15` 已重建完成，开启全图透视（`RevealAllTerrain=true`）与区域标签（`ShowZoneLabels=true`）。
+  - **步骤**：`record_start` → 大地图分别居中缩放检查下方洞穴集群（髓骨洞窟 `bone_` / 猎手小径 `ant_` / 深坞 `dock_` / 远野 `bone_east_`，`mtc37_01_lower_zones.png`）与圣堡高层集群（圣咏殿 `song_` / 白愈厅 `ward` / 圣堡工厂 `under` / 低语书库 `library` / 高庭 `hang_` / 机枢核心 `cog_`，`mtc37_02_citadel_zones.png`）→ `record_stop`。
+  - **PASS 标准**：上述相邻区域重构填充色与描边色反差明显、边界线清晰可辨，无同色系糊连现象。
+- **`MTC-38`（P0）祈愿目标按房聚合高亮、钓点悬停清单与 F1 独立开关热生效（`#20` `#22`）**
+  - **前置**：存档含已接取未完成祈愿（如 `Rock Rollers` / `Pilgrim Rags`），全图透视并已探索含钓鱼区域的房间（如 `Bay_*`），`ShowActiveWishTargets`（需求又称 `ShowWishTargets`）`=true`、`ShowFishingSpots=true`。
+  - **步骤**：`record_start` → 大地图悬停祈愿目标/掉落高亮图标截按房聚合计数与副标题（`mtc38_01_wish_hover.png`）→ 平移悬停 `Bay_*` 可钓鱼区域截钓点标题、所需鱼饵与鱼种清单（`mtc38_02_fishing_hover.png`）→ 按 `F1` 展开配置栏依次关闭/重开 `ShowActiveWishTargets`（需求又称 `ShowWishTargets`）与 `ShowFishingSpots`（`mtc38_03_f1_toggled.png`）→ `record_stop`。
+  - **PASS 标准**：祈愿点仅显示已接取且未完成祈愿，同房按 `(Kind, Key)` 聚合并在数量 `>1` 时显示 `×{Count}`；钓点悬停卡片完整显示「可钓鱼区域 / Fishing Spot」、对应鱼饵等级（任意/基础/熔岩/生命血鱼饵）与最多 4 项渔获名称（含已收集 `✓` 标记与超出 `+{N}种`）；F1 切换开关无需重开地图即时生效显隐。
