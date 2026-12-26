@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-26
+
+### Added
+- **Intent-Driven Full-Map Gestures & Zero Combat-Key Borrowing (#21)**: Replaced hardcoded `V`/`RT` (warp mode) and `G`/`X` (fog mode) shortcuts with a unified Confirm-button (`Left-Click` / `Enter` / `Z` / Controller `A`) gesture state machine (`Core/FullMapGestureRules.cs`): short press to warp or open the native 5-color `MapMarkerMenu` on empty space; rapid multi-tap (`3x` on locked benches/collectibles, `4x` on empty space for mouse/`Enter`) to temporarily unlock that warp tier for the current session without modifying `.cfg`; hold `0.65s` (showing a `Radial360` charge ring after `0.18s`, auto-cancelled on mouse drag) to cycle fog modes. Removed all combat-action bindings (`Dash`, `Attack`, `Jump`) and added same-frame `MenuCancel` protection so exiting with controller `B` never misfires toggles.
+- **Pure Zoom-Only Vanilla ↔ Real-Terrain Layer Switching (#18)**: Switch between Real-Terrain and Vanilla Hand-Drawn Full Map purely via zooming with symmetric hold/wheel thresholds and `0.32s` SmoothStep bidirectional cross-fade (no extra UI buttons or hotkeys): zoom out to `0.16x` and keep holding zoom-out (`0.52s` on right-stick/`-`, or `4` downward wheel notches) to cross-fade to the Vanilla Map; hold zoom-in (`0.48s` on right-stick/`+`, or `3` upward wheel notches) on the Vanilla Map to cross-fade back into Real Terrain with anti-bounce release latching. Quick Map automatically follows the current Full Map layer mode.
+- **Fishing Spots & Catch Lists (#22, Schema v15)**: Dynamically scans all `231` fishing water regions (`ReelbugSource`, `SurfaceWaterRegion`, `LavaBox`) across the world (filtering out `No Reelbugs` sentinels and `Junk` entries) with accurate native `Reelbug.LureTypes` labels (`Any / Basic / Lava / Lifeblood`), hover catch lists, live completion checkmarks, and an independent `ShowFishingSpots` F1 toggle.
+- **Active Wish Target Highlighting (#20, Schema v15)**: Dynamically extracts `1,094` room-aggregated wish target sources (`EnemyDeathEffects*`, `SpecialQuestItemVariant`, and world `CollectableItem` quest objectives) and highlights only currently accepted, uncompleted wishes via `QuestManager.GetActiveQuests()` / `GetAcceptedQuests()` with an independent `ShowActiveWishTargets` F1 toggle. **Note:** First launch after updating automatically triggers a one-time background terrain pack rebuild to Schema v15.
+- **Enhanced Adjacent Zone Color Contrast (#19)**: Tuned zone fill and outline palettes in `TerrainCacheBuilder.Models.cs` to improve visual separation between adjacent regions while keeping dark-theme icon readability, backed by `ZonePaletteContrastTests`.
+- **Expanded Unit Test Suite (`537/537` passing locally; `530` passing / `7` skipped in CI)**: Added `FullMapGestureRulesTests`, `WishAndFishingRulesTests` (including full-world Schema v15 fishing lure / no-junk / wish-source audit), `ZonePaletteContrastTests`, and expanded `MapOverrideRulesTests` and `MinimapVisibilityRulesTests`.
+
+### Fixed
+- **Corner Minimap Flicker During Movement Abilities (#17)**: Expanded `MinimapVisibilityRules.IsActiveMovementAbility` with wall-clinging, wall-sliding, wall-jumping, wall-scrambling, mantling, floating, umbrella-floating, silk skills, and whip-lashing (`116/116` verified reflection bindings), plus a `0.20s` debounce for non-cutscene/non-death transient `controlReqlinquished` states while keeping cutscenes and deaths instant-hide.
+- **Linux Full-Map Cursor Unlock & Single-Cursor Parity**: Added guarded `Cursor.set_lockState` / `Cursor.set_visible` Harmony Prefixes (with clean F1 ConfigurationManager and exit/teleport restoration) so Linux/Wayland mouse dragging works smoothly and only one cursor (either center crosshair or mouse pointer) is visible at any time.
+- **Docs & Hygiene Cleanup**: Synced bilingual `README.md` / `README.en.md`, `docs/nexusmods.bbcode`, `SUPPORT.md`, `CONTRIBUTING.md`, and `docs/e2e-test-plan.md`, unified Harmony ID to `MyPluginInfo.PLUGIN_GUID`, and removed obsolete legacy migration notices from READMEs.
+
 ## [2.3.7] - 2026-12-22
 
 ### Fixed
