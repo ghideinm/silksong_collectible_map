@@ -140,6 +140,8 @@ namespace SilksongCollectibleMap
                 "rosary" => new Color(1.00f, 0.62f, 0.22f, 0.90f),
                 "shards" => new Color(0.32f, 0.80f, 1.00f, 0.90f),
                 "quest" => new Color(1.00f, 0.90f, 0.44f, 0.96f),
+                "wish" => new Color(1.00f, 0.72f, 0.24f, 0.96f),
+                "fishing" => new Color(0.24f, 0.86f, 0.96f, 0.94f),
                 "poi" => new Color(0.76f, 0.90f, 1.00f, 0.92f),
                 "marker" => new Color(0.95f, 0.80f, 0.46f, 0.92f),
                 "cocoon" => new Color(0.92f, 0.96f, 1.00f, 0.96f),
@@ -187,6 +189,13 @@ namespace SilksongCollectibleMap
             var vpGo = CreateUiChild(parent, name);
             w.ViewportRect = vpGo.GetComponent<RectTransform>();
             vpGo.AddComponent<RectMask2D>();
+
+            if (withLabelsAndCrosshair)
+            {
+                w.CrossFadeBackdrop = CreateSolidImage(vpGo.transform, "CrossFadeBackdrop", new Color(0.02f, 0.024f, 0.035f, 1f));
+                StretchFull(w.CrossFadeBackdrop.rectTransform);
+                w.CrossFadeBackdrop.gameObject.SetActive(false);
+            }
 
             var fogGo = CreateUiChild(vpGo.transform, "FogMask");
             w.FogMaskRect = fogGo.GetComponent<RectTransform>();

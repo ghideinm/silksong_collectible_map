@@ -2,6 +2,8 @@ namespace SilksongCollectibleMap
 {
     internal static class MinimapVisibilityRules
     {
+        internal const float DefaultRelinquishHideDebounceSeconds = 0.20f;
+
         internal static bool ShouldAllowMinimapWhenControlRelinquished(
             bool sittingAtBench,
             bool isCutsceneOrTransitionOrDead,
@@ -10,6 +12,19 @@ namespace SilksongCollectibleMap
             if (isCutsceneOrTransitionOrDead)
                 return false;
             return sittingAtBench || isActiveMovementAbility;
+        }
+
+        internal static bool ShouldHideMinimapWithDebounce(
+            bool shouldAllowImmediately,
+            bool isCutsceneOrTransitionOrDead,
+            float relinquishedElapsedSeconds,
+            float debounceSeconds = DefaultRelinquishHideDebounceSeconds)
+        {
+            if (isCutsceneOrTransitionOrDead)
+                return true;
+            if (shouldAllowImmediately)
+                return false;
+            return relinquishedElapsedSeconds >= debounceSeconds;
         }
 
         internal static bool IsActiveMovementAbility(
@@ -22,7 +37,18 @@ namespace SilksongCollectibleMap
             bool isBackSprinting,
             bool isBackScuttling,
             bool isHarpoonDashing,
-            bool isInCancelableFsmMove)
+            bool isInCancelableFsmMove,
+            bool wallClinging = false,
+            bool wallSliding = false,
+            bool wallJumping = false,
+            bool wallScrambling = false,
+            bool mantling = false,
+            bool mantleRecovery = false,
+            bool floating = false,
+            bool umbrellaFloating = false,
+            bool superDashOnWall = false,
+            bool whipLashing = false,
+            bool isUsingSilkSkill = false)
         {
             return dashing
                 || backDashing
@@ -33,7 +59,18 @@ namespace SilksongCollectibleMap
                 || isBackSprinting
                 || isBackScuttling
                 || isHarpoonDashing
-                || isInCancelableFsmMove;
+                || isInCancelableFsmMove
+                || wallClinging
+                || wallSliding
+                || wallJumping
+                || wallScrambling
+                || mantling
+                || mantleRecovery
+                || floating
+                || umbrellaFloating
+                || superDashOnWall
+                || whipLashing
+                || isUsingSilkSkill;
         }
 
         internal static bool IsCutsceneOrTransitionOrDead(

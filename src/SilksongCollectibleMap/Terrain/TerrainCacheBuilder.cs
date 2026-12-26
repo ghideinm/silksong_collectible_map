@@ -21,7 +21,7 @@ namespace SilksongCollectibleMap
     {
         private static readonly int[] ProgressMilestones = { 25, 50, 75, 100 };
 
-        public const int CurrentSchemaVersion = 13;
+        public const int CurrentSchemaVersion = 15;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>
@@ -813,6 +813,56 @@ namespace SilksongCollectibleMap
                         }
                     }
 
+                    var fishingOut = new List<FishingSpotRecord>();
+                    if (r.FishingSpots != null && r.FishingSpots.Count > 0)
+                    {
+                        var seenFish = new HashSet<(int gx, int gy)>();
+                        foreach (var fs in r.FishingSpots)
+                        {
+                            if (fs.X < -4f || fs.X > r.TmW + 4f || fs.Y < -4f || fs.Y > r.TmH + 4f)
+                                continue;
+                            if (!seenFish.Add(((int)Math.Round(fs.X * 0.5), (int)Math.Round(fs.Y * 0.5))))
+                                continue;
+                            ComputeSafeLanding(r, fs.X, fs.Y, out float fsx, out float fsy);
+                            fishingOut.Add(new FishingSpotRecord
+                            {
+                                Name = fs.Name ?? "",
+                                Lx = Round2(fs.X),
+                                Ly = Round2(fs.Y),
+                                Mx = Round2(pos.x + fs.X - OX),
+                                My = Round2(TH - (pos.y + fs.Y - OY)),
+                                SafeX = fsx,
+                                SafeY = fsy,
+                                RequiredLureType = fs.RequiredLureType,
+                                Catches = (fs.Catches != null && fs.Catches.Count > 0) ? fs.Catches : null,
+                                PersistentTrack = fs.PersistentTrack,
+                            });
+                        }
+                    }
+
+                    var wishSourcesOut = new List<WishTargetSourceRecord>();
+                    if (r.WishSources != null && r.WishSources.Count > 0)
+                    {
+                        var aggregated = WishAndFishingRules.AggregateRoomWishSources(r.WishSources, r.TmW, r.TmH);
+                        for (int wi = 0; wi < aggregated.Count; wi++)
+                        {
+                            var ag = aggregated[wi];
+                            ComputeSafeLanding(r, ag.X, ag.Y, out float wsx, out float wsy);
+                            wishSourcesOut.Add(new WishTargetSourceRecord
+                            {
+                                Kind = ag.Kind,
+                                Key = ag.Key,
+                                Count = ag.Count,
+                                Lx = Round2(ag.X),
+                                Ly = Round2(ag.Y),
+                                Mx = Round2(pos.x + ag.X - OX),
+                                My = Round2(TH - (pos.y + ag.Y - OY)),
+                                SafeX = wsx,
+                                SafeY = wsy,
+                            });
+                        }
+                    }
+
                     indexObj.Rooms.Add(new RoomRecord
                     {
                         Id = rid,
@@ -834,6 +884,8 @@ namespace SilksongCollectibleMap
                         Transitions = transOut,
                         Facilities = facilitiesOut,
                         Barriers = barriersOut.Count > 0 ? barriersOut : null,
+                        FishingSpots = fishingOut.Count > 0 ? fishingOut : null,
+                        WishSources = wishSourcesOut.Count > 0 ? wishSourcesOut : null,
                     });
                 }
 

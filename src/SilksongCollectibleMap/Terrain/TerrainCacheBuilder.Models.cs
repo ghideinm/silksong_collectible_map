@@ -54,58 +54,77 @@ namespace SilksongCollectibleMap
 
         private static readonly ZoneRule[] ZoneRules =
         {
-            new ZoneRule("bay_",        "bay",         "悲伤之海 (DLC)", "Sea of Sorrow",    24, 54, 72,   86, 178, 214),
-            new ZoneRule("tut_",        "moss_grotto", "苔藓石窟",       "Moss Grotto",      30, 58, 40,   104, 184, 124),
-            new ZoneRule("moss",        "mosshome",    "苔栖乡",         "Mosshome",         30, 58, 40,   104, 184, 124),
-            new ZoneRule("bonetown",    "bone",        "骸底镇",         "Bone Bottom",      54, 46, 38,   174, 152, 124),
-            new ZoneRule("bonegrave",   "bone",        "骸底镇",         "Bone Bottom",      54, 46, 38,   174, 152, 124),
-            new ZoneRule("aspid_",      "worm",        "虫道",           "Wormways",         44, 52, 42,   140, 168, 128),
-            new ZoneRule("crawl_",      "worm",        "虫道",           "Wormways",         44, 52, 42,   140, 168, 128),
-            new ZoneRule("bone_east_",  "farfields",   "远野",           "Far Fields",       62, 40, 32,   196, 126, 94),
-            new ZoneRule("bone_",       "marrow",      "髓骨洞窟",       "The Marrow",       56, 44, 36,   182, 146, 114),
-            new ZoneRule("ant_",        "ant",         "猎手小径",       "Hunter's March",   66, 32, 36,   204, 102, 106),
-            new ZoneRule("dock_",       "dock",        "深坞",           "Deep Docks",       68, 34, 28,   218, 114, 78),
-            new ZoneRule("greymoor",    "greymoor",    "灰沼",           "Greymoor",         36, 46, 58,   126, 154, 184),
-            new ZoneRule("halfway",     "greymoor",    "灰沼",           "Greymoor",         36, 46, 58,   126, 154, 184),
-            new ZoneRule("shellwood",   "shellwood",   "甲木林",         "Shellwood",        30, 54, 50,   102, 178, 162),
-            new ZoneRule("belltown",    "bellhart",    "钟心镇",         "Bellhart",         60, 48, 30,   196, 160, 96),
-            new ZoneRule("bellway",     "bellhart",    "钟道车站",       "Bellway",          60, 48, 30,   196, 160, 96),
-            new ZoneRule("bellshrine",  "bellhart",    "钟心神龛",       "Bellshrine",       60, 48, 30,   196, 160, 96),
-            new ZoneRule("coral_",      "coral",       "蚀阶 / 卡拉克沙", "Blasted Steps",   66, 50, 34,   204, 158, 102),
-            new ZoneRule("dust_maze",   "mist",        "迷雾迷宫",       "The Mist",         42, 48, 56,   144, 164, 188),
-            new ZoneRule("dust",        "dust",        "罪途",           "Sinner's Road",    46, 50, 34,   150, 164, 106),
-            new ZoneRule("organ_",      "dust",        "排气管风琴",     "Exhaust Organ",    50, 46, 42,   168, 156, 138),
-            new ZoneRule("swamp",       "bilewater",   "腐汁泽",         "Bilewater",        38, 52, 30,   132, 174, 96),
-            new ZoneRule("shadow",      "bilewater",   "腐汁泽",         "Bilewater",        38, 52, 30,   132, 174, 96),
-            new ZoneRule("aqueduct",    "aqueduct",    "腐臭水渠",       "Putrified Ducts",  32, 54, 46,   106, 176, 150),
-            new ZoneRule("slab",        "slab",        "罪石牢狱",       "The Slab",         40, 46, 62,   136, 152, 196),
-            new ZoneRule("peak",        "peak",        "费伊山",         "Mount Fay",        30, 50, 74,   112, 174, 230),
-            new ZoneRule("under",       "under",       "圣堡工厂",       "Underworks",       50, 42, 38,   166, 138, 122),
-            new ZoneRule("cog_",        "cog",         "机枢核心",       "Cogwork Core",     62, 52, 32,   208, 174, 104),
-            new ZoneRule("library",     "library",     "低语书库",       "Whispering Vaults",44, 38, 66,   154, 134, 212),
-            new ZoneRule("arborium",    "arborium",    "忆廊",           "Memorium",         34, 58, 46,   118, 190, 152),
-            new ZoneRule("hang_",       "hang",        "高庭",           "High Halls",       62, 54, 36,   204, 182, 122),
-            new ZoneRule("ward",        "ward",        "白愈厅",         "Whiteward",        50, 54, 60,   174, 184, 198),
-            new ZoneRule("song_",       "citadel",     "圣堡 · 圣咏殿",  "Choral Chambers",  60, 52, 34,   204, 180, 114),
-            new ZoneRule("enclave",     "citadel",     "圣堡 · 圣歌盟地","Songclave",        60, 52, 34,   204, 180, 114),
-            new ZoneRule("tube_",       "citadel",     "圣堡管道",       "Ventrica",         60, 52, 34,   204, 180, 114),
-            new ZoneRule("wisp",        "wisp",        "火灵竹林",       "Wisp Thicket",     54, 34, 60,   182, 116, 198),
-            new ZoneRule("weave",       "weave",       "织巢",           "Weavenest",        46, 36, 62,   158, 128, 206),
-            new ZoneRule("clover",      "clover",      "翠绿地 (记忆)",  "Lost Verdania",    28, 64, 50,   104, 208, 160),
-            new ZoneRule("cradle",      "cradle",      "摇篮",           "The Cradle",       64, 58, 44,   216, 200, 152),
-            new ZoneRule("abandoned_",  "cradle",      "无名镇 · 地表",  "Nameless Town",    64, 58, 44,   216, 200, 152),
-            new ZoneRule("surface",     "cradle",      "地表",           "The Surface",      64, 58, 44,   216, 200, 152),
-            new ZoneRule("abyss",       "abyss",       "深渊",           "The Abyss",        22, 26, 38,   96, 118, 168),
-            new ZoneRule("last_dive",   "abyss",       "深渊终潜",       "Last Dive",        22, 26, 38,   96, 118, 168),
-            new ZoneRule("memory_",     "memory",      "梦境记忆",       "Dream Memory",     52, 32, 58,   194, 134, 224),
-            new ZoneRule("chapel_",     "chapel",      "礼拜堂",         "Chapel",           46, 52, 42,   154, 178, 134),
-            new ZoneRule("room_",       "interior",    "室内房间",       "Interior Room",    52, 46, 40,   174, 158, 134),
-            new ZoneRule("sprintmaster","interior",    "疾行者洞窟",     "Sprintmaster Cave",56, 44, 36,   184, 146, 112),
-            new ZoneRule("wilds",       "wilds",       "荒野",           "Wilds",            46, 48, 38,   152, 158, 124),
+            new ZoneRule("bay_",        "bay",         "悲伤之海 (DLC)", "Sea of Sorrow",    18, 56, 80,   72, 188, 232),
+            new ZoneRule("tut_",        "moss_grotto", "苔藓石窟",       "Moss Grotto",      22, 66, 36,   82, 206, 118),
+            new ZoneRule("moss",        "mosshome",    "苔栖乡",         "Mosshome",         22, 66, 36,   82, 206, 118),
+            new ZoneRule("bonetown",    "bone",        "骸底镇",         "Bone Bottom",      52, 48, 46,   168, 158, 152),
+            new ZoneRule("bonegrave",   "bone",        "骸底镇",         "Bone Bottom",      52, 48, 46,   168, 158, 152),
+            new ZoneRule("aspid_",      "worm",        "虫道",           "Wormways",         54, 62, 28,   174, 198, 92),
+            new ZoneRule("crawl_",      "worm",        "虫道",           "Wormways",         54, 62, 28,   174, 198, 92),
+            new ZoneRule("bone_east_",  "farfields",   "远野",           "Far Fields",       78, 46, 20,   236, 148, 72),
+            new ZoneRule("bone_",       "marrow",      "髓骨洞窟",       "The Marrow",       68, 46, 32,   212, 148, 102),
+            new ZoneRule("ant_",        "ant",         "猎手小径",       "Hunter's March",   78, 24, 34,   232, 86, 108),
+            new ZoneRule("dock_",       "dock",        "深坞",           "Deep Docks",       82, 30, 18,   244, 110, 62),
+            new ZoneRule("greymoor",    "greymoor",    "灰沼",           "Greymoor",         30, 44, 66,   106, 152, 212),
+            new ZoneRule("halfway",     "greymoor",    "灰沼",           "Greymoor",         30, 44, 66,   106, 152, 212),
+            new ZoneRule("shellwood",   "shellwood",   "甲木林",         "Shellwood",        18, 62, 58,   72, 202, 190),
+            new ZoneRule("belltown",    "bellhart",    "钟心镇",         "Bellhart",         74, 56, 24,   228, 182, 84),
+            new ZoneRule("bellway",     "bellhart",    "钟道车站",       "Bellway",          74, 56, 24,   228, 182, 84),
+            new ZoneRule("bellshrine",  "bellhart",    "钟心神龛",       "Bellshrine",       74, 56, 24,   228, 182, 84),
+            new ZoneRule("coral_",      "coral",       "蚀阶 / 卡拉克沙", "Blasted Steps",   80, 44, 42,   238, 142, 128),
+            new ZoneRule("dust_maze",   "mist",        "迷雾迷宫",       "The Mist",         46, 46, 68,   154, 158, 216),
+            new ZoneRule("dust",        "dust",        "罪途",           "Sinner's Road",    62, 60, 24,   196, 188, 86),
+            new ZoneRule("organ_",      "dust",        "排气管风琴",     "Exhaust Organ",    56, 50, 44,   184, 166, 146),
+            new ZoneRule("swamp",       "bilewater",   "腐汁泽",         "Bilewater",        34, 66, 22,   128, 214, 78),
+            new ZoneRule("shadow",      "bilewater",   "腐汁泽",         "Bilewater",        34, 66, 22,   128, 214, 78),
+            new ZoneRule("aqueduct",    "aqueduct",    "腐臭水渠",       "Putrified Ducts",  20, 56, 56,   78, 186, 182),
+            new ZoneRule("slab",        "slab",        "罪石牢狱",       "The Slab",         36, 38, 72,   128, 136, 222),
+            new ZoneRule("peak",        "peak",        "费伊山",         "Mount Fay",        24, 58, 88,   96, 196, 248),
+            new ZoneRule("under",       "under",       "圣堡工厂",       "Underworks",       54, 38, 36,   174, 126, 118),
+            new ZoneRule("cog_",        "cog",         "机枢核心",       "Cogwork Core",     78, 48, 22,   238, 158, 78),
+            new ZoneRule("library",     "library",     "低语书库",       "Whispering Vaults",50, 32, 78,   174, 122, 236),
+            new ZoneRule("arborium",    "arborium",    "忆廊",           "Memorium",         24, 68, 48,   92, 216, 162),
+            new ZoneRule("hang_",       "hang",        "高庭",           "High Halls",       68, 64, 52,   218, 208, 174),
+            new ZoneRule("ward",        "ward",        "白愈厅",         "Whiteward",        52, 62, 74,   180, 206, 232),
+            new ZoneRule("song_",       "citadel",     "圣堡 · 圣咏殿",  "Choral Chambers",  74, 60, 26,   236, 198, 96),
+            new ZoneRule("enclave",     "citadel",     "圣堡 · 圣歌盟地","Songclave",        74, 60, 26,   236, 198, 96),
+            new ZoneRule("tube_",       "citadel",     "圣堡管道",       "Ventrica",         74, 60, 26,   236, 198, 96),
+            new ZoneRule("wisp",        "wisp",        "火灵竹林",       "Wisp Thicket",     68, 26, 66,   218, 102, 212),
+            new ZoneRule("weave",       "weave",       "织巢",           "Weavenest",        48, 30, 74,   168, 118, 228),
+            new ZoneRule("clover",      "clover",      "翠绿地 (记忆)",  "Lost Verdania",    22, 74, 52,   90, 232, 170),
+            new ZoneRule("cradle",      "cradle",      "摇篮",           "The Cradle",       74, 66, 46,   236, 218, 162),
+            new ZoneRule("abandoned_",  "cradle",      "无名镇 · 地表",  "Nameless Town",    74, 66, 46,   236, 218, 162),
+            new ZoneRule("surface",     "cradle",      "地表",           "The Surface",      74, 66, 46,   236, 218, 162),
+            new ZoneRule("abyss",       "abyss",       "深渊",           "The Abyss",        18, 22, 36,   86, 110, 168),
+            new ZoneRule("last_dive",   "abyss",       "深渊终潜",       "Last Dive",        18, 22, 36,   86, 110, 168),
+            new ZoneRule("memory_",     "memory",      "梦境记忆",       "Dream Memory",     60, 28, 72,   204, 122, 238),
+            new ZoneRule("chapel_",     "chapel",      "礼拜堂",         "Chapel",           48, 56, 42,   160, 186, 138),
+            new ZoneRule("room_",       "interior",    "室内房间",       "Interior Room",    54, 48, 42,   178, 162, 138),
+            new ZoneRule("sprintmaster","interior",    "疾行者洞窟",     "Sprintmaster Cave",62, 46, 36,   196, 152, 116),
+            new ZoneRule("wilds",       "wilds",       "荒野",           "Wilds",            48, 52, 38,   158, 168, 126),
         };
 
         private static readonly ZoneRule OtherZone =
             new ZoneRule("", "other", "其他区域", "Other", 44, 46, 54, 146, 152, 174);
+
+        internal static bool TryGetZonePalette(
+            string sceneName,
+            out byte fillR,
+            out byte fillG,
+            out byte fillB,
+            out byte edgeR,
+            out byte edgeG,
+            out byte edgeB)
+        {
+            var z = GetZone(sceneName ?? "");
+            fillR = z.FillR;
+            fillG = z.FillG;
+            fillB = z.FillB;
+            edgeR = z.EdgeR;
+            edgeG = z.EdgeG;
+            edgeB = z.EdgeB;
+            return !string.Equals(z.Zid, "other", StringComparison.Ordinal);
+        }
 
         private static ZoneRule GetZone(string scene)
         {
@@ -194,6 +213,22 @@ namespace SilksongCollectibleMap
             public bool Tracked;
         }
 
+        internal sealed class RawFishingSpotData
+        {
+            public string Name;
+            public float X, Y;
+            public int RequiredLureType;
+            public List<FishingCatchEntry> Catches;
+            public TrackRecord PersistentTrack;
+        }
+
+        internal sealed class RawWishSourceData
+        {
+            public string Kind; // "journal" | "quest_drop"
+            public string Key;
+            public float X, Y;
+        }
+
         internal sealed class ExtractedRoom
         {
             public string SceneKey;
@@ -208,6 +243,8 @@ namespace SilksongCollectibleMap
             public List<BenchData> Benches = new List<BenchData>();
             public List<AdditiveSubSceneLink> AdditiveLinks = new List<AdditiveSubSceneLink>();
             public List<RawFacilityData> Facilities = new List<RawFacilityData>();
+            public List<RawFishingSpotData> FishingSpots = new List<RawFishingSpotData>();
+            public List<RawWishSourceData> WishSources = new List<RawWishSourceData>();
             public List<Aabb> Platforms = new List<Aabb>();
             public List<RawBarrierData> Barriers = new List<RawBarrierData>();
             public List<Aabb> Hazards = new List<Aabb>();

@@ -10,6 +10,191 @@ namespace SilksongCollectibleMap
     {
         private static readonly char[] LineSeparators = { '\r', '\n' };
 
+        internal const float FullLayerCrossFadeDuration = 0.32f;
+        internal const float MinRealMapZoom = 0.16f;
+        internal const float MaxRealMapZoom = 8.0f;
+        internal const float ZoomOutOverscrollHoldSeconds = 0.52f;
+        internal const int ZoomOutOverscrollWheelTicks = 4;
+        internal const float ZoomInOverscrollHoldSeconds = 0.48f;
+        internal const int ZoomInOverscrollWheelTicks = 3;
+        internal const float OverscrollWheelWindowSeconds = 1.20f;
+        internal const float LayerSwitchCooldownSeconds = 0.50f;
+
+        /// <summary>
+        /// Resolves whether the Quick Map should display vanilla Quick Map.
+        /// Quick Map has no separate temporary gesture: when the player switches Full Map's layer
+        /// in-session (<paramref name="fullMapTempFlipVanilla"/>), Quick Map follows Full Map's active mode;
+        /// otherwise it honors its own F1 <c>UseVanillaQuickMap</c> setting (#18).
+        /// </summary>
+        public static bool ResolveEffectiveUseVanillaQuickMap(
+            bool configUseVanillaQuickMap,
+            bool configUseVanillaFullMap,
+            bool fullMapTempFlipVanilla) =>
+            fullMapTempFlipVanilla ? !configUseVanillaFullMap : configUseVanillaQuickMap;
+
+        /// <summary>
+        /// Resolves whether the current Full Map view should display vanilla hand-drawn map,
+        /// honoring both the permanent F1 switch and the session layer toggle (#18).
+        /// </summary>
+        public static bool ResolveEffectiveUseVanillaFullMap(bool configUseVanillaFullMap, bool fullMapTempFlipVanilla) =>
+            fullMapTempFlipVanilla ? !configUseVanillaFullMap : configUseVanillaFullMap;
+
+        /// <summary>
+        /// Advances continuous zoom-out overscroll damping at minimum Real-Terrain zoom (e.g. Right Stick Down / '-' key).
+        /// Returns <c>true</c> once the player keeps pushing zoom-out past <see cref="MinRealMapZoom"/>
+        /// for <see cref="ZoomOutOverscrollHoldSeconds"/>, and latches <paramref name="requireRelease"/> so
+        /// holding the stick after switching cannot immediately bounce (#18).
+        /// </summary>
+        public static bool AdvanceZoomOutHoldOverscroll(
+            float currentZoom,
+            bool holdingZoomOut,
+            float dt,
+            ref float holdAccumSeconds,
+            ref bool requireRelease,
+            float thresholdSeconds = ZoomOutOverscrollHoldSeconds)
+        {
+            if (!holdingZoomOut)
+            {
+                requireRelease = false;
+                holdAccumSeconds = 0f;
+                return false;
+            }
+
+            if (requireRelease || currentZoom > MinRealMapZoom + 0.002f)
+            {
+                holdAccumSeconds = 0f;
+                return false;
+            }
+
+            if (dt > 0f)
+                holdAccumSeconds += dt;
+
+            if (holdAccumSeconds >= thresholdSeconds)
+            {
+                holdAccumSeconds = 0f;
+                requireRelease = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Advances continuous zoom-in hold threshold while viewing the Vanilla Hand-Drawn Full Map
+        /// (Right Stick Up / '+' key). Requires sustained intent for <see cref="ZoomInOverscrollHoldSeconds"/>
+        /// and latches <paramref name="requireRelease"/> to prevent accidental bounce (#18).
+        /// </summary>
+        public static bool AdvanceZoomInHoldOverscroll(
+            bool holdingZoomIn,
+            float dt,
+            ref float holdAccumSeconds,
+            ref bool requireRelease,
+            float thresholdSeconds = ZoomInOverscrollHoldSeconds)
+        {
+            if (!holdingZoomIn)
+            {
+                requireRelease = false;
+                holdAccumSeconds = 0f;
+                return false;
+            }
+
+            if (requireRelease)
+            {
+                holdAccumSeconds = 0f;
+                return false;
+            }
+
+            if (dt > 0f)
+                holdAccumSeconds += dt;
+
+            if (holdAccumSeconds >= thresholdSeconds)
+            {
+                holdAccumSeconds = 0f;
+                requireRelease = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Tracks discrete mouse-wheel zoom-out overscroll ticks while already at <see cref="MinRealMapZoom"/>.
+        /// Returns <c>true</c> after <see cref="ZoomOutOverscrollWheelTicks"/> notches within
+        /// <see cref="OverscrollWheelWindowSeconds"/>, triggering cross-fade into Vanilla Hand-Drawn Map (#18).
+        /// </summary>
+        public static bool RegisterZoomOutWheelOverscroll(
+            float currentZoom,
+            float now,
+            ref int tickCount,
+            ref float lastTickTime,
+            int requiredTicks = ZoomOutOverscrollWheelTicks,
+            float windowSeconds = OverscrollWheelWindowSeconds)
+        {
+            if (currentZoom > MinRealMapZoom + 0.002f)
+            {
+                tickCount = 0;
+                return false;
+            }
+
+            return RegisterWheelOverscrollTick(now, ref tickCount, ref lastTickTime, requiredTicks, windowSeconds);
+        }
+
+        /// <summary>
+        /// Tracks discrete mouse-wheel zoom-in ticks while viewing the Vanilla Hand-Drawn Full Map.
+        /// Returns <c>true</c> after <see cref="ZoomInOverscrollWheelTicks"/> notches within
+        /// <see cref="OverscrollWheelWindowSeconds"/>, triggering cross-fade back into Real Terrain (#18).
+        /// </summary>
+        public static bool RegisterZoomInWheelOverscroll(
+            float now,
+            ref int tickCount,
+            ref float lastTickTime,
+            int requiredTicks = ZoomInOverscrollWheelTicks,
+            float windowSeconds = OverscrollWheelWindowSeconds) =>
+            RegisterWheelOverscrollTick(now, ref tickCount, ref lastTickTime, requiredTicks, windowSeconds);
+
+        private static bool RegisterWheelOverscrollTick(
+            float now,
+            ref int tickCount,
+            ref float lastTickTime,
+            int requiredTicks,
+            float windowSeconds)
+        {
+            bool inWindow = tickCount > 0 && (now - lastTickTime) >= 0f && (now - lastTickTime) <= windowSeconds;
+            tickCount = inWindow ? tickCount + 1 : 1;
+            lastTickTime = now;
+
+            if (tickCount >= requiredTicks)
+            {
+                tickCount = 0;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// SmoothStep easing curve for bidirectional Real Terrain &lt;-&gt; Vanilla Hand-Drawn Full Map cross-fade (#18).
+        /// </summary>
+        public static float EvaluateCrossFadeAlpha(float elapsedSeconds, float durationSeconds, bool fadingIn)
+        {
+            if (durationSeconds <= 0.0001f)
+                return fadingIn ? 1f : 0f;
+            float t = elapsedSeconds / durationSeconds;
+            if (t < 0f) t = 0f;
+            else if (t > 1f) t = 1f;
+            float eased = t * t * (3f - 2f * t);
+            return fadingIn ? eased : (1f - eased);
+        }
+
+        /// <summary>
+        /// Subtle zoom-in multiplier (<c>0.94 -&gt; 1.00</c>) layered onto Vanilla -&gt; Real Terrain fade-in.
+        /// </summary>
+        public static float EvaluateFadeInZoomScale(float easedProgress01)
+        {
+            float t = easedProgress01 < 0f ? 0f : (easedProgress01 > 1f ? 1f : easedProgress01);
+            return 0.94f + 0.06f * t;
+        }
+
         public static bool ShouldShowFullRealMap(
             bool fullMapOpen,
             bool isVanillaZoomedIn,

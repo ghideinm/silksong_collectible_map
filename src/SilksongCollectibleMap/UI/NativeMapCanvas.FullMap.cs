@@ -27,6 +27,24 @@ namespace SilksongCollectibleMap
 
             BuildHoverCard(_overlayCanvas.transform);
 
+            // Radial mist-parting charge ring around cursor / reticle (Hold Confirm to cycle fog mode)
+            _fogChargeGo = CreateUiChild(_overlayCanvas.transform, "FogHoldCharge");
+            _fogChargeRect = _fogChargeGo.GetComponent<RectTransform>();
+            _fogChargeBackdrop = CreateSpriteImage(_fogChargeGo.transform, "Backdrop");
+            SafeSetSprite(_fogChargeBackdrop, _glowDiscSprite, "FogChargeBackdrop");
+            _fogChargeRing = CreateSpriteImage(_fogChargeGo.transform, "RadialRing");
+            SafeSetSprite(_fogChargeRing, _ringSprite, "FogChargeRing");
+            _fogChargeRing.type = Image.Type.Filled;
+            _fogChargeRing.fillMethod = Image.FillMethod.Radial360;
+            _fogChargeRing.fillOrigin = (int)Image.Origin360.Top;
+            _fogChargeRing.fillClockwise = true;
+            _fogChargeRing.fillAmount = 0f;
+            _fogChargeGo.SetActive(false);
+
+            _fogPulseRing = CreateSpriteImage(_overlayCanvas.transform, "FogCyclePulse");
+            SafeSetSprite(_fogPulseRing, _ringSprite, "FogCyclePulse");
+            _fogPulseRing.gameObject.SetActive(false);
+
             // Toast notification banner (with bottom golden progress fill bar for cold-start cache rebuild)
             _toastGo = CreateUiChild(_overlayCanvas.transform, "Toast");
             _toastRect = _toastGo.GetComponent<RectTransform>();
@@ -130,7 +148,10 @@ namespace SilksongCollectibleMap
 
             float s = p.UiScale;
             float effZoom = p.Zoom * s;
-            float fadeMult = p.FadeMultiplier > 0f ? Mathf.Clamp01(p.FadeMultiplier) : 1f;
+            if (_fullViewport.CrossFadeBackdrop != null && _fullViewport.CrossFadeBackdrop.gameObject.activeSelf != p.ShowCrossFadeBackdrop)
+                _fullViewport.CrossFadeBackdrop.gameObject.SetActive(p.ShowCrossFadeBackdrop);
+
+            float fadeMult = Mathf.Clamp01(p.FadeMultiplier);
             float fadeAlpha = p.Interactive
                 ? ReadNativeInventoryFadeAlpha(p.ActiveInvMgr) * fadeMult
                 : fadeMult;
@@ -488,6 +509,37 @@ namespace SilksongCollectibleMap
             {
                 _hoverCardGo.SetActive(false);
             }
+
+            // 7. Radial circular mist-parting charge indicator (Hold Confirm to cycle fog mode, #21)
+            Vector2 reticleCanvasPos = vpCanvasPos + cursorVp;
+            bool showCharge = p.Interactive && !p.MarkerMenuActive && p.FogHoldProgress01 > 0.001f;
+            if (_fogChargeGo.activeSelf != showCharge) _fogChargeGo.SetActive(showCharge);
+            if (showCharge)
+            {
+                float t = Mathf.Clamp01(p.FogHoldProgress01);
+                float ringSize = Mathf.Lerp(34f, 50f, t) * s;
+                float bgSize = ringSize * 1.32f;
+                SetRectIfChanged(_fogChargeRect, reticleCanvasPos, new Vector2(bgSize, bgSize));
+                SetRectIfChanged(_fogChargeBackdrop.rectTransform, Vector2.zero, new Vector2(bgSize, bgSize));
+                SetColorIfChanged(_fogChargeBackdrop, new Color(0.03f, 0.04f, 0.07f, Mathf.Lerp(0.32f, 0.68f, t)));
+                SetRectIfChanged(_fogChargeRing.rectTransform, Vector2.zero, new Vector2(ringSize, ringSize));
+                Color c = p.FogHoldColor;
+                c.a = Mathf.Lerp(0.55f, 0.98f, t);
+                SetColorIfChanged(_fogChargeRing, c);
+                _fogChargeRing.fillAmount = t;
+            }
+
+            bool showPulse = p.Interactive && p.FogPulseAlpha > 0.005f;
+            if (_fogPulseRing.gameObject.activeSelf != showPulse) _fogPulseRing.gameObject.SetActive(showPulse);
+            if (showPulse)
+            {
+                float a = Mathf.Clamp01(p.FogPulseAlpha);
+                float expand = Mathf.Lerp(96f, 44f, a) * s;
+                SetRectIfChanged(_fogPulseRing.rectTransform, reticleCanvasPos, new Vector2(expand, expand));
+                Color pc = p.FogHoldColor;
+                pc.a = a * 0.85f;
+                SetColorIfChanged(_fogPulseRing, pc);
+            }
         }
 
         private void UpdateHoverCard(
@@ -507,8 +559,8 @@ namespace SilksongCollectibleMap
             if (canTp)
             {
                 tpHint = pin.IsCollected
-                    ? MapLocale.T(zh, "<color=#55e6a5>✓</color> <color=#ffd56a>Click / T · Warp</color>", "<color=#55e6a5>✓</color> <color=#ffd56a>点击 / T 传送</color>")
-                    : MapLocale.T(zh, "<color=#ffd56a>Click / T · Warp</color>", "<color=#ffd56a>点击 / T 传送</color>");
+                    ? MapLocale.T(zh, "<color=#55e6a5>✓</color> <color=#ffd56a>Click / Confirm · Warp</color>", "<color=#55e6a5>✓</color> <color=#ffd56a>点击 / 确认 传送</color>")
+                    : MapLocale.T(zh, "<color=#ffd56a>Click / Confirm · Warp</color>", "<color=#ffd56a>点击 / 确认 传送</color>");
             }
             else if (pin.IsCollected)
             {

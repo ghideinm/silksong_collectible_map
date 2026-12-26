@@ -25,6 +25,8 @@ namespace SilksongCollectibleMap
             _fallbackSprites["rosary"] = CreateRingCircleSprite(new Color(1.00f, 0.58f, 0.26f, 1f), new Color(1.00f, 0.86f, 0.72f, 1f), new Color(0.28f, 0.10f, 0.02f, 1f), "SCM_Fallback_Rosary");
             _fallbackSprites["shards"] = CreateDiamondSprite(new Color(0.37f, 0.77f, 1.00f, 1f), new Color(0.06f, 0.18f, 0.28f, 1f), "SCM_Fallback_Shards");
             _fallbackSprites["quest"] = CreateDiamondSprite(new Color(1.00f, 0.88f, 0.44f, 1f), new Color(0.28f, 0.16f, 0.04f, 1f), "SCM_Fallback_Quest");
+            _fallbackSprites["wish"] = CreateHexSprite(new Color(1.00f, 0.72f, 0.24f, 1f), new Color(0.28f, 0.12f, 0.02f, 1f), "SCM_Fallback_Wish");
+            _fallbackSprites["fishing"] = CreateRingCircleSprite(new Color(0.24f, 0.86f, 0.96f, 1f), new Color(0.84f, 0.98f, 1.00f, 1f), new Color(0.04f, 0.20f, 0.28f, 1f), "SCM_Fallback_Fishing");
             _fallbackSprites["poi"] = CreateRingCircleSprite(new Color(0.76f, 0.88f, 1.00f, 1f), new Color(0.96f, 0.98f, 1.00f, 1f), new Color(0.10f, 0.18f, 0.28f, 1f), "SCM_Fallback_Poi");
             _fallbackSprites["marker"] = CreateDiamondSprite(new Color(0.95f, 0.78f, 0.42f, 1f), new Color(0.24f, 0.14f, 0.04f, 1f), "SCM_Fallback_Marker");
 

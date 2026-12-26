@@ -177,6 +177,8 @@ namespace SilksongCollectibleMap
         // Optional post-1.0.30000 HeroControllerStates fields (absent in Silksong.GameLibs 1.2.0-silksong1.0.30000).
         internal static readonly FieldInfo? HeroStateIsHarpoonDashing = typeof(HeroControllerStates).GetField("isHarpoonDashing", AnyInstance);
         internal static readonly FieldInfo? HeroStateIsCaptured = typeof(HeroControllerStates).GetField("isCaptured", AnyInstance);
+        internal static readonly FieldInfo? HeroStateUmbrellaFloating = typeof(HeroControllerStates).GetField("umbrellaFloating", AnyInstance);
+        internal static readonly FieldInfo? HeroStateIsUsingSilkSkill = typeof(HeroControllerStates).GetField("isUsingSilkSkill", AnyInstance);
 
         internal static bool ReadBool(FieldInfo? field, object? instance)
         {
@@ -209,6 +211,31 @@ namespace SilksongCollectibleMap
         internal static readonly MethodInfo? BreakableHolderHit = typeof(BreakableHolder).GetMethod("Hit", AnyInstance);
         internal static readonly MethodInfo? BreakableBreak = typeof(Breakable).GetMethod("Break", AnyInstance, null, new[] { typeof(float), typeof(float), typeof(float) }, null);
         internal static readonly MethodInfo? BreakableBreakSelf = typeof(Breakable).GetMethod("BreakSelf", AnyInstance, null, Type.EmptyTypes, null);
+
+        // --- Wish / Quest & Fishing runtime bindings (#20 / #22, optional across builds) ---
+        internal static readonly MethodInfo? QuestManagerGetActiveQuests = typeof(QuestManager).GetMethod(
+            "GetActiveQuests",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+            null,
+            Type.EmptyTypes,
+            null);
+        internal static readonly MethodInfo? QuestManagerGetAcceptedQuests = typeof(QuestManager).GetMethod(
+            "GetAcceptedQuests",
+            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+            null,
+            Type.EmptyTypes,
+            null);
+        internal static readonly PropertyInfo? FullQuestTargetsProp = typeof(FullQuestBase).GetProperty("Targets", AnyInstance);
+        internal static readonly Type? FullQuestTargetType = typeof(FullQuestBase).GetNestedType("QuestTarget", BindingFlags.Public | BindingFlags.NonPublic);
+        internal static readonly FieldInfo? FullQuestTargetCounterField = FullQuestTargetType?.GetField("Counter", AnyInstance);
+        internal static readonly PropertyInfo? FullQuestIsAcceptedProp = typeof(FullQuestBase).GetProperty("IsAccepted", AnyInstance);
+        internal static readonly PropertyInfo? FullQuestIsCompletedProp = typeof(FullQuestBase).GetProperty("IsCompleted", AnyInstance);
+        internal static readonly PropertyInfo? BasicQuestDisplayNameProp = typeof(BasicQuestBase).GetProperty("DisplayName", AnyInstance);
+        internal static readonly Type? QuestTargetJournalGroupType = typeof(QuestManager).Assembly.GetType("QuestTargetJournalGroup");
+        internal static readonly FieldInfo? QuestTargetJournalEnemies = QuestTargetJournalGroupType?.GetField("enemies", AnyInstance);
+        internal static readonly Type? EnemyJournalRecordType = typeof(QuestManager).Assembly.GetType("EnemyJournalRecord");
+        internal static readonly PropertyInfo? EnemyJournalDisplayNameProp = EnemyJournalRecordType?.GetProperty("DisplayName", AnyInstance);
+        internal static readonly PropertyInfo? EnemyJournalIconSpriteProp = EnemyJournalRecordType?.GetProperty("IconSprite", AnyInstance);
 
         internal static void ValidateAndLog(ManualLogSource? log)
         {
@@ -298,6 +325,8 @@ namespace SilksongCollectibleMap
                 ("HeroController.RegainControl()", HeroRegainControl, false),
                 ("HeroControllerStates.isHarpoonDashing", HeroStateIsHarpoonDashing, false),
                 ("HeroControllerStates.isCaptured", HeroStateIsCaptured, false),
+                ("HeroControllerStates.umbrellaFloating", HeroStateUmbrellaFloating, false),
+                ("HeroControllerStates.isUsingSilkSkill", HeroStateIsUsingSilkSkill, false),
                 ("GeoRock.hitsInt", GeoRockHitsInt, false),
                 ("RosaryCache.IsCompleted", RosaryCacheIsCompleted, false),
                 ("RosaryCache.State", RosaryCacheState, false),
@@ -321,6 +350,16 @@ namespace SilksongCollectibleMap
                 ("BreakableHolder.Hit", BreakableHolderHit, false),
                 ("Breakable.Break", BreakableBreak, false),
                 ("Breakable.BreakSelf", BreakableBreakSelf, false),
+                ("QuestManager.GetActiveQuests()", QuestManagerGetActiveQuests, false),
+                ("QuestManager.GetAcceptedQuests()", QuestManagerGetAcceptedQuests, false),
+                ("FullQuestBase.Targets", FullQuestTargetsProp, false),
+                ("FullQuestBase.QuestTarget.Counter", FullQuestTargetCounterField, false),
+                ("FullQuestBase.IsAccepted", FullQuestIsAcceptedProp, false),
+                ("FullQuestBase.IsCompleted", FullQuestIsCompletedProp, false),
+                ("BasicQuestBase.DisplayName", BasicQuestDisplayNameProp, false),
+                ("QuestTargetJournalGroup.enemies", QuestTargetJournalEnemies, false),
+                ("EnemyJournalRecord.DisplayName", EnemyJournalDisplayNameProp, false),
+                ("EnemyJournalRecord.IconSprite", EnemyJournalIconSpriteProp, false),
             };
 
             var missingRequired = new List<string>();

@@ -73,6 +73,42 @@ namespace SilksongCollectibleMap
         [JsonProperty("transitions")] public List<TransitionRecord> Transitions = new List<TransitionRecord>();
         [JsonProperty("facilities")] public List<FacilityRecord> Facilities = new List<FacilityRecord>();
         [JsonProperty("barriers", NullValueHandling = NullValueHandling.Ignore)] public List<DynamicBarrierRecord> Barriers;
+        [JsonProperty("fishingSpots", NullValueHandling = NullValueHandling.Ignore)] public List<FishingSpotRecord> FishingSpots;
+        [JsonProperty("wishSources", NullValueHandling = NullValueHandling.Ignore)] public List<WishTargetSourceRecord> WishSources;
+    }
+
+    public class FishingCatchEntry
+    {
+        [JsonProperty("id")] public string ItemName;
+        [JsonProperty("lure")] public int RequiredLureType;
+        [JsonProperty("persist")] public bool IsPersistent;
+    }
+
+    public class FishingSpotRecord
+    {
+        [JsonProperty("name")] public string Name;
+        [JsonProperty("lx")] public float Lx;
+        [JsonProperty("ly")] public float Ly;
+        [JsonProperty("mx")] public float Mx;
+        [JsonProperty("my")] public float My;
+        [JsonProperty("safeX")] public float SafeX;
+        [JsonProperty("safeY")] public float SafeY;
+        [JsonProperty("lure")] public int RequiredLureType;
+        [JsonProperty("catches", NullValueHandling = NullValueHandling.Ignore)] public List<FishingCatchEntry> Catches;
+        [JsonProperty("pTrack", NullValueHandling = NullValueHandling.Ignore)] public TrackRecord PersistentTrack;
+    }
+
+    public class WishTargetSourceRecord
+    {
+        [JsonProperty("kind")] public string Kind; // "journal" | "quest_drop"
+        [JsonProperty("key")] public string Key;   // EnemyJournalRecord asset name OR FullQuestBase asset name
+        [JsonProperty("count")] public int Count;
+        [JsonProperty("lx")] public float Lx;
+        [JsonProperty("ly")] public float Ly;
+        [JsonProperty("mx")] public float Mx;
+        [JsonProperty("my")] public float My;
+        [JsonProperty("safeX")] public float SafeX;
+        [JsonProperty("safeY")] public float SafeY;
     }
 
     public class DynamicBarrierRecord

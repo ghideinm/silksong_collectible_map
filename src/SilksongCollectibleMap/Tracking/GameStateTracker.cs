@@ -181,6 +181,8 @@ namespace SilksongCollectibleMap
             bool showShards,
             bool showQuestPins,
             bool showPoiAndMarkers,
+            bool showWishTargets,
+            bool showFishingSpots,
             float unvisitedRoomOpacity,
             float unmappedZoneOpacity)
         {
@@ -508,6 +510,18 @@ namespace SilksongCollectibleMap
             {
                 AppendNativePoiPins(gameMap, pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
                 AppendPlayerCustomMarkers(gameMap, pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds);
+            }
+
+            // Dynamic Active Wish target monsters & drop spots (#20, only accepted & uncompleted wishes)
+            if (showWishTargets)
+            {
+                AppendActiveWishTargetPins(pd, revealAllTerrain, isChineseUi, showTechnicalSceneIds, useNativeIcons);
+            }
+
+            // Dynamic Fishing Spots & catch pool hover info (#22)
+            if (showFishingSpots)
+            {
+                AppendFishingSpotPins(pd, revealAllTerrain, showUnvisitedCollectibles, ignoreZoneMapForCollectibles, isChineseUi, showTechnicalSceneIds, useNativeIcons);
             }
 
             // Build dynamic breakable wall & gate indicators (hide broken/opened barriers in real time)

@@ -74,6 +74,9 @@ namespace SilksongCollectibleMap
                 if (GameReflection.InvSuperButtonSelected != null)
                     _harmony.Patch(GameReflection.InvSuperButtonSelected, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapNav)));
 
+                if (GameReflection.InvItemSubmitButtonSelected != null)
+                    _harmony.Patch(GameReflection.InvItemSubmitButtonSelected, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapSubmit)));
+
                 if (GameReflection.InvItemExtraButtonSelected != null)
                     _harmony.Patch(GameReflection.InvItemExtraButtonSelected, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockInvMapButton)));
 
@@ -115,6 +118,15 @@ namespace SilksongCollectibleMap
                     _harmony.Patch(GameReflection.BreakableBreak, postfix: instantRefreshPostfix);
                 if (GameReflection.BreakableBreakSelf != null)
                     _harmony.Patch(GameReflection.BreakableBreakSelf, postfix: instantRefreshPostfix);
+
+                // Prevent vanilla InputHandler from re-locking/hiding the OS cursor every frame while Real-Terrain Full Map is active (#18/#21)
+                var setLockState = typeof(Cursor).GetProperty(nameof(Cursor.lockState), BindingFlags.Static | BindingFlags.Public)?.GetSetMethod();
+                if (setLockState != null)
+                    _harmony.Patch(setLockState, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_CursorSetLockState)));
+
+                var setVisible = typeof(Cursor).GetProperty(nameof(Cursor.visible), BindingFlags.Static | BindingFlags.Public)?.GetSetMethod();
+                if (setVisible != null)
+                    _harmony.Patch(setVisible, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_CursorSetVisible)));
             }
             catch (Exception ex)
             {
@@ -125,6 +137,31 @@ namespace SilksongCollectibleMap
         private static void Postfix_InstantStateRefresh()
         {
             Instance?.RequestImmediateStateRefresh();
+        }
+
+        private static void Prefix_CursorSetLockState(ref CursorLockMode value)
+        {
+            if (Instance != null
+                && !Instance._restoringCursorState
+                && value != CursorLockMode.None
+                && Instance.IsShowingFullRealMap()
+                && !Instance.IsVanillaMarkerMenuActive()
+                && !MapLocale.IsConfigManagerOpen())
+            {
+                value = CursorLockMode.None;
+            }
+        }
+
+        private static void Prefix_CursorSetVisible(ref bool value)
+        {
+            if (Instance != null
+                && !Instance._restoringCursorState
+                && Instance.IsShowingFullRealMap()
+                && !Instance.IsVanillaMarkerMenuActive()
+                && !MapLocale.IsConfigManagerOpen())
+            {
+                value = Instance._usingMouseCursor;
+            }
         }
 
         private bool IsVanillaMapZoomedIn()
@@ -139,6 +176,22 @@ namespace SilksongCollectibleMap
         {
             if (Instance != null && Instance.IsShowingFullRealMap())
             {
+                __result = true;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool Prefix_BlockInvMapSubmit(InventoryItemManager __instance, ref bool __result)
+        {
+            if (Instance != null
+                && __instance is InventoryMapManager
+                && Instance.IsShowingFullRealMap()
+                && !Instance.IsVanillaMarkerMenuActive()
+                && !Instance._allowVanillaMarkerMenuOpenBypass)
+            {
+                // Defer Submit handling to Plugin.FullMap's unified Confirm state machine
+                // (Short press on pin = Teleport / Unlock; Short press on empty = MapMarkerMenu; Hold = Radial Fog Cycle)
                 __result = true;
                 return false;
             }
@@ -175,18 +228,13 @@ namespace SilksongCollectibleMap
         {
             if (Instance != null && Instance.IsShowingFullRealMap())
             {
-                // If user pressed Z/A specifically to teleport to any hovered teleportable pin (bench, collectible, or custom marker), skip opening marker menu
-                if (Instance._hasHoveredPin)
-                {
-                    bool canTp = Instance._hoveredPin.IsBench ? Instance._allowBenchTeleport.Value : Instance._allowIconTeleport.Value;
-                    if (canTp)
-                    {
-                        Instance.ForceExitVanillaMarkerSubmenu(__instance);
-                        return false;
-                    }
-                }
-                // Cancel any pending teleport on this frame since we're opening vanilla MapMarkerMenu
-                Instance._pendingControlTeleport = false;
+                if (Instance._allowVanillaMarkerMenuOpenBypass)
+                    return true;
+
+                // While in Real-Terrain Full Map, short Confirm on empty space opens MapMarkerMenu via TryOpenVanillaMarkerMenuFromShortConfirm;
+                // block raw press-down openings so holding Confirm (A/Z) can cleanly charge radial Fog Cycle and tapping pins can teleport/unlock.
+                Instance.ForceExitVanillaMarkerSubmenu(__instance);
+                return false;
             }
             return true;
         }
@@ -390,10 +438,15 @@ namespace SilksongCollectibleMap
             _quickMapOpen = false;
             _mapOpenedTime = Time.unscaledTime;
 
-            if (_useVanillaFullMap != null && _useVanillaFullMap.Value)
+            if (IsEffectiveUseVanillaFullMap())
             {
                 _zoomOutFadeEndTime = 0f;
+                _fullLayerFadeInStartTime = -10f;
+                _fullLayerFadeOutStartTime = -10f;
                 _dragging = false;
+                _usingMouseCursor = false;
+                _mouseInit = false;
+                RestoreFullMapCursorState();
                 _nativeCanvas?.HideAll();
                 if (_hiddenMapCamera != null || _hiddenFullMapRenderers.Count > 0 || _hiddenFullMapBehaviours.Count > 0)
                     RestoreVanillaInvCamera();
@@ -403,7 +456,10 @@ namespace SilksongCollectibleMap
 
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
             _zoomOutFadeEndTime = 0f;
+            _fullLayerFadeInStartTime = -10f;
+            _fullLayerFadeOutStartTime = -10f;
             _dragging = false;
+            _usingMouseCursor = false;
             _mouseInit = false;
             _nextRefreshTime = 0f;
             _invBordersScanned = false;
@@ -440,7 +496,9 @@ namespace SilksongCollectibleMap
 
         private void OnBeforeVanillaMapZoomIn(InventoryMapManager mgr)
         {
-            if (!MapOverrideRules.ShouldInterceptFullMapLifecycle(_useVanillaFullMap != null && _useVanillaFullMap.Value, _assets != null && _assets.IsLoaded))
+            _fullLayerFadeInStartTime = -10f;
+            _fullLayerFadeOutStartTime = -10f;
+            if (!MapOverrideRules.ShouldInterceptFullMapLifecycle(IsEffectiveUseVanillaFullMap(), _assets != null && _assets.IsLoaded))
                 return;
             _activeInvMgr = mgr;
             _fullMapOpen = true;
@@ -469,8 +527,17 @@ namespace SilksongCollectibleMap
             _activeInvMgr = mgr;
             _fullMapOpen = true;
             _mapOpenedTime = Time.unscaledTime;
+            _fullLayerFadeInStartTime = -10f;
+            ResetFullMapGestureState();
 
-            if (_useVanillaFullMap != null && _useVanillaFullMap.Value)
+            _zoomOutHoldAccum = 0f;
+            _zoomOutWheelTicks = 0;
+            _requireZoomOutRelease = false;
+            _zoomInHoldAccum = 0f;
+            _zoomInWheelTicks = 0;
+            _requireZoomInRelease = false;
+
+            if (IsEffectiveUseVanillaFullMap())
             {
                 if (_hiddenMapCamera != null || _hiddenFullMapRenderers.Count > 0 || _hiddenFullMapBehaviours.Count > 0)
                     RestoreVanillaInvCamera();
@@ -481,6 +548,7 @@ namespace SilksongCollectibleMap
             _zoomInSuppressUntil = Time.unscaledTime + 0.65f;
             _zoomOutFadeEndTime = 0f;
             _dragging = false;
+            _usingMouseCursor = false;
             _mouseInit = false;
             _vanillaRootsCollected = false;
             _cachedVanillaMapRoots.Clear();
@@ -515,7 +583,11 @@ namespace SilksongCollectibleMap
 
         private void OnVanillaMapZoomedOut(InventoryMapManager mgr)
         {
-            if (_useVanillaFullMap != null && _useVanillaFullMap.Value)
+            bool wasVanilla = IsEffectiveUseVanillaFullMap();
+            _fullLayerFadeInStartTime = -10f;
+            _fullLayerFadeOutStartTime = -10f;
+            ResetFullMapGestureState();
+            if (wasVanilla)
                 return;
             if (_activeInvMgr == mgr || mgr == null)
             {
@@ -607,12 +679,17 @@ namespace SilksongCollectibleMap
         {
             if (_activeInvMgr == mgr || mgr == null)
             {
+                bool wasVanilla = IsEffectiveUseVanillaFullMap();
                 _fullMapOpen = false;
                 _zoomOutFadeEndTime = 0f;
+                _fullLayerFadeInStartTime = -10f;
+                _fullLayerFadeOutStartTime = -10f;
                 _dragging = false;
+                ResetFullMapGestureState();
+                RestoreFullMapCursorState();
                 _vanillaRootsCollected = false;
                 _cachedVanillaMapRoots.Clear();
-                if (_useVanillaFullMap == null || !_useVanillaFullMap.Value)
+                if (!wasVanilla)
                     _nativeCanvas?.HideAll();
                 if (_hiddenMapCamera != null || _hiddenFullMapRenderers.Count > 0 || _hiddenFullMapBehaviours.Count > 0)
                     RestoreVanillaInvCamera();
@@ -621,7 +698,7 @@ namespace SilksongCollectibleMap
 
         private void OnBeforeQuickMapOpen(GameMap gm)
         {
-            if (!MapOverrideRules.ShouldInterceptQuickMapLifecycle(_useVanillaQuickMap != null && _useVanillaQuickMap.Value, _assets != null && _assets.IsLoaded) || gm == null)
+            if (!MapOverrideRules.ShouldInterceptQuickMapLifecycle(IsEffectiveUseVanillaQuickMap(), _assets != null && _assets.IsLoaded) || gm == null)
                 return;
             SuppressQuickMapRenderers(gm);
         }
@@ -632,7 +709,7 @@ namespace SilksongCollectibleMap
             _quickMapOpen = true;
             _mapOpenedTime = Time.unscaledTime;
 
-            if (_useVanillaQuickMap != null && _useVanillaQuickMap.Value)
+            if (IsEffectiveUseVanillaQuickMap())
             {
                 if (_hiddenQuickRenderers.Count > 0)
                     RestoreVanillaQuickRenderers();
@@ -701,8 +778,9 @@ namespace SilksongCollectibleMap
 
         private void OnQuickMapClosed()
         {
+            bool wasVanilla = IsEffectiveUseVanillaQuickMap();
             _quickMapOpen = false;
-            if (_useVanillaQuickMap == null || !_useVanillaQuickMap.Value)
+            if (!wasVanilla)
                 _nativeCanvas?.HideAll();
             if (_hiddenQuickRenderers.Count > 0)
                 RestoreVanillaQuickRenderers();
@@ -792,7 +870,7 @@ namespace SilksongCollectibleMap
 
         private void SyncVanillaSuppression()
         {
-            bool wantFullReal = IsShowingFullRealMap();
+            bool wantFullReal = IsShowingFullRealMap() && !IsCrossFadingInFullRealMap();
             if (wantFullReal && _activeInvMgr != null)
             {
                 var cam = InvMapCameraField?.GetValue(_activeInvMgr) as Camera;

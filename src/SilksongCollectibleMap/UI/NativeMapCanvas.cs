@@ -45,6 +45,10 @@ namespace SilksongCollectibleMap
         public float FadeMultiplier; // 1.0 normally; 1..0 during smooth ZoomOut cross-fade
         public bool Interactive;     // false during ZoomOut fade-out (hides hover card)
         public bool MarkerMenuActive; // true while vanilla MapMarkerMenu is open (hides mod crosshair & hover card)
+        public float FogHoldProgress01; // 0 = hidden; (0..1] = radial circular mist-parting charge ring
+        public Color FogHoldColor;
+        public float FogPulseAlpha; // 0 = hidden; (0..1] = brief completion pulse after cycling fog mode
+        public bool ShowCrossFadeBackdrop; // true during bidirectional Real Terrain <-> Vanilla cross-fade so blending has zero pop
     }
 
     public struct MinimapRenderParams
@@ -89,7 +93,7 @@ namespace SilksongCollectibleMap
 
     /// <summary>
     /// Native HudCamera WorldSpace Canvas renderer for Full Map, Quick Map, Corner Minimap,
-    /// Real-Render Hover Preview Card, Bottom HUD, Breadcrumb Trail, Unexplored Exits,
+    /// Real-Render Hover Preview Card, Dynamic Barriers Layer, Breadcrumb Trail, Unexplored Exits,
     /// Room Connectors, Category Color Rings, and Waypoint Compass.
     /// </summary>
     public sealed partial class NativeMapCanvas : IDisposable
@@ -194,6 +198,7 @@ namespace SilksongCollectibleMap
         private sealed class TerrainViewportWidget
         {
             public RectTransform ViewportRect;
+            public Image CrossFadeBackdrop;
             public RectTransform FogMaskRect;
             public RawImage FogMaskImage;
             public SoftMask FogSoftMask;
@@ -269,6 +274,13 @@ namespace SilksongCollectibleMap
         private Text _hoverSceneText;
         private Text _hoverSubText;
         private Text _hoverHintText;
+
+        // Radial fog-cycle hold charge indicator
+        private GameObject _fogChargeGo;
+        private RectTransform _fogChargeRect;
+        private Image _fogChargeBackdrop;
+        private Image _fogChargeRing;
+        private Image _fogPulseRing;
 
         // Toast banner (with optional progress bar) & soft radial Teleport arrival flash
         private GameObject _toastGo;
@@ -1030,6 +1042,8 @@ namespace SilksongCollectibleMap
         {
             if (_hoverCardGo != null && _hoverCardGo.activeSelf) _hoverCardGo.SetActive(false);
             if (_hoveredRoomText != null && _hoveredRoomText.gameObject.activeSelf) _hoveredRoomText.gameObject.SetActive(false);
+            if (_fogChargeGo != null && _fogChargeGo.activeSelf) _fogChargeGo.SetActive(false);
+            if (_fogPulseRing != null && _fogPulseRing.gameObject.activeSelf) _fogPulseRing.gameObject.SetActive(false);
         }
 
         // =========================================================================

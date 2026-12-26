@@ -106,30 +106,14 @@ namespace SilksongCollectibleMap
 
             _useVanillaFullMap.SettingChanged += (_, _) =>
             {
-                if (_useVanillaFullMap.Value)
-                {
-                    _zoomOutFadeEndTime = 0f;
-                    _dragging = false;
-                    _pendingControlTeleport = false;
-                    _pendingControlWaypoint = false;
-                    _nativeCanvas?.HideAll();
-                    RestoreVanillaInvCamera();
-                    EnsureGameMapMarkersRenderersEnabled(ResolveActiveGameMap());
-                }
-                else if (_fullMapOpen && IsVanillaMapZoomedIn())
-                {
-                    string ctx = ResolveCurrentCameraContextKey(ResolveActiveGameMap(), out bool onIsland);
-                    if (MapOverrideRules.ShouldCenterCameraOnMapOpen(_rememberMapCamera.Value, _hasSavedCamera, onIsland, ctx, _savedCameraContextKey))
-                        CenterCameraOnHero(keepZoom: false, defaultZoom: 1.55f);
-                    _vanillaRootsCollected = false;
-                    _cachedVanillaMapRoots.Clear();
-                    RefreshGameStateNow();
-                    SyncVanillaSuppression();
-                }
+                bool wasEffectiveVanilla = MapOverrideRules.ResolveEffectiveUseVanillaFullMap(!_useVanillaFullMap.Value, _fullMapTempFlipVanilla);
+                _fullMapTempFlipVanilla = false;
+                if (wasEffectiveVanilla != IsEffectiveUseVanillaFullMap())
+                    ApplyFullMapLayerVisualState(fromVanillaZoomIn: false);
             };
             _useVanillaQuickMap.SettingChanged += (_, _) =>
             {
-                if (_useVanillaQuickMap.Value)
+                if (IsEffectiveUseVanillaQuickMap())
                 {
                     _nativeCanvas?.HideAll();
                     RestoreVanillaQuickRenderers();
@@ -283,7 +267,15 @@ namespace SilksongCollectibleMap
                 "Show Stations, Vendors & Custom Pins", "显示车站、商人及自插图钉",
                 "Dynamically display Bellway/Ventrica stations, merchants, hot springs, and your vanilla placed map markers.",
                 "动态显示钟道车站、传运站、商人、温泉及你在原版地图上自己插的自定义图钉。");
-            _useNativeIcons = BindOpt(S4, S4Z, "UseNativeGameIcons", true, 90,
+            _showWishTargets = BindOpt(S4, S4Z, "ShowActiveWishTargets", true, 91,
+                "Show Active Wish Target Spots", "显示已接取祈愿目标点",
+                "Highlight rooms containing target enemies or quest-drop spots for currently accepted, uncompleted Wishes (aggregated per room).",
+                "在地图上按房间聚合高亮当前「已接取且未完成」祈愿任务对应的目标怪物与掉落点位。");
+            _showFishingSpots = BindOpt(S4, S4Z, "ShowFishingSpots", true, 90,
+                "Show Fishing Spots & Catches", "显示可钓鱼区域与渔获",
+                "Mark fishable water spots on the map and list required lures, catchable species, and items (with caught checkmarks) on hover.",
+                "在地图上标识可钓鱼水域，并在悬停卡片中显示所需鱼饵与可钓鱼种/物品清单（已钓获自动打勾）。");
+            _useNativeIcons = BindOpt(S4, S4Z, "UseNativeGameIcons", true, 88,
                 "Use Native Game Icons", "使用游戏原生图标",
                 "Extract official in-game item, rosary, shard, flea, Hornet, and bench sprites directly from memory.",
                 "从游戏内存实时提取原版物品、念珠、碎片、跳蚤、大黄蜂与长椅图标。");

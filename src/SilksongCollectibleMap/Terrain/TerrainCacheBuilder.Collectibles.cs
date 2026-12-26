@@ -101,6 +101,10 @@ namespace SilksongCollectibleMap
             "SimpleQuestsShopOwner",
             "BayBoatbugShop",
             "SurfaceWaterRegion",
+            "LavaBox",
+            "ReelbugSource",
+            "EnemyDeathEffects",
+            "SpecialQuestItemVariant",
         };
 
         private struct AssetMeta
@@ -108,6 +112,9 @@ namespace SilksongCollectibleMap
             public string Name;
             public string ClassName;
             public string PdBool;
+            public int LureType;
+            public string LinkedItemName;
+            public List<(string ItemName, int LureType)> ReelbugEntries;
         }
 
         private struct PersistentInfo
@@ -127,7 +134,9 @@ namespace SilksongCollectibleMap
 
         private static bool IsCollectibleClass(string cls)
         {
-            return CollectibleMonoClasses.Contains(cls) || cls.StartsWith("RosaryCache", StringComparison.Ordinal);
+            return CollectibleMonoClasses.Contains(cls)
+                || cls.StartsWith("RosaryCache", StringComparison.Ordinal)
+                || cls.StartsWith("EnemyDeathEffects", StringComparison.Ordinal);
         }
 
         private static List<string> GetKnownFleaFields()
@@ -167,12 +176,28 @@ namespace SilksongCollectibleMap
 
             AddGlob(Path.Combine("dataassets_assets_assets", "dataassets", "collectables"), "*.bundle", SearchOption.AllDirectories);
             AddGlob(Path.Combine("dataassets_assets_assets", "dataassets", "tools"), "*.bundle", SearchOption.AllDirectories);
+            AddGlob(Path.Combine("dataassets_assets_assets", "dataassets", "enemyjournal"), "*.bundle", SearchOption.AllDirectories);
+            AddGlob(Path.Combine("dataassets_assets_assets", "dataassets", "questsystem"), "*.bundle", SearchOption.AllDirectories);
             AddGlob(Path.Combine("dataassets_assets_assets", "dataassets"), "reelbug*.bundle", SearchOption.TopDirectoryOnly);
 
             string gpp1 = Path.Combine(platformDir, "globalpoolprefabs_assets_all.bundle");
             string gpp2 = Path.Combine(platformDir, "globalpoolprefabspatch_assets_all.bundle");
             if (File.Exists(gpp1)) bundlePaths.Add(gpp1);
             if (File.Exists(gpp2)) bundlePaths.Add(gpp2);
+
+            // Ensure collectables and reelbugreferences are indexed before reelbuggroups so PPtr links resolve in one pass.
+            bundlePaths.Sort((a, b) =>
+            {
+                int Rank(string p)
+                {
+                    string fn = Path.GetFileName(p);
+                    if (fn.Contains("reelbuggroup", StringComparison.OrdinalIgnoreCase)) return 2;
+                    if (fn.Contains("reelbugref", StringComparison.OrdinalIgnoreCase)) return 1;
+                    return 0;
+                }
+                int cmp = Rank(a).CompareTo(Rank(b));
+                return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a, b);
+            });
 
             var am = new AssetsManager();
             try
@@ -244,7 +269,84 @@ namespace SilksongCollectibleMap
                                     }
                                 }
 
-                                index[(cab, info.PathId)] = new AssetMeta { Name = nm, ClassName = cls ?? "MonoBehaviour", PdBool = pdBool };
+                                int lureType = -1;
+                                string linkedItemName = null;
+                                List<(string ItemName, int LureType)> reelbugEntries = null;
+
+                                if (cls == "Reelbug")
+                                {
+                                    int behaviour = !bf["behaviour"].IsDummy ? bf["behaviour"].AsInt : 0;
+                                    // Skip NoReelbugs (9) sentinel, Junk (7) debris, and Junk-prefixed Currency debris (e.g. Junk Lava Rock, behaviour=6)
+                                    if (behaviour == 9
+                                        || behaviour == 7
+                                        || (behaviour == 6 && nm.StartsWith("Junk", StringComparison.OrdinalIgnoreCase)))
+                                    {
+                                        continue;
+                                    }
+
+                                    if (!bf["requiredLureType"].IsDummy)
+                                        lureType = bf["requiredLureType"].AsInt;
+
+                                    linkedItemName = nm;
+                                    if (!bf["collectibleItem"].IsDummy)
+                                    {
+                                        int cFid = bf["collectibleItem"]["m_FileID"].AsInt;
+                                        long cPid = bf["collectibleItem"]["m_PathID"].AsLong;
+                                        if (cFid > 0 && cPid != 0 && cFid - 1 < af.file.Metadata.Externals.Count)
+                                        {
+                                            string extCab = Path.GetFileName(af.file.Metadata.Externals[cFid - 1].PathName).ToLowerInvariant();
+                                            if (index.TryGetValue((extCab, cPid), out var itemMeta) && !string.IsNullOrEmpty(itemMeta.Name))
+                                                linkedItemName = itemMeta.Name;
+                                        }
+                                    }
+                                }
+                                else if (cls == "ReelbugGroup")
+                                {
+                                    var parsed = new List<(string ItemName, int LureType)>();
+                                    void ReadProbField(string fieldName)
+                                    {
+                                        var fld = bf[fieldName];
+                                        if (fld == null || fld.IsDummy) return;
+                                        var arr = fld["Array"];
+                                        if (arr == null || arr.IsDummy) return;
+                                        for (int pi = 0; pi < arr.Children.Count; pi++)
+                                        {
+                                            var entry = arr[pi];
+                                            if (entry == null || entry.IsDummy) continue;
+                                            var rbPtr = entry["Reelbug"];
+                                            if (rbPtr == null || rbPtr.IsDummy) rbPtr = entry["item"];
+                                            if (rbPtr == null || rbPtr.IsDummy) continue;
+                                            int rFid = rbPtr["m_FileID"].AsInt;
+                                            long rPid = rbPtr["m_PathID"].AsLong;
+                                            if (rPid == 0) continue;
+                                            string targetCab = rFid == 0
+                                                ? cab
+                                                : (rFid - 1 < af.file.Metadata.Externals.Count
+                                                    ? Path.GetFileName(af.file.Metadata.Externals[rFid - 1].PathName).ToLowerInvariant()
+                                                    : null);
+                                            if (targetCab != null && index.TryGetValue((targetCab, rPid), out var rbMeta))
+                                            {
+                                                string rName = !string.IsNullOrEmpty(rbMeta.LinkedItemName) ? rbMeta.LinkedItemName : rbMeta.Name;
+                                                if (!string.IsNullOrEmpty(rName))
+                                                    parsed.Add((rName, rbMeta.LureType));
+                                            }
+                                        }
+                                    }
+                                    ReadProbField("reelbugGroup");
+                                    ReadProbField("baseProbabilities");
+                                    ReadProbField("probabilities");
+                                    reelbugEntries = parsed;
+                                }
+
+                                index[(cab, info.PathId)] = new AssetMeta
+                                {
+                                    Name = nm,
+                                    ClassName = cls ?? "MonoBehaviour",
+                                    PdBool = pdBool,
+                                    LureType = lureType,
+                                    LinkedItemName = linkedItemName,
+                                    ReelbugEntries = reelbugEntries,
+                                };
                             }
                         }
                     }
@@ -1208,6 +1310,115 @@ namespace SilksongCollectibleMap
                             Y = Round2(wy),
                             Conds = conds,
                         });
+                    }
+                }
+                else if (cls.StartsWith("EnemyDeathEffects", StringComparison.Ordinal))
+                {
+                    if (TryResolveAssetPPtr(bf["journalRecord"], externals, assetIndex, out var jrMeta)
+                        && !string.IsNullOrEmpty(jrMeta.Name))
+                    {
+                        room.WishSources.Add(new RawWishSourceData
+                        {
+                            Kind = "journal",
+                            Key = jrMeta.Name,
+                            X = Round2(wx),
+                            Y = Round2(wy),
+                        });
+                    }
+                }
+                else if (cls == "SpecialQuestItemVariant")
+                {
+                    bool inactive = !bf["isInactive"].IsDummy && bf["isInactive"].AsBool;
+                    if (!inactive
+                        && TryResolveAssetPPtr(bf["activeQuest"], externals, assetIndex, out var qMeta)
+                        && !string.IsNullOrEmpty(qMeta.Name))
+                    {
+                        room.WishSources.Add(new RawWishSourceData
+                        {
+                            Kind = "quest_drop",
+                            Key = qMeta.Name,
+                            X = Round2(wx),
+                            Y = Round2(wy),
+                        });
+                    }
+                }
+
+                // ReelbugSource & its subclasses (SurfaceWaterRegion / LavaBox) — run independently so spa water can also be checked if fishable
+                if (cls == "ReelbugSource" || cls == "SurfaceWaterRegion" || cls == "LavaBox")
+                {
+                    bool hasReelbugSchema = !bf["rejectReelbugLure"].IsDummy || !bf["reelbugGroup"].IsDummy || !bf["reelbugGroupPersistent"].IsDummy;
+                    bool rejected = !bf["rejectReelbugLure"].IsDummy && bf["rejectReelbugLure"].AsBool;
+                    if (hasReelbugSchema && !rejected)
+                    {
+                        var catches = new List<FishingCatchEntry>();
+                        var seenCatch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        // Native Reelbug.LureTypes: -1 = Any, 0 = Basic, 1 = Lava, 2 = Lifeblood
+                        int spotLure = cls == "LavaBox" ? 1 : -1;
+
+                        void AppendGroup(AssetTypeValueField grpPtr, bool isPersistent)
+                        {
+                            if (!TryResolveAssetPPtr(grpPtr, externals, assetIndex, out var grpMeta))
+                                return;
+                            if (grpMeta.ReelbugEntries != null)
+                            {
+                                for (int ei = 0; ei < grpMeta.ReelbugEntries.Count; ei++)
+                                {
+                                    var e = grpMeta.ReelbugEntries[ei];
+                                    if (string.IsNullOrEmpty(e.ItemName) || !seenCatch.Add(e.ItemName))
+                                        continue;
+                                    if (e.LureType > spotLure)
+                                        spotLure = e.LureType;
+                                    catches.Add(new FishingCatchEntry
+                                    {
+                                        ItemName = e.ItemName,
+                                        RequiredLureType = e.LureType,
+                                        IsPersistent = isPersistent,
+                                    });
+                                }
+                            }
+                            else if (!string.Equals(grpMeta.ClassName, "ReelbugGroup", StringComparison.Ordinal)
+                                && !string.IsNullOrEmpty(grpMeta.LinkedItemName)
+                                && seenCatch.Add(grpMeta.LinkedItemName))
+                            {
+                                if (grpMeta.LureType > spotLure)
+                                    spotLure = grpMeta.LureType;
+                                catches.Add(new FishingCatchEntry
+                                {
+                                    ItemName = grpMeta.LinkedItemName,
+                                    RequiredLureType = grpMeta.LureType,
+                                    IsPersistent = isPersistent,
+                                });
+                            }
+                        }
+
+                        AppendGroup(bf["reelbugGroup"], isPersistent: false);
+                        AppendGroup(bf["reelbugGroupPersistent"], isPersistent: true);
+
+                        TrackRecord pTrack = null;
+                        if (TryGetPersistentInfo(bf["caughtReelbugPersistent"], gp, out var fpInfo) && !string.IsNullOrEmpty(fpInfo.Id))
+                        {
+                            pTrack = new TrackRecord
+                            {
+                                Kind = "pBool",
+                                Scene = fpInfo.Scene,
+                                Id = fpInfo.Id,
+                            };
+                        }
+
+                        // Only emit spots that actually yield real fish/items or track a persistent catch
+                        // (filters out No Reelbugs / Junk-only pools such as belltown_room_spare & mosstown_02c).
+                        if (catches.Count > 0 || pTrack != null)
+                        {
+                            room.FishingSpots.Add(new RawFishingSpotData
+                            {
+                                Name = goName,
+                                X = Round2(wx),
+                                Y = Round2(wy),
+                                RequiredLureType = spotLure,
+                                Catches = catches,
+                                PersistentTrack = pTrack,
+                            });
+                        }
                     }
                 }
             }

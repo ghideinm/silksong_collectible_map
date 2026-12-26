@@ -122,5 +122,165 @@ namespace SilksongCollectibleMap.Tests
         {
             Assert.Equal(expected, MapOverrideRules.ShouldCenterCameraOnMapOpen(rememberCamera, hasSavedCamera, isOnIslandMap, currentCtx, savedCtx));
         }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, true)]
+        [InlineData(true, false, true)]
+        [InlineData(true, true, false)]
+        public void ResolveEffectiveUseVanillaFullMap_TogglesWithSessionFlip(bool configVal, bool tempFlip, bool expected)
+        {
+            Assert.Equal(expected, MapOverrideRules.ResolveEffectiveUseVanillaFullMap(configVal, tempFlip));
+        }
+
+        [Theory]
+        [InlineData(false, false, false, false)] // default: Real Terrain
+        [InlineData(false, false, true, true)]   // Full Map flipped to Vanilla -> Quick Map follows Vanilla
+        [InlineData(true, true, true, false)]    // Both F1 Vanilla, Full Map flipped to Real -> Quick Map follows Real
+        [InlineData(true, false, false, true)]   // No Full Map flip -> Quick Map honors its own F1 setting
+        [InlineData(true, false, true, true)]    // Full Map flipped to Vanilla -> Quick Map follows Vanilla
+        public void ResolveEffectiveUseVanillaQuickMap_FollowsFullMapSessionSwitch(
+            bool cfgQuick,
+            bool cfgFull,
+            bool fullFlip,
+            bool expected)
+        {
+            Assert.Equal(expected, MapOverrideRules.ResolveEffectiveUseVanillaQuickMap(cfgQuick, cfgFull, fullFlip));
+        }
+
+        [Theory]
+        [InlineData(0.00f, 0.32f, true, 0.0f)]
+        [InlineData(0.16f, 0.32f, true, 0.5f)]
+        [InlineData(0.32f, 0.32f, true, 1.0f)]
+        [InlineData(0.00f, 0.32f, false, 1.0f)]
+        [InlineData(0.16f, 0.32f, false, 0.5f)]
+        [InlineData(0.32f, 0.32f, false, 0.0f)]
+        public void EvaluateCrossFadeAlpha_ProducesSmoothMonotonicCurve(
+            float elapsed,
+            float duration,
+            bool fadingIn,
+            float expected)
+        {
+            float alpha = MapOverrideRules.EvaluateCrossFadeAlpha(elapsed, duration, fadingIn);
+            Assert.InRange(alpha, expected - 0.01f, expected + 0.01f);
+        }
+
+        [Fact]
+        public void EvaluateFadeInZoomScale_ScalesSmoothlyFrom094To100()
+        {
+            Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(0f), 0.939f, 0.941f);
+            Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(0.5f), 0.969f, 0.971f);
+            Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(1f), 0.999f, 1.001f);
+        }
+
+        [Fact]
+        public void AdvanceZoomOutHoldOverscroll_RequiresSustainedHoldAtMinZoomAndReleaseLatch()
+        {
+            float accum = 0f;
+            bool requireRelease = false;
+
+            // Above minimum zoom -> never accumulates
+            Assert.False(MapOverrideRules.AdvanceZoomOutHoldOverscroll(0.25f, holdingZoomOut: true, dt: 0.30f, ref accum, ref requireRelease));
+            Assert.Equal(0f, accum);
+
+            // At minimum zoom -> brief push (< 0.52s) accumulates without switching so full-world overview stays steady
+            Assert.False(MapOverrideRules.AdvanceZoomOutHoldOverscroll(MapOverrideRules.MinRealMapZoom, holdingZoomOut: true, dt: 0.30f, ref accum, ref requireRelease));
+            Assert.InRange(accum, 0.299f, 0.301f);
+
+            // Releasing early resets accumulator cleanly
+            Assert.False(MapOverrideRules.AdvanceZoomOutHoldOverscroll(MapOverrideRules.MinRealMapZoom, holdingZoomOut: false, dt: 0.02f, ref accum, ref requireRelease));
+            Assert.Equal(0f, accum);
+
+            // Sustained hold reaches 0.52s threshold -> triggers once and engages release latch
+            Assert.False(MapOverrideRules.AdvanceZoomOutHoldOverscroll(MapOverrideRules.MinRealMapZoom, holdingZoomOut: true, dt: 0.30f, ref accum, ref requireRelease));
+            Assert.True(MapOverrideRules.AdvanceZoomOutHoldOverscroll(MapOverrideRules.MinRealMapZoom, holdingZoomOut: true, dt: 0.23f, ref accum, ref requireRelease));
+            Assert.Equal(0f, accum);
+            Assert.True(requireRelease);
+
+            // Continuing to hold without releasing cannot re-trigger
+            Assert.False(MapOverrideRules.AdvanceZoomOutHoldOverscroll(MapOverrideRules.MinRealMapZoom, holdingZoomOut: true, dt: 0.80f, ref accum, ref requireRelease));
+            Assert.True(requireRelease);
+
+            // Releasing clears latch so next sustained hold works again
+            Assert.False(MapOverrideRules.AdvanceZoomOutHoldOverscroll(MapOverrideRules.MinRealMapZoom, holdingZoomOut: false, dt: 0.02f, ref accum, ref requireRelease));
+            Assert.False(requireRelease);
+        }
+
+        [Fact]
+        public void AdvanceZoomInHoldOverscroll_RequiresSustainedHoldAndReleaseLatch()
+        {
+            float accum = 0f;
+            bool requireRelease = false;
+
+            // Brief nudge (< 0.48s) does not abruptly bounce back to Real Terrain
+            Assert.False(MapOverrideRules.AdvanceZoomInHoldOverscroll(holdingZoomIn: true, dt: 0.25f, ref accum, ref requireRelease));
+            Assert.InRange(accum, 0.249f, 0.251f);
+
+            // Releasing early clears accumulator
+            Assert.False(MapOverrideRules.AdvanceZoomInHoldOverscroll(holdingZoomIn: false, dt: 0.02f, ref accum, ref requireRelease));
+            Assert.Equal(0f, accum);
+
+            // Sustained hold reaches 0.48s threshold -> triggers once and latches release
+            Assert.False(MapOverrideRules.AdvanceZoomInHoldOverscroll(holdingZoomIn: true, dt: 0.25f, ref accum, ref requireRelease));
+            Assert.True(MapOverrideRules.AdvanceZoomInHoldOverscroll(holdingZoomIn: true, dt: 0.24f, ref accum, ref requireRelease));
+            Assert.Equal(0f, accum);
+            Assert.True(requireRelease);
+
+            // Still held -> blocked by release latch
+            Assert.False(MapOverrideRules.AdvanceZoomInHoldOverscroll(holdingZoomIn: true, dt: 0.80f, ref accum, ref requireRelease));
+            Assert.True(requireRelease);
+
+            // Release disarms latch
+            Assert.False(MapOverrideRules.AdvanceZoomInHoldOverscroll(holdingZoomIn: false, dt: 0.02f, ref accum, ref requireRelease));
+            Assert.False(requireRelease);
+        }
+
+        [Fact]
+        public void RegisterZoomOutWheelOverscroll_RequiresFourNotchesWithinWindowAtMinZoom()
+        {
+            int ticks = 0;
+            float lastTime = -10f;
+
+            // Above minimum zoom -> ignored and reset
+            Assert.False(MapOverrideRules.RegisterZoomOutWheelOverscroll(0.30f, 1.0f, ref ticks, ref lastTime));
+            Assert.Equal(0, ticks);
+
+            // First 3 notches at minimum zoom -> accumulate without firing
+            Assert.False(MapOverrideRules.RegisterZoomOutWheelOverscroll(MapOverrideRules.MinRealMapZoom, 1.0f, ref ticks, ref lastTime));
+            Assert.False(MapOverrideRules.RegisterZoomOutWheelOverscroll(MapOverrideRules.MinRealMapZoom, 1.2f, ref ticks, ref lastTime));
+            Assert.False(MapOverrideRules.RegisterZoomOutWheelOverscroll(MapOverrideRules.MinRealMapZoom, 1.4f, ref ticks, ref lastTime));
+            Assert.Equal(3, ticks);
+
+            // Next notch outside 1.20s window -> resets chain to 1 instead of firing
+            Assert.False(MapOverrideRules.RegisterZoomOutWheelOverscroll(MapOverrideRules.MinRealMapZoom, 3.0f, ref ticks, ref lastTime));
+            Assert.Equal(1, ticks);
+
+            // 3 more notches inside 1.20s window -> 4th notch fires and resets counter
+            Assert.False(MapOverrideRules.RegisterZoomOutWheelOverscroll(MapOverrideRules.MinRealMapZoom, 3.2f, ref ticks, ref lastTime));
+            Assert.False(MapOverrideRules.RegisterZoomOutWheelOverscroll(MapOverrideRules.MinRealMapZoom, 3.4f, ref ticks, ref lastTime));
+            Assert.True(MapOverrideRules.RegisterZoomOutWheelOverscroll(MapOverrideRules.MinRealMapZoom, 3.6f, ref ticks, ref lastTime));
+            Assert.Equal(0, ticks);
+        }
+
+        [Fact]
+        public void RegisterZoomInWheelOverscroll_RequiresThreeNotchesWithinWindow()
+        {
+            int ticks = 0;
+            float lastTime = -10f;
+
+            // 1st & 2nd notches arm without firing
+            Assert.False(MapOverrideRules.RegisterZoomInWheelOverscroll(1.0f, ref ticks, ref lastTime));
+            Assert.False(MapOverrideRules.RegisterZoomInWheelOverscroll(1.2f, ref ticks, ref lastTime));
+            Assert.Equal(2, ticks);
+
+            // Timeout resets chain to 1
+            Assert.False(MapOverrideRules.RegisterZoomInWheelOverscroll(2.8f, ref ticks, ref lastTime));
+            Assert.Equal(1, ticks);
+
+            // 2nd & 3rd notches within 1.20s window -> fires on 3rd notch and resets
+            Assert.False(MapOverrideRules.RegisterZoomInWheelOverscroll(3.0f, ref ticks, ref lastTime));
+            Assert.True(MapOverrideRules.RegisterZoomInWheelOverscroll(3.2f, ref ticks, ref lastTime));
+            Assert.Equal(0, ticks);
+        }
     }
 }

@@ -130,4 +130,67 @@ public class MinimapVisibilityRulesTests
             isCutsceneOrTransitionOrDead: blocked,
             isActiveMovementAbility: moving));
     }
+
+    [Theory]
+    [InlineData("wallClinging")]
+    [InlineData("wallSliding")]
+    [InlineData("wallJumping")]
+    [InlineData("wallScrambling")]
+    [InlineData("mantling")]
+    [InlineData("mantleRecovery")]
+    [InlineData("floating")]
+    [InlineData("umbrellaFloating")]
+    [InlineData("superDashOnWall")]
+    [InlineData("whipLashing")]
+    [InlineData("isUsingSilkSkill")]
+    public void IsActiveMovementAbility_AllowsClimbingGlidingAndSilkMovementStates(string stateName)
+    {
+        bool allowed = MinimapVisibilityRules.IsActiveMovementAbility(
+            dashing: false,
+            backDashing: false,
+            airDashing: false,
+            superDashing: false,
+            shadowDashing: false,
+            isSprinting: false,
+            isBackSprinting: false,
+            isBackScuttling: false,
+            isHarpoonDashing: false,
+            isInCancelableFsmMove: false,
+            wallClinging: stateName == "wallClinging",
+            wallSliding: stateName == "wallSliding",
+            wallJumping: stateName == "wallJumping",
+            wallScrambling: stateName == "wallScrambling",
+            mantling: stateName == "mantling",
+            mantleRecovery: stateName == "mantleRecovery",
+            floating: stateName == "floating",
+            umbrellaFloating: stateName == "umbrellaFloating",
+            superDashOnWall: stateName == "superDashOnWall",
+            whipLashing: stateName == "whipLashing",
+            isUsingSilkSkill: stateName == "isUsingSilkSkill");
+
+        Assert.True(allowed);
+    }
+
+    [Theory]
+    [InlineData(false, false, 0.00f, false)] // brief transient relinquish -> keep visible
+    [InlineData(false, false, 0.10f, false)] // mid-transition -> keep visible
+    [InlineData(false, false, 0.19f, false)] // just under debounce -> keep visible
+    [InlineData(false, false, 0.20f, true)]  // sustained relinquish (e.g. dialogue) -> hide
+    [InlineData(false, false, 0.50f, true)]  // sustained relinquish -> hide
+    [InlineData(true, false, 1.00f, false)]  // allowed immediately (bench/movement) -> stay visible
+    [InlineData(false, true, 0.00f, true)]   // cutscene/transition/dead -> hide immediately (0ms)
+    [InlineData(true, true, 0.00f, true)]    // cutscene overrides bench/movement immediately
+    public void ShouldHideMinimapWithDebounce_PreventsTransientFlickerWithoutDelayingCutscenes(
+        bool shouldAllowImmediately,
+        bool isCutsceneOrTransitionOrDead,
+        float elapsedSeconds,
+        bool expectedHide)
+    {
+        Assert.Equal(
+            expectedHide,
+            MinimapVisibilityRules.ShouldHideMinimapWithDebounce(
+                shouldAllowImmediately,
+                isCutsceneOrTransitionOrDead,
+                elapsedSeconds));
+    }
 }
