@@ -100,8 +100,8 @@ namespace SilksongCollectibleMap
 
     public class WishTargetSourceRecord
     {
-        [JsonProperty("kind")] public string Kind; // "journal" | "quest_drop"
-        [JsonProperty("key")] public string Key;   // EnemyJournalRecord asset name OR FullQuestBase asset name
+        [JsonProperty("kind")] public string Kind; // "journal" | "quest_drop" | "item_drop"
+        [JsonProperty("key")] public string Key;   // EnemyJournalRecord, FullQuestBase, or CollectableItem asset name
         [JsonProperty("count")] public int Count;
         [JsonProperty("lx")] public float Lx;
         [JsonProperty("ly")] public float Ly;
@@ -109,6 +109,8 @@ namespace SilksongCollectibleMap
         [JsonProperty("my")] public float My;
         [JsonProperty("safeX")] public float SafeX;
         [JsonProperty("safeY")] public float SafeY;
+        [JsonProperty("track", NullValueHandling = NullValueHandling.Ignore)] public TrackRecord Track;
+        [JsonProperty("conds", NullValueHandling = NullValueHandling.Ignore)] public List<ConditionRecord> Conds;
     }
 
     public class DynamicBarrierRecord

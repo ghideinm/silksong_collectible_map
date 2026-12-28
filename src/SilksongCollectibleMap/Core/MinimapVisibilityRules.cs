@@ -1,76 +1,24 @@
 namespace SilksongCollectibleMap
 {
+    /// <summary>
+    /// Pure visibility rules for the corner minimap (#26):
+    /// default-show during gameplay with a minimal explicit blacklist plus native Health/Silk HUD sync,
+    /// eliminating flicker during Bind/healing, skills, tools, bench sitting, and future DLC actions.
+    /// </summary>
     internal static class MinimapVisibilityRules
     {
-        internal const float DefaultRelinquishHideDebounceSeconds = 0.20f;
-
-        internal static bool ShouldAllowMinimapWhenControlRelinquished(
-            bool sittingAtBench,
-            bool isCutsceneOrTransitionOrDead,
-            bool isActiveMovementAbility)
+        internal static bool ShouldShowMinimap(
+            bool hasUiOverlayOpen,
+            bool isPausedOrTransitionOrNonGameplay,
+            bool isCharacterRestrictedOrCutscene,
+            bool isInCinematic,
+            bool isVanillaHudVisible)
         {
-            if (isCutsceneOrTransitionOrDead)
-                return false;
-            return sittingAtBench || isActiveMovementAbility;
-        }
-
-        internal static bool ShouldHideMinimapWithDebounce(
-            bool shouldAllowImmediately,
-            bool isCutsceneOrTransitionOrDead,
-            float relinquishedElapsedSeconds,
-            float debounceSeconds = DefaultRelinquishHideDebounceSeconds)
-        {
-            if (isCutsceneOrTransitionOrDead)
-                return true;
-            if (shouldAllowImmediately)
-                return false;
-            return relinquishedElapsedSeconds >= debounceSeconds;
-        }
-
-        internal static bool IsActiveMovementAbility(
-            bool dashing,
-            bool backDashing,
-            bool airDashing,
-            bool superDashing,
-            bool shadowDashing,
-            bool isSprinting,
-            bool isBackSprinting,
-            bool isBackScuttling,
-            bool isHarpoonDashing,
-            bool isInCancelableFsmMove,
-            bool wallClinging = false,
-            bool wallSliding = false,
-            bool wallJumping = false,
-            bool wallScrambling = false,
-            bool mantling = false,
-            bool mantleRecovery = false,
-            bool floating = false,
-            bool umbrellaFloating = false,
-            bool superDashOnWall = false,
-            bool whipLashing = false,
-            bool isUsingSilkSkill = false)
-        {
-            return dashing
-                || backDashing
-                || airDashing
-                || superDashing
-                || shadowDashing
-                || isSprinting
-                || isBackSprinting
-                || isBackScuttling
-                || isHarpoonDashing
-                || isInCancelableFsmMove
-                || wallClinging
-                || wallSliding
-                || wallJumping
-                || wallScrambling
-                || mantling
-                || mantleRecovery
-                || floating
-                || umbrellaFloating
-                || superDashOnWall
-                || whipLashing
-                || isUsingSilkSkill;
+            return !hasUiOverlayOpen
+                && !isPausedOrTransitionOrNonGameplay
+                && !isCharacterRestrictedOrCutscene
+                && !isInCinematic
+                && isVanillaHudVisible;
         }
 
         internal static bool IsCutsceneOrTransitionOrDead(

@@ -105,6 +105,7 @@ namespace SilksongCollectibleMap
             "ReelbugSource",
             "EnemyDeathEffects",
             "SpecialQuestItemVariant",
+            "HealthManager",
         };
 
         private struct AssetMeta
@@ -115,6 +116,7 @@ namespace SilksongCollectibleMap
             public int LureType;
             public string LinkedItemName;
             public List<(string ItemName, int LureType)> ReelbugEntries;
+            public List<(string Kind, string Key)> CorpseWishDrops;
         }
 
         private struct PersistentInfo
@@ -185,12 +187,17 @@ namespace SilksongCollectibleMap
             if (File.Exists(gpp1)) bundlePaths.Add(gpp1);
             if (File.Exists(gpp2)) bundlePaths.Add(gpp2);
 
-            // Ensure collectables and reelbugreferences are indexed before reelbuggroups so PPtr links resolve in one pass.
+            // Include enemy corpse prefab bundles so EnemyDeathEffects.corpsePrefab resolves quest/item drops (#29)
+            if (Directory.Exists(platformDir))
+                bundlePaths.AddRange(Directory.GetFiles(platformDir, "enemycorpses*.bundle", SearchOption.TopDirectoryOnly));
+
+            // Ensure collectables, quests, and reelbugreferences are indexed before reelbuggroups & enemycorpses so PPtr links resolve in one pass.
             bundlePaths.Sort((a, b) =>
             {
                 int Rank(string p)
                 {
                     string fn = Path.GetFileName(p);
+                    if (fn.StartsWith("enemycorpses", StringComparison.OrdinalIgnoreCase)) return 3;
                     if (fn.Contains("reelbuggroup", StringComparison.OrdinalIgnoreCase)) return 2;
                     if (fn.Contains("reelbugref", StringComparison.OrdinalIgnoreCase)) return 1;
                     return 0;
@@ -199,11 +206,20 @@ namespace SilksongCollectibleMap
                 return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a, b);
             });
 
+            bool IsQuestClassName(string className) =>
+                !string.IsNullOrEmpty(className) && className.Contains("Quest", StringComparison.OrdinalIgnoreCase);
+
+            bool IsDropCollectableClassName(string className) =>
+                !string.IsNullOrEmpty(className)
+                && className.StartsWith("CollectableItem", StringComparison.Ordinal)
+                && !string.Equals(className, "CurrencyCollectable", StringComparison.Ordinal);
+
             var am = new AssetsManager();
             try
             {
                 foreach (string bpath in bundlePaths)
                 {
+                    bool isCorpseBundle = Path.GetFileName(bpath).StartsWith("enemycorpses", StringComparison.OrdinalIgnoreCase);
                     try
                     {
                         var bun = am.LoadBundleFile(bpath, true);
@@ -214,6 +230,140 @@ namespace SilksongCollectibleMap
                             var af = am.LoadAssetsFileFromBundle(bun, di, false);
                             string cab = Path.GetFileName(af.name).ToLowerInvariant();
                             var scriptTypes = af.file.Metadata.ScriptTypes;
+
+                            if (isCorpseBundle)
+                            {
+                                var trFather = new Dictionary<long, (long GoPid, long FatherPid)>();
+                                var goToTr = new Dictionary<long, long>();
+                                foreach (var ti in af.file.GetAssetsOfType(AssetClassID.Transform))
+                                {
+                                    var tbf = SafeGetBaseField(am, af, ti);
+                                    if (tbf == null) continue;
+                                    long tgp = tbf["m_GameObject"]["m_PathID"].AsLong;
+                                    trFather[ti.PathId] = (tgp, tbf["m_Father"]["m_PathID"].AsLong);
+                                    goToTr[tgp] = ti.PathId;
+                                }
+
+                                long FindRootGoPid(long goPid)
+                                {
+                                    if (goPid == 0 || !goToTr.TryGetValue(goPid, out long curTr)) return goPid;
+                                    long rootGo = goPid;
+                                    var seen = new HashSet<long>();
+                                    while (curTr != 0 && seen.Add(curTr) && trFather.TryGetValue(curTr, out var t))
+                                    {
+                                        rootGo = t.GoPid;
+                                        curTr = t.FatherPid;
+                                    }
+                                    return rootGo;
+                                }
+
+                                var extMeta = af.file.Metadata.Externals;
+                                int extCount = extMeta != null ? extMeta.Count : 0;
+                                string[] corpseExternals = new string[extCount];
+                                for (int ei = 0; ei < extCount; ei++)
+                                    corpseExternals[ei] = Path.GetFileName(extMeta[ei].PathName ?? "").ToLowerInvariant();
+
+                                var corpseDropsByRoot = new Dictionary<long, List<(string Kind, string Key)>>();
+                                void AddCorpseDrop(long goPid, string kind, string key)
+                                {
+                                    if (goPid == 0 || string.IsNullOrEmpty(kind) || string.IsNullOrEmpty(key)) return;
+                                    long rootGo = FindRootGoPid(goPid);
+                                    if (!corpseDropsByRoot.TryGetValue(rootGo, out var list))
+                                    {
+                                        list = new List<(string Kind, string Key)>(2);
+                                        corpseDropsByRoot[rootGo] = list;
+                                    }
+                                    for (int li = 0; li < list.Count; li++)
+                                    {
+                                        if (StringComparer.OrdinalIgnoreCase.Equals(list[li].Kind, kind)
+                                            && StringComparer.OrdinalIgnoreCase.Equals(list[li].Key, key))
+                                            return;
+                                    }
+                                    list.Add((kind, key));
+                                }
+
+                                void TryAddDropFromPPtr(long goPid, AssetTypeValueField pptr)
+                                {
+                                    if (!TryResolveAssetPPtr(pptr, corpseExternals, index, out var targetMeta)
+                                        || string.IsNullOrEmpty(targetMeta.Name))
+                                        return;
+                                    if (IsQuestClassName(targetMeta.ClassName))
+                                        AddCorpseDrop(goPid, "quest_drop", targetMeta.Name);
+                                    else if (IsDropCollectableClassName(targetMeta.ClassName))
+                                        AddCorpseDrop(goPid, "item_drop", targetMeta.Name);
+                                }
+
+                                int stCount = scriptTypes != null ? scriptTypes.Count : 0;
+                                foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
+                                {
+                                    string cls = null;
+                                    ushort sidx = info.GetScriptIndex(af.file);
+                                    if (sidx != ushort.MaxValue && sidx < stCount)
+                                        msMap.TryGetValue(scriptTypes[sidx].PathId, out cls);
+                                    bool isCorpseItemsLike = !string.IsNullOrEmpty(cls)
+                                        && (cls == "CorpseItems" || cls == "ActiveCorpse" || cls.Contains("Corpse", StringComparison.Ordinal));
+                                    if (!isCorpseItemsLike && cls != "SpecialQuestItemVariant" && cls != "CollectableItemPickup")
+                                        continue;
+
+                                    var bf = SafeGetBaseField(am, af, info);
+                                    if (bf == null) continue;
+                                    long gp = bf["m_GameObject"]["m_PathID"].AsLong;
+                                    if (gp == 0) continue;
+
+                                    if (isCorpseItemsLike)
+                                    {
+                                        var grpFld = bf["itemPickupGroups"];
+                                        if (!grpFld.IsDummy)
+                                        {
+                                            var groups = grpFld["Array"];
+                                            if (!groups.IsDummy)
+                                            {
+                                                for (int gi = 0; gi < groups.Children.Count; gi++)
+                                                {
+                                                    var dropsFld = groups[gi]["Drops"];
+                                                    if (dropsFld.IsDummy) continue;
+                                                    var drops = dropsFld["Array"];
+                                                    if (drops.IsDummy) continue;
+                                                    for (int pi = 0; pi < drops.Children.Count; pi++)
+                                                        TryAddDropFromPPtr(gp, drops[pi]["item"]);
+                                                }
+                                            }
+                                        }
+                                        var singlesFld = bf["pickupItems"];
+                                        if (!singlesFld.IsDummy)
+                                        {
+                                            var singles = singlesFld["Array"];
+                                            if (!singles.IsDummy)
+                                            {
+                                                for (int si = 0; si < singles.Children.Count; si++)
+                                                    TryAddDropFromPPtr(gp, singles[si]["Item"]);
+                                            }
+                                        }
+                                    }
+                                    else if (cls == "SpecialQuestItemVariant")
+                                    {
+                                        bool inactive = !bf["isInactive"].IsDummy && bf["isInactive"].AsBool;
+                                        if (!inactive && !bf["activeQuest"].IsDummy)
+                                            TryAddDropFromPPtr(gp, bf["activeQuest"]);
+                                    }
+                                    else if (cls == "CollectableItemPickup")
+                                    {
+                                        if (!bf["item"].IsDummy)
+                                            TryAddDropFromPPtr(gp, bf["item"]);
+                                    }
+                                }
+
+                                foreach (var kv in corpseDropsByRoot)
+                                {
+                                    index[(cab, kv.Key)] = new AssetMeta
+                                    {
+                                        Name = "",
+                                        ClassName = "GameObject",
+                                        CorpseWishDrops = kv.Value,
+                                    };
+                                }
+                                continue;
+                            }
 
                             foreach (var info in af.file.GetAssetsOfType(AssetClassID.GameObject))
                             {
@@ -534,6 +684,7 @@ namespace SilksongCollectibleMap
         {
             Encoding.ASCII.GetBytes("Chest Control"),
             Encoding.ASCII.GetBytes("SavedItemGet"),
+            Encoding.ASCII.GetBytes("CollectableItemCollect"),
             Encoding.ASCII.GetBytes("SpawnAndFlingShellShards"),
             Encoding.ASCII.GetBytes("FlingObjectsFromGlobalPool"),
         };
@@ -976,6 +1127,25 @@ namespace SilksongCollectibleMap
                         Conds = conds,
                         Act = DetectActHint(conds),
                     });
+
+                    // Boss-defeat-gated quest drop pickups (e.g. Skull King Fragment in Bone_15) should also highlight
+                    // the boss room while the boss is still alive when the corresponding Wish is active (#29).
+                    if (!string.IsNullOrEmpty(itemName))
+                    {
+                        var preDefeatConds = StripBossDefeatGateConds(conds, out bool hadDefeatGate);
+                        if (hadDefeatGate)
+                        {
+                            room.WishSources.Add(new RawWishSourceData
+                            {
+                                Kind = "item_drop",
+                                Key = itemName,
+                                X = Round2(wx),
+                                Y = Round2(wy),
+                                Track = new TrackRecord { Kind = "savedItem", ItemName = itemName },
+                                Conds = preDefeatConds,
+                            });
+                        }
+                    }
                 }
                 // B. SavedItemTrackerMarker (Heart Piece / Mask Shard, Silk Spool, etc.)
                 else if (cls == "SavedItemTrackerMarker")
@@ -1126,8 +1296,7 @@ namespace SilksongCollectibleMap
                 {
                     if (!TryResolveAssetPPtr(bf["item"], externals, assetIndex, out var itemMeta)) continue;
                     string itemName = itemMeta.Name;
-                    string cat = ClassifyCollectible(itemName, itemMeta.ClassName, goName, "pickup");
-                    if (cat == null || string.IsNullOrEmpty(itemName)) continue;
+                    if (string.IsNullOrEmpty(itemName)) continue;
 
                     bool hasP = TryGetPersistentInfo(null, gp, out var pinfo);
                     var track = new TrackRecord
@@ -1137,6 +1306,26 @@ namespace SilksongCollectibleMap
                         Id = hasP ? pinfo.Id : goName,
                         ItemName = itemName,
                     };
+
+                    // Quest-asset drops (e.g. Rock Rollers Flintbeetles) belong strictly to the Wish target layer
+                    // with their per-enemy persistence track and stage conditions (#29).
+                    if (!string.IsNullOrEmpty(itemMeta.ClassName)
+                        && itemMeta.ClassName.Contains("Quest", StringComparison.OrdinalIgnoreCase))
+                    {
+                        room.WishSources.Add(new RawWishSourceData
+                        {
+                            Kind = "quest_drop",
+                            Key = itemName,
+                            X = Round2(wx),
+                            Y = Round2(wy),
+                            Track = track,
+                            Conds = conds.Count > 0 ? conds : null,
+                        });
+                        continue;
+                    }
+
+                    string cat = ClassifyCollectible(itemName, itemMeta.ClassName, goName, "pickup");
+                    if (cat == null) continue;
 
                     room.Collectibles.Add(new RawCollectibleItem
                     {
@@ -1314,6 +1503,7 @@ namespace SilksongCollectibleMap
                 }
                 else if (cls.StartsWith("EnemyDeathEffects", StringComparison.Ordinal))
                 {
+                    var wishConds = conds.Count > 0 ? conds : null;
                     if (TryResolveAssetPPtr(bf["journalRecord"], externals, assetIndex, out var jrMeta)
                         && !string.IsNullOrEmpty(jrMeta.Name))
                     {
@@ -1323,7 +1513,91 @@ namespace SilksongCollectibleMap
                             Key = jrMeta.Name,
                             X = Round2(wx),
                             Y = Round2(wy),
+                            Conds = wishConds,
                         });
+                    }
+
+                    bool disabledQuestDrops = !bf["disabledSpecialQuestDrops"].IsDummy && bf["disabledSpecialQuestDrops"].AsBool;
+                    if (!disabledQuestDrops)
+                    {
+                        void AppendCorpseDrops(AssetTypeValueField prefabPtr)
+                        {
+                            if (!TryResolveAssetPPtr(prefabPtr, externals, assetIndex, out var corpseMeta)
+                                || corpseMeta.CorpseWishDrops == null)
+                                return;
+                            for (int ci = 0; ci < corpseMeta.CorpseWishDrops.Count; ci++)
+                            {
+                                var drop = corpseMeta.CorpseWishDrops[ci];
+                                room.WishSources.Add(new RawWishSourceData
+                                {
+                                    Kind = drop.Kind,
+                                    Key = drop.Key,
+                                    X = Round2(wx),
+                                    Y = Round2(wy),
+                                    Conds = wishConds,
+                                });
+                            }
+                        }
+
+                        AppendCorpseDrops(bf["corpsePrefab"]);
+                        var altCorpses = bf["altCorpses"]["Array"];
+                        if (!altCorpses.IsDummy)
+                        {
+                            for (int ai = 0; ai < altCorpses.Children.Count; ai++)
+                                AppendCorpseDrops(altCorpses[ai]["CorpsePrefab"]);
+                        }
+                    }
+                }
+                else if (cls == "HealthManager")
+                {
+                    var wishConds = conds.Count > 0 ? conds : null;
+                    void AppendHealthDropPPtr(AssetTypeValueField itemPtr)
+                    {
+                        if (!TryResolveAssetPPtr(itemPtr, externals, assetIndex, out var dropMeta)
+                            || string.IsNullOrEmpty(dropMeta.Name))
+                            return;
+                        string dmCls = dropMeta.ClassName ?? "";
+                        if (dmCls.Contains("Quest", StringComparison.OrdinalIgnoreCase))
+                        {
+                            room.WishSources.Add(new RawWishSourceData
+                            {
+                                Kind = "quest_drop",
+                                Key = dropMeta.Name,
+                                X = Round2(wx),
+                                Y = Round2(wy),
+                                Conds = wishConds,
+                            });
+                        }
+                        else if (dmCls.StartsWith("CollectableItem", StringComparison.Ordinal)
+                            && !string.Equals(dmCls, "CurrencyCollectable", StringComparison.Ordinal))
+                        {
+                            room.WishSources.Add(new RawWishSourceData
+                            {
+                                Kind = "item_drop",
+                                Key = dropMeta.Name,
+                                X = Round2(wx),
+                                Y = Round2(wy),
+                                Conds = wishConds,
+                            });
+                        }
+                    }
+
+                    var dropGroups = bf["itemDropGroups"]["Array"];
+                    if (!dropGroups.IsDummy)
+                    {
+                        for (int gi2 = 0; gi2 < dropGroups.Children.Count; gi2++)
+                        {
+                            var drops = dropGroups[gi2]["Drops"]["Array"];
+                            if (drops.IsDummy) continue;
+                            for (int di2 = 0; di2 < drops.Children.Count; di2++)
+                                AppendHealthDropPPtr(drops[di2]["item"]);
+                        }
+                    }
+                    var flatDrops = bf["_itemDrops"]["Array"];
+                    if (!flatDrops.IsDummy)
+                    {
+                        for (int di2 = 0; di2 < flatDrops.Children.Count; di2++)
+                            AppendHealthDropPPtr(flatDrops[di2]["item"]);
                     }
                 }
                 else if (cls == "SpecialQuestItemVariant")
@@ -1339,6 +1613,7 @@ namespace SilksongCollectibleMap
                             Key = qMeta.Name,
                             X = Round2(wx),
                             Y = Round2(wy),
+                            Conds = conds.Count > 0 ? conds : null,
                         });
                     }
                 }
@@ -1462,8 +1737,7 @@ namespace SilksongCollectibleMap
                     wy = wt.Wy;
                 }
                 var conds = CollectConditions(gp);
-                // Skip editor-disabled objects unless controlled by a PlayMaker/PlayerData condition
-                if (goExists && ShouldSkipDisabledCollectible("PlayMakerFSM", gi.Active, conds.Count)) continue;
+                bool skipDisabledNonWishFsm = goExists && ShouldSkipDisabledCollectible("PlayMakerFSM", gi.Active, conds.Count);
                 var finfos = kv.Value;
 
                 for (int fi = 0; fi < finfos.Count; fi++)
@@ -1492,6 +1766,7 @@ namespace SilksongCollectibleMap
                     if (IsExcludedNpcOrMechanismFsm(goName, fsmName)) continue;
 
                     bool hasSavedItemGet = false;
+                    bool hasCollectableItemCollect = false;
                     bool hasFlingCurrency = false;
                     bool hasSpawnShards = false;
                     var statesArr = fbf["fsm"]["states"]["Array"];
@@ -1507,6 +1782,8 @@ namespace SilksongCollectibleMap
                                 if (string.IsNullOrEmpty(an)) continue;
                                 if (an.Contains("SavedItemGet", StringComparison.Ordinal))
                                     hasSavedItemGet = true;
+                                else if (an.Contains("CollectableItemCollect", StringComparison.Ordinal))
+                                    hasCollectableItemCollect = true;
                                 if (an.Contains("SpawnAndFlingShellShards", StringComparison.Ordinal))
                                 {
                                     hasSpawnShards = true;
@@ -1520,8 +1797,8 @@ namespace SilksongCollectibleMap
                         }
                     }
 
-                    // J1. Persistent Currency Chest / Shell Shard Fossil
-                    if (hasP && fsmName == "Chest Control")
+                    // J1. Persistent Currency Chest / Shell Shard Fossil (skip editor-disabled stubs without conditions)
+                    if (!skipDisabledNonWishFsm && hasP && fsmName == "Chest Control")
                     {
                         int geoTotal = 0;
                         int shardTotal = 0;
@@ -1557,7 +1834,7 @@ namespace SilksongCollectibleMap
                             });
                         }
                     }
-                    else if (hasP && (hasSpawnShards || (hasFlingCurrency && (lowGo.Contains("shard") || lowGo.Contains("fossil")))))
+                    else if (!skipDisabledNonWishFsm && hasP && (hasSpawnShards || (hasFlingCurrency && (lowGo.Contains("shard") || lowGo.Contains("fossil")))))
                     {
                         if (!HasNearbyCollectible(wx, wy, 0.6f * 0.6f) && seenKeys.Add($"fsm_shard|{pinfo.Id}"))
                         {
@@ -1576,8 +1853,8 @@ namespace SilksongCollectibleMap
                         }
                     }
 
-                    // J2. Static Interactive SavedItemGet* Pickup / Map Machine
-                    if (hasSavedItemGet)
+                    // J2. Static Interactive SavedItemGet* Pickup / Map Machine & CollectableItemCollect Wish Pickups (e.g. Shell Flower)
+                    if (hasSavedItemGet || hasCollectableItemCollect)
                     {
                         AssetMeta itemMeta = default;
                         bool foundItem = false;
@@ -1610,14 +1887,30 @@ namespace SilksongCollectibleMap
                         {
                             for (int si = 0; si < statesArr.Children.Count && !foundItem; si++)
                             {
-                                var uoArr = statesArr[si]["actionData"]["unityObjectParams"]["Array"];
-                                if (uoArr.IsDummy) continue;
-                                for (int ui = 0; ui < uoArr.Children.Count && !foundItem; ui++)
+                                var ad = statesArr[si]["actionData"];
+                                var uoArr = ad["unityObjectParams"]["Array"];
+                                if (!uoArr.IsDummy)
                                 {
-                                    if (TryResolveAssetPPtr(uoArr[ui], externals, assetIndex, out var cand) && IsCollectibleAssetClass(cand.ClassName))
+                                    for (int ui = 0; ui < uoArr.Children.Count && !foundItem; ui++)
                                     {
-                                        itemMeta = cand;
-                                        foundItem = true;
+                                        if (TryResolveAssetPPtr(uoArr[ui], externals, assetIndex, out var cand) && IsCollectibleAssetClass(cand.ClassName))
+                                        {
+                                            itemMeta = cand;
+                                            foundItem = true;
+                                        }
+                                    }
+                                }
+
+                                var foArr = ad["fsmObjectParams"]["Array"];
+                                if (!foundItem && !foArr.IsDummy)
+                                {
+                                    for (int fui = 0; fui < foArr.Children.Count && !foundItem; fui++)
+                                    {
+                                        if (TryResolveAssetPPtr(foArr[fui]["value"], externals, assetIndex, out var cand) && IsCollectibleAssetClass(cand.ClassName))
+                                        {
+                                            itemMeta = cand;
+                                            foundItem = true;
+                                        }
                                     }
                                 }
                             }
@@ -1625,32 +1918,62 @@ namespace SilksongCollectibleMap
 
                         if (foundItem)
                         {
-                            string cat = ClassifyCollectible(itemMeta.Name, itemMeta.ClassName, goName, "pickup");
-                            if (cat != null && !HasNearbyCollectible(wx, wy, 2.0f * 2.0f))
+                            bool effHasP = hasP;
+                            PersistentInfo effPinfo = pinfo;
+                            if (!effHasP && hasCollectableItemCollect
+                                && goToTr.TryGetValue(gp, out long selfTrPid)
+                                && trs.TryGetValue(selfTrPid, out var selfTr)
+                                && selfTr.FatherPid != 0
+                                && trs.TryGetValue(selfTr.FatherPid, out var parentTr))
                             {
-                                TrackRecord track;
-                                if (!string.IsNullOrEmpty(itemMeta.PdBool))
-                                    track = new TrackRecord { Kind = "pdBool", Field = itemMeta.PdBool };
-                                else if (hasP)
-                                    track = new TrackRecord { Kind = pinfo.IsBool ? "pBool" : "pInt", Scene = pinfo.Scene, Id = pinfo.Id, ItemName = itemMeta.Name };
-                                else
-                                    track = new TrackRecord { Kind = "savedItem", ItemName = itemMeta.Name };
+                                effHasP = TryGetPersistentInfo(null, parentTr.GoPid, out effPinfo);
+                            }
 
-                                string dedup = $"fsm_item|{itemMeta.Name}|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
-                                if (seenKeys.Add(dedup))
+                            TrackRecord track;
+                            if (!string.IsNullOrEmpty(itemMeta.PdBool))
+                                track = new TrackRecord { Kind = "pdBool", Field = itemMeta.PdBool };
+                            else if (effHasP)
+                                track = new TrackRecord { Kind = effPinfo.IsBool ? "pBool" : "pInt", Scene = effPinfo.Scene, Id = effPinfo.Id, ItemName = itemMeta.Name };
+                            else
+                                track = new TrackRecord { Kind = "savedItem", ItemName = itemMeta.Name };
+
+                            if (hasCollectableItemCollect && !hasSavedItemGet)
+                            {
+                                string wishDedup = $"fsm_wish_item|{itemMeta.Name}|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
+                                if (seenKeys.Add(wishDedup))
                                 {
-                                    room.Collectibles.Add(new RawCollectibleItem
+                                    room.WishSources.Add(new RawWishSourceData
                                     {
-                                        Scene = sceneName,
-                                        Cat = cat,
-                                        Name = itemMeta.Name,
-                                        Go = goName,
+                                        Kind = "item_drop",
+                                        Key = itemMeta.Name,
                                         X = Round2(wx),
                                         Y = Round2(wy),
                                         Track = track,
-                                        Conds = conds,
-                                        Act = DetectActHint(conds),
+                                        Conds = conds.Count > 0 ? conds : null,
                                     });
+                                }
+                            }
+                            else if (!skipDisabledNonWishFsm)
+                            {
+                                string cat = ClassifyCollectible(itemMeta.Name, itemMeta.ClassName, goName, "pickup");
+                                if (cat != null && !HasNearbyCollectible(wx, wy, 2.0f * 2.0f))
+                                {
+                                    string dedup = $"fsm_item|{itemMeta.Name}|{Math.Round(wx, 1)}|{Math.Round(wy, 1)}";
+                                    if (seenKeys.Add(dedup))
+                                    {
+                                        room.Collectibles.Add(new RawCollectibleItem
+                                        {
+                                            Scene = sceneName,
+                                            Cat = cat,
+                                            Name = itemMeta.Name,
+                                            Go = goName,
+                                            X = Round2(wx),
+                                            Y = Round2(wy),
+                                            Track = track,
+                                            Conds = conds,
+                                            Act = DetectActHint(conds),
+                                        });
+                                    }
                                 }
                             }
                         }

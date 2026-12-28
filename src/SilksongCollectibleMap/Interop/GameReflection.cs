@@ -174,11 +174,8 @@ namespace SilksongCollectibleMap
             null,
             Type.EmptyTypes,
             null);
-        // Optional post-1.0.30000 HeroControllerStates fields (absent in Silksong.GameLibs 1.2.0-silksong1.0.30000).
-        internal static readonly FieldInfo? HeroStateIsHarpoonDashing = typeof(HeroControllerStates).GetField("isHarpoonDashing", AnyInstance);
+        // Optional post-1.0.30000 HeroControllerStates field (absent in Silksong.GameLibs 1.2.0-silksong1.0.30000).
         internal static readonly FieldInfo? HeroStateIsCaptured = typeof(HeroControllerStates).GetField("isCaptured", AnyInstance);
-        internal static readonly FieldInfo? HeroStateUmbrellaFloating = typeof(HeroControllerStates).GetField("umbrellaFloating", AnyInstance);
-        internal static readonly FieldInfo? HeroStateIsUsingSilkSkill = typeof(HeroControllerStates).GetField("isUsingSilkSkill", AnyInstance);
 
         internal static bool ReadBool(FieldInfo? field, object? instance)
         {
@@ -212,7 +209,15 @@ namespace SilksongCollectibleMap
         internal static readonly MethodInfo? BreakableBreak = typeof(Breakable).GetMethod("Break", AnyInstance, null, new[] { typeof(float), typeof(float), typeof(float) }, null);
         internal static readonly MethodInfo? BreakableBreakSelf = typeof(Breakable).GetMethod("BreakSelf", AnyInstance, null, Type.EmptyTypes, null);
 
-        // --- Wish / Quest & Fishing runtime bindings (#20 / #22, optional across builds) ---
+        // --- Native HUD & cinematic visibility bindings (#26, optional across builds) ---
+        internal static readonly PropertyInfo? GameCamerasIsHudVisibleProp = typeof(GameCameras).GetProperty("IsHudVisible", AnyInstance);
+        internal static readonly PropertyInfo? GameCamerasIsInCinematicProp = typeof(GameCameras).GetProperty("IsInCinematic", AnyInstance);
+        internal static readonly Type? HudCanvasType = typeof(GameCameras).Assembly.GetType("HudCanvas");
+        internal static readonly PropertyInfo? HudCanvasIsVisibleProp = HudCanvasType?.GetProperty("IsVisible", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        internal static readonly Type? HudGlobalHideType = typeof(GameCameras).Assembly.GetType("HudGlobalHide");
+        internal static readonly PropertyInfo? HudGlobalHideIsHiddenProp = HudGlobalHideType?.GetProperty("IsHidden", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
+        // --- Wish / Quest & Fishing runtime bindings (#20 / #22 / #29, optional across builds) ---
         internal static readonly MethodInfo? QuestManagerGetActiveQuests = typeof(QuestManager).GetMethod(
             "GetActiveQuests",
             BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
@@ -226,10 +231,16 @@ namespace SilksongCollectibleMap
             Type.EmptyTypes,
             null);
         internal static readonly PropertyInfo? FullQuestTargetsProp = typeof(FullQuestBase).GetProperty("Targets", AnyInstance);
+        internal static readonly PropertyInfo? FullQuestTargetsAndCountersProp = typeof(FullQuestBase).GetProperty("TargetsAndCounters", AnyInstance);
         internal static readonly Type? FullQuestTargetType = typeof(FullQuestBase).GetNestedType("QuestTarget", BindingFlags.Public | BindingFlags.NonPublic);
         internal static readonly FieldInfo? FullQuestTargetCounterField = FullQuestTargetType?.GetField("Counter", AnyInstance);
+        internal static readonly FieldInfo? FullQuestTargetCountField = FullQuestTargetType?.GetField("Count", AnyInstance);
+        internal static readonly FieldInfo? FullQuestTargetAltTestField = FullQuestTargetType?.GetField("AltTest", AnyInstance);
+        internal static readonly PropertyInfo? PlayerDataTestIsFulfilledProp = typeof(PlayerDataTest).GetProperty("IsFulfilled", AnyInstance);
+        internal static readonly FieldInfo? PlayerDataTestGroupsField = typeof(PlayerDataTest).GetField("TestGroups", AnyInstance);
         internal static readonly PropertyInfo? FullQuestIsAcceptedProp = typeof(FullQuestBase).GetProperty("IsAccepted", AnyInstance);
         internal static readonly PropertyInfo? FullQuestIsCompletedProp = typeof(FullQuestBase).GetProperty("IsCompleted", AnyInstance);
+        internal static readonly PropertyInfo? FullQuestCanCompleteProp = typeof(FullQuestBase).GetProperty("CanComplete", AnyInstance);
         internal static readonly PropertyInfo? BasicQuestDisplayNameProp = typeof(BasicQuestBase).GetProperty("DisplayName", AnyInstance);
         internal static readonly Type? QuestTargetJournalGroupType = typeof(QuestManager).Assembly.GetType("QuestTargetJournalGroup");
         internal static readonly FieldInfo? QuestTargetJournalEnemies = QuestTargetJournalGroupType?.GetField("enemies", AnyInstance);
@@ -323,10 +334,7 @@ namespace SilksongCollectibleMap
                 ("HeroController.StartAnimationControl()", HeroStartAnimationControl, false),
                 ("HeroController.AffectedByGravity(bool)", HeroAffectedByGravity, false),
                 ("HeroController.RegainControl()", HeroRegainControl, false),
-                ("HeroControllerStates.isHarpoonDashing", HeroStateIsHarpoonDashing, false),
                 ("HeroControllerStates.isCaptured", HeroStateIsCaptured, false),
-                ("HeroControllerStates.umbrellaFloating", HeroStateUmbrellaFloating, false),
-                ("HeroControllerStates.isUsingSilkSkill", HeroStateIsUsingSilkSkill, false),
                 ("GeoRock.hitsInt", GeoRockHitsInt, false),
                 ("RosaryCache.IsCompleted", RosaryCacheIsCompleted, false),
                 ("RosaryCache.State", RosaryCacheState, false),
@@ -350,12 +358,22 @@ namespace SilksongCollectibleMap
                 ("BreakableHolder.Hit", BreakableHolderHit, false),
                 ("Breakable.Break", BreakableBreak, false),
                 ("Breakable.BreakSelf", BreakableBreakSelf, false),
+                ("GameCameras.IsHudVisible", GameCamerasIsHudVisibleProp, false),
+                ("GameCameras.IsInCinematic", GameCamerasIsInCinematicProp, false),
+                ("HudCanvas.IsVisible", HudCanvasIsVisibleProp, false),
+                ("HudGlobalHide.IsHidden", HudGlobalHideIsHiddenProp, false),
                 ("QuestManager.GetActiveQuests()", QuestManagerGetActiveQuests, false),
                 ("QuestManager.GetAcceptedQuests()", QuestManagerGetAcceptedQuests, false),
                 ("FullQuestBase.Targets", FullQuestTargetsProp, false),
+                ("FullQuestBase.TargetsAndCounters", FullQuestTargetsAndCountersProp, false),
                 ("FullQuestBase.QuestTarget.Counter", FullQuestTargetCounterField, false),
+                ("FullQuestBase.QuestTarget.Count", FullQuestTargetCountField, false),
+                ("FullQuestBase.QuestTarget.AltTest", FullQuestTargetAltTestField, false),
+                ("PlayerDataTest.IsFulfilled", PlayerDataTestIsFulfilledProp, false),
+                ("PlayerDataTest.TestGroups", PlayerDataTestGroupsField, false),
                 ("FullQuestBase.IsAccepted", FullQuestIsAcceptedProp, false),
                 ("FullQuestBase.IsCompleted", FullQuestIsCompletedProp, false),
+                ("FullQuestBase.CanComplete", FullQuestCanCompleteProp, false),
                 ("BasicQuestBase.DisplayName", BasicQuestDisplayNameProp, false),
                 ("QuestTargetJournalGroup.enemies", QuestTargetJournalEnemies, false),
                 ("EnemyJournalRecord.DisplayName", EnemyJournalDisplayNameProp, false),

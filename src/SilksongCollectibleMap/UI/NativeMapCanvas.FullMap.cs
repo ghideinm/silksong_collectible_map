@@ -45,6 +45,21 @@ namespace SilksongCollectibleMap
             SafeSetSprite(_fogPulseRing, _ringSprite, "FogCyclePulse");
             _fogPulseRing.gameObject.SetActive(false);
 
+            // Clipped silver-silk radial wave & mist vignette overlay for bidirectional layer-switch transitions (#25 Tier A)
+            _layerTransitionGo = CreateUiChild(_overlayCanvas.transform, "LayerSilkTransition");
+            _layerTransitionRect = _layerTransitionGo.GetComponent<RectTransform>();
+            _layerTransitionGo.AddComponent<RectMask2D>();
+            var veilGo = CreateUiChild(_layerTransitionGo.transform, "MistVeil");
+            StretchFull(veilGo.GetComponent<RectTransform>());
+            _layerMistVeil = veilGo.AddComponent<Image>();
+            SafeSetSprite(_layerMistVeil, _vignetteFlashSprite, "LayerMistVeil");
+            _layerMistVeil.raycastTarget = false;
+            _layerWaveGlow = CreateSpriteImage(_layerTransitionGo.transform, "SilkWaveGlow");
+            SafeSetSprite(_layerWaveGlow, _glowDiscSprite, "LayerWaveGlow");
+            _layerWaveRing = CreateSpriteImage(_layerTransitionGo.transform, "SilkWaveRing");
+            SafeSetSprite(_layerWaveRing, _ringSprite, "LayerWaveRing");
+            _layerTransitionGo.SetActive(false);
+
             // Toast notification banner (with bottom golden progress fill bar for cold-start cache rebuild)
             _toastGo = CreateUiChild(_overlayCanvas.transform, "Toast");
             _toastRect = _toastGo.GetComponent<RectTransform>();
@@ -152,11 +167,12 @@ namespace SilksongCollectibleMap
                 _fullViewport.CrossFadeBackdrop.gameObject.SetActive(p.ShowCrossFadeBackdrop);
 
             float fadeMult = Mathf.Clamp01(p.FadeMultiplier);
-            float fadeAlpha = p.Interactive
-                ? ReadNativeInventoryFadeAlpha(p.ActiveInvMgr) * fadeMult
-                : fadeMult;
+            float invFade = p.Interactive ? ReadNativeInventoryFadeAlpha(p.ActiveInvMgr) : 1f;
+            float fadeAlpha = invFade * fadeMult;
+            bool inSilkTransition = p.LayerTransitionProgress01 >= 0f && p.LayerTransitionProgress01 <= 1f;
+            float overlayAlpha = inSilkTransition ? invFade : fadeAlpha;
             if (Mathf.Abs(_fullGroup.alpha - fadeAlpha) > 0.004f) _fullGroup.alpha = fadeAlpha;
-            if (Mathf.Abs(_overlayGroup.alpha - fadeAlpha) > 0.004f) _overlayGroup.alpha = fadeAlpha;
+            if (Mathf.Abs(_overlayGroup.alpha - overlayAlpha) > 0.004f) _overlayGroup.alpha = overlayAlpha;
 
             // Follow Silksong's live Inventory/Map tab-switch slide offset seamlessly
             Vector2 paneWorldOffset = Vector2.zero;
@@ -195,10 +211,11 @@ namespace SilksongCollectibleMap
             UpdateTerrainTiles(_fullViewport, p.Assets, p.CamX, p.CamY, effZoom, 0.96f);
 
             // 1b. Room Transition Connectors + Dynamic Barriers + Hornet Breadcrumb Trail + Unexplored Exits
+            // While vanilla MapMarkerMenu is open (#23), temporarily hide trail & unexplored exits so only terrain + custom markers remain visible.
             UpdateRoomConnectors(_fullViewport, p.Tracker, p.ShowRoomConnectors, p.CamX, p.CamY, effZoom, s);
             UpdateDynamicBarriers(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, s, 1f);
-            UpdateBreadcrumbTrail(_fullViewport, p.BreadcrumbTrail, p.ShowBreadcrumbTrail, p.CamX, p.CamY, effZoom, 7.5f * s, 1f);
-            UpdateUnexploredExits(_fullViewport, p.Tracker, p.HighlightUnexploredExits, p.CamX, p.CamY, effZoom, 12f * s, 1f, animatePulse: true);
+            UpdateBreadcrumbTrail(_fullViewport, p.BreadcrumbTrail, p.ShowBreadcrumbTrail && !p.MarkerMenuActive, p.CamX, p.CamY, effZoom, 7.5f * s, 1f);
+            UpdateUnexploredExits(_fullViewport, p.Tracker, p.HighlightUnexploredExits && !p.MarkerMenuActive, p.CamX, p.CamY, effZoom, 12f * s, 1f, animatePulse: true);
 
             // 2. Inset Panel Headers + Bilingual Zone Labels
             int pUsed = 0;
@@ -269,6 +286,7 @@ namespace SilksongCollectibleMap
             for (int i = 0; i < pins.Count; i++)
             {
                 var pin = pins[i];
+                if (p.MarkerMenuActive && !pin.IsPlayerMarker) continue;
                 float vx = (pin.Mx - p.CamX) * effZoom;
                 float vy = (p.CamY - pin.My) * effZoom;
                 if (Mathf.Abs(vx) > cullXPin || Mathf.Abs(vy) > cullYPin) continue;
@@ -407,36 +425,39 @@ namespace SilksongCollectibleMap
                 }
             }
 
-            // Off-screen Edge Directional Arrows for Death Cocoon & Active Quest Pins (vanilla MapMarkerArrow parity!)
+            // Off-screen Edge Directional Arrows for Death Cocoon & Active Quest Pins (hidden during MapMarkerMenu, #23)
             int edgeUsed = 0;
-            if (hasCocoon && p.Tracker.CocoonSprite != null)
+            if (!p.MarkerMenuActive)
             {
-                TryAddOffscreenEdgeIndicator(
-                    _fullViewport,
-                    ref edgeUsed,
-                    cocoonPin.Mx,
-                    cocoonPin.My,
-                    p.Tracker.CocoonSprite,
-                    new Color(0.95f, 0.97f, 1.00f, 0.95f),
-                    p.CamX,
-                    p.CamY,
-                    effZoom,
-                    s);
-            }
-            for (int i = 0; i < pins.Count; i++)
-            {
-                if (!pins[i].IsQuest) continue;
-                TryAddOffscreenEdgeIndicator(
-                    _fullViewport,
-                    ref edgeUsed,
-                    pins[i].Mx,
-                    pins[i].My,
-                    pins[i].Sprite,
-                    new Color(1.00f, 0.88f, 0.42f, 0.95f),
-                    p.CamX,
-                    p.CamY,
-                    effZoom,
-                    s);
+                if (hasCocoon && p.Tracker.CocoonSprite != null)
+                {
+                    TryAddOffscreenEdgeIndicator(
+                        _fullViewport,
+                        ref edgeUsed,
+                        cocoonPin.Mx,
+                        cocoonPin.My,
+                        p.Tracker.CocoonSprite,
+                        new Color(0.95f, 0.97f, 1.00f, 0.95f),
+                        p.CamX,
+                        p.CamY,
+                        effZoom,
+                        s);
+                }
+                for (int i = 0; i < pins.Count; i++)
+                {
+                    if (!pins[i].IsQuest) continue;
+                    TryAddOffscreenEdgeIndicator(
+                        _fullViewport,
+                        ref edgeUsed,
+                        pins[i].Mx,
+                        pins[i].My,
+                        pins[i].Sprite,
+                        new Color(1.00f, 0.88f, 0.42f, 0.95f),
+                        p.CamX,
+                        p.CamY,
+                        effZoom,
+                        s);
+                }
             }
             HideUnusedEdgeIndicators(_fullViewport, edgeUsed);
 
@@ -456,8 +477,8 @@ namespace SilksongCollectibleMap
             }
 
             // 4. Waypoint Beacon + Native Hornet (compact, no pulse) & Cocoon + Controller Crosshair
-            UpdateWaypointMarker(_fullViewport, p.HasWaypoint, p.WaypointMx, p.WaypointMy, p.CamX, p.CamY, effZoom, 18f * s, 1f, clampEdgeArrow: true, animatePulse: true);
-            UpdateHeroAndCocoon(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, 18f * s, 1f, pulseHornet: false);
+            UpdateWaypointMarker(_fullViewport, p.HasWaypoint && !p.MarkerMenuActive, p.WaypointMx, p.WaypointMy, p.CamX, p.CamY, effZoom, 18f * s, 1f, clampEdgeArrow: true, animatePulse: true);
+            UpdateHeroAndCocoon(_fullViewport, p.Tracker, p.CamX, p.CamY, effZoom, 18f * s, 1f, pulseHornet: false, hideCocoon: p.MarkerMenuActive);
 
             bool showCross = p.Interactive && !p.UsingMouseCursor && !p.MarkerMenuActive;
             if (_fullViewport.CrosshairH.gameObject.activeSelf != showCross) _fullViewport.CrosshairH.gameObject.SetActive(showCross);
@@ -539,6 +560,31 @@ namespace SilksongCollectibleMap
                 Color pc = p.FogHoldColor;
                 pc.a = a * 0.85f;
                 SetColorIfChanged(_fogPulseRing, pc);
+            }
+
+            // 8. Lightweight silver-silk radial wave & mist vignette during bidirectional layer transition (#25 Tier A)
+            if (_layerTransitionGo != null)
+            {
+                if (_layerTransitionGo.activeSelf != inSilkTransition)
+                    _layerTransitionGo.SetActive(inSilkTransition);
+                if (inSilkTransition)
+                {
+                    float t = Mathf.Clamp01(p.LayerTransitionProgress01);
+                    float eased = t * t * (3f - 2f * t);
+                    float bell = Mathf.Sin(t * Mathf.PI);
+                    float diag = Mathf.Sqrt(vpW * vpW + vpH * vpH);
+                    float ringDiameter = p.LayerTransitionToReal
+                        ? Mathf.Lerp(diag * 0.14f, diag * 1.48f, eased)
+                        : Mathf.Lerp(diag * 1.38f, diag * 0.12f, eased);
+                    float glowDiameter = ringDiameter * 1.18f;
+
+                    SetRectIfChanged(_layerTransitionRect, vpCanvasPos, new Vector2(vpW, vpH));
+                    SetColorIfChanged(_layerMistVeil, new Color(0.84f, 0.90f, 0.98f, 0.34f * bell));
+                    SetRectIfChanged(_layerWaveGlow.rectTransform, Vector2.zero, new Vector2(glowDiameter, glowDiameter));
+                    SetColorIfChanged(_layerWaveGlow, new Color(0.92f, 0.96f, 1.00f, 0.16f * bell));
+                    SetRectIfChanged(_layerWaveRing.rectTransform, Vector2.zero, new Vector2(ringDiameter, ringDiameter));
+                    SetColorIfChanged(_layerWaveRing, new Color(0.96f, 0.97f, 1.00f, 0.56f * bell));
+                }
             }
         }
 

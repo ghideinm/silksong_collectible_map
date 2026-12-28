@@ -21,7 +21,7 @@ namespace SilksongCollectibleMap
     {
         private static readonly int[] ProgressMilestones = { 25, 50, 75, 100 };
 
-        public const int CurrentSchemaVersion = 15;
+        public const int CurrentSchemaVersion = 16;
         private const int MaxTilePixelSize = 4096;
 
         /// <summary>
@@ -71,14 +71,16 @@ namespace SilksongCollectibleMap
                 var assetIndex = LoadDataAssetIndex(platformDir, msMap, logInfo);
                 logInfo?.Invoke($"[真实地形重建] 已加载 {msMap.Count} 个 MonoScript、{assetIndex.Count} 个数据资产 ({sw.Elapsed.TotalSeconds:F1}s)");
 
-                // 2. Load GameObject names from maps_assets_all.bundle (for exact scene name casing)
+                // 2. Load GameObject names & authoritative vanilla zone containers from maps_assets_all.bundle
                 var mapsGoNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var vanillaSceneZones = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var vanillaBenchPins = new List<VanillaBenchPinCond>();
                 if (File.Exists(mapsBundle))
                 {
                     reportProgress?.Invoke("扫描大地图元数据...");
-                    LoadMapsGameObjectNames(mapsBundle, mapsGoNames, logInfo);
+                    vanillaSceneZones = LoadMapsMetadata(mapsBundle, msMap, mapsGoNames, logInfo);
                     vanillaBenchPins = LoadVanillaBenchPinConditions(mapsBundle, msMap, logInfo);
+                    logInfo?.Invoke($"[真实地形重建] 已读取原版大地图分区归属 {vanillaSceneZones.Count} 房。");
                 }
 
                 // 3. Parallel extract all scene bundles
@@ -179,8 +181,12 @@ namespace SilksongCollectibleMap
                 if (validScenes.Count == 0)
                     return Fail("未提取到任何包含有效 tk2dTileMap 的房间场景！");
 
-                // Merge RestBenches from additive sub-scenes (e.g. greymoor_08_caravan, aqueduct_05_pre/caravan) into their host room
+                // Inherit authoritative vanilla zone for unmapped generic indoor rooms (room_*)
+                InheritIndoorVanillaZones(rooms, validScenes, vanillaSceneZones);
+
+                // Merge RestBenches & Wish target sources from additive sub-scenes (e.g. caravan benches, beastfly boss) into their host room
                 MergeAdditiveSubSceneBenches(rooms, validScenes, SkipScenes, vanillaBenchPins, logInfo);
+                MergeAdditiveSubSceneWishSources(rooms, validScenes, SkipScenes, logInfo);
 
                 var tpIdx = new Dictionary<(string, string), TransitionData>();
                 foreach (string sc in validScenes)
@@ -446,11 +452,11 @@ namespace SilksongCollectibleMap
                     scale--;
                 }
 
-                // 6. Zone LUT & ordered rooms
+                // 6. Zone LUT & ordered rooms (register both authoritative VanillaZoneRules and prefix fallback ZoneRules)
                 var zoneList = new List<ZoneRule>();
                 var zoneToIdx = new Dictionary<string, byte>(StringComparer.Ordinal);
                 var zidInfo = new Dictionary<string, ZoneRule>(StringComparer.Ordinal);
-                foreach (var zr in ZoneRules)
+                void RegisterZoneRule(ZoneRule zr)
                 {
                     if (!zoneToIdx.ContainsKey(zr.Zid))
                     {
@@ -459,9 +465,11 @@ namespace SilksongCollectibleMap
                         zidInfo[zr.Zid] = zr;
                     }
                 }
-                zoneList.Add(OtherZone);
-                zoneToIdx[OtherZone.Zid] = (byte)zoneList.Count;
-                zidInfo[OtherZone.Zid] = OtherZone;
+                foreach (var zr in VanillaZoneRules.Values)
+                    RegisterZoneRule(zr);
+                foreach (var zr in ZoneRules)
+                    RegisterZoneRule(zr);
+                RegisterZoneRule(OtherZone);
 
                 var orderedRooms = worldPos.Keys.OrderBy(s => s, StringComparer.Ordinal).ToList();
                 var sceneToRid = new Dictionary<string, int>(orderedRooms.Count, StringComparer.Ordinal);
@@ -469,7 +477,7 @@ namespace SilksongCollectibleMap
 
                 // 7. Render 1x/2x/3x tiled RGB terrain + features + panel borders (one tile at a time for low peak RAM!)
                 reportProgress?.Invoke($"构建 {scale}x 真实地形网格...");
-                BuildTerrainGrids(rooms, worldPos, roomCrops, OX, OY, TW, TH, zoneToIdx,
+                BuildTerrainGrids(rooms, worldPos, roomCrops, OX, OY, TW, TH, zoneToIdx, vanillaSceneZones,
                     out byte[] zoneGrid, out byte[] wallZone, out byte[] crust);
 
                 Directory.CreateDirectory(outDataDir);
@@ -666,7 +674,7 @@ namespace SilksongCollectibleMap
                     string sc = orderedRooms[rid];
                     var r = rooms[sc];
                     var pos = worldPos[sc];
-                    var zr = GetZone(sc);
+                    var zr = ResolveZoneForScene(sc, vanillaSceneZones);
 
                     if (mainSet.Contains(sc) && r.AirCount > 20)
                     {
@@ -859,6 +867,8 @@ namespace SilksongCollectibleMap
                                 My = Round2(TH - (pos.y + ag.Y - OY)),
                                 SafeX = wsx,
                                 SafeY = wsy,
+                                Track = ag.Track,
+                                Conds = (ag.Conds != null && ag.Conds.Count > 0) ? ag.Conds : null,
                             });
                         }
                     }

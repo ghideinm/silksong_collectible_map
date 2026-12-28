@@ -178,8 +178,20 @@ namespace SilksongCollectibleMap
             return result;
         }
 
-        private static void LoadMapsGameObjectNames(string mapsBundlePath, Dictionary<string, string> outNames, Action<string> logInfo)
+        /// <summary>
+        /// Reads GameObject names (for exact scene casing) and authoritative vanilla <c>Game_Map_Hornet</c>
+        /// parent zone container names for every <c>GameMapScene</c> in <c>maps_assets_all.bundle</c> (#28).
+        /// </summary>
+        internal static Dictionary<string, string> LoadMapsMetadata(
+            string mapsBundlePath,
+            Dictionary<long, string> msMap,
+            Dictionary<string, string> outNames,
+            Action<string> logInfo)
         {
+            var sceneToVanillaZone = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(mapsBundlePath) || !File.Exists(mapsBundlePath))
+                return sceneToVanillaZone;
+
             var am = new AssetsManager();
             try
             {
@@ -189,13 +201,75 @@ namespace SilksongCollectibleMap
                 {
                     if ((dirs[i].Flags & 4) == 0) continue;
                     var af = am.LoadAssetsFileFromBundle(bun, i, false);
+                    var goNames = new Dictionary<long, string>();
                     foreach (var info in af.file.GetAssetsOfType(AssetClassID.GameObject))
                     {
                         var bf = SafeGetBaseField(am, af, info);
                         if (bf == null) continue;
                         string n = bf["m_Name"].AsString;
-                        if (!string.IsNullOrEmpty(n) && !outNames.ContainsKey(n))
-                            outNames[n] = n;
+                        if (!string.IsNullOrEmpty(n))
+                        {
+                            goNames[info.PathId] = n;
+                            if (outNames != null && !outNames.ContainsKey(n))
+                                outNames[n] = n;
+                        }
+                    }
+
+                    if (msMap == null) continue;
+
+                    var trFather = new Dictionary<long, (long GoPid, long FatherPid)>();
+                    var goToTr = new Dictionary<long, long>();
+                    foreach (var ti in af.file.GetAssetsOfType(AssetClassID.Transform))
+                    {
+                        var bf = SafeGetBaseField(am, af, ti);
+                        if (bf == null) continue;
+                        long gp = bf["m_GameObject"]["m_PathID"].AsLong;
+                        trFather[ti.PathId] = (gp, bf["m_Father"]["m_PathID"].AsLong);
+                        goToTr[gp] = ti.PathId;
+                    }
+
+                    var st = af.file.Metadata.ScriptTypes;
+                    int stCount = st != null ? st.Count : 0;
+                    foreach (var info in af.file.GetAssetsOfType(AssetClassID.MonoBehaviour))
+                    {
+                        ushort sidx = info.GetScriptIndex(af.file);
+                        if (sidx == ushort.MaxValue || sidx >= stCount) continue;
+                        if (!msMap.TryGetValue(st[sidx].PathId, out var cls) || cls != "GameMapScene") continue;
+
+                        af.file.Reader.Position = info.GetAbsoluteByteOffset(af.file) + 4;
+                        long gp = af.file.Reader.ReadInt64();
+                        if (gp == 0 || !goNames.TryGetValue(gp, out var sceneGoName) || string.IsNullOrEmpty(sceneGoName))
+                            continue;
+                        if (!goToTr.TryGetValue(gp, out long trPid))
+                            continue;
+
+                        // Walk up Transform chain to find direct child of Game_Map_Hornet (authoritative MapZone container)
+                        var chain = new List<string>(8);
+                        var seen = new HashSet<long>();
+                        long cur = trPid;
+                        while (cur != 0 && seen.Add(cur) && trFather.TryGetValue(cur, out var t))
+                        {
+                            if (goNames.TryGetValue(t.GoPid, out var gn) && !string.IsNullOrEmpty(gn))
+                                chain.Add(gn);
+                            cur = t.FatherPid;
+                        }
+
+                        string zoneContainer = null;
+                        for (int ci = 1; ci < chain.Count; ci++)
+                        {
+                            if (string.Equals(chain[ci], "Game_Map_Hornet", StringComparison.OrdinalIgnoreCase))
+                            {
+                                zoneContainer = chain[ci - 1];
+                                break;
+                            }
+                        }
+
+                        if (!string.IsNullOrEmpty(zoneContainer))
+                        {
+                            string key = sceneGoName.ToLowerInvariant();
+                            if (!sceneToVanillaZone.ContainsKey(key))
+                                sceneToVanillaZone[key] = zoneContainer;
+                        }
                     }
                 }
             }
@@ -206,6 +280,48 @@ namespace SilksongCollectibleMap
             finally
             {
                 SafeUnload(am);
+            }
+            return sceneToVanillaZone;
+        }
+
+        /// <summary>
+        /// For unmapped generic interior scenes (<c>room_*</c>) not present in <c>Game_Map_Hornet</c>,
+        /// inherits the host room's authoritative vanilla zone when all active exits connect to a single zone.
+        /// </summary>
+        internal static void InheritIndoorVanillaZones(
+            Dictionary<string, ExtractedRoom> rooms,
+            HashSet<string> validScenes,
+            Dictionary<string, string> vanillaSceneZones)
+        {
+            if (rooms == null || validScenes == null || vanillaSceneZones == null)
+                return;
+
+            foreach (string sc in validScenes)
+            {
+                if (vanillaSceneZones.ContainsKey(sc)) continue;
+                if (!sc.StartsWith("room_", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!rooms.TryGetValue(sc, out var room) || room?.Transitions == null) continue;
+
+                string inheritedZone = null;
+                bool ambiguous = false;
+                for (int i = 0; i < room.Transitions.Count; i++)
+                {
+                    var tr = room.Transitions[i];
+                    if (string.IsNullOrEmpty(tr.TargetLower)) continue;
+                    if (!vanillaSceneZones.TryGetValue(tr.TargetLower, out var tz) || string.IsNullOrEmpty(tz))
+                        continue;
+
+                    if (inheritedZone == null)
+                        inheritedZone = tz;
+                    else if (!string.Equals(inheritedZone, tz, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ambiguous = true;
+                        break;
+                    }
+                }
+
+                if (!ambiguous && !string.IsNullOrEmpty(inheritedZone))
+                    vanillaSceneZones[sc] = inheritedZone;
             }
         }
 
@@ -439,7 +555,7 @@ namespace SilksongCollectibleMap
                         continue;
                     }
 
-                    if (cls == "HealthManager" || cls == "Breakable")
+                    if (cls == "Breakable")
                     {
                         long targetGoPid;
                         if (bf != null)
@@ -452,10 +568,7 @@ namespace SilksongCollectibleMap
                             targetGoPid = af.file.Reader.ReadInt64();
                         }
                         if (targetGoPid != 0)
-                        {
-                            if (cls == "HealthManager") healthManagerGoPids.Add(targetGoPid);
-                            else breakableGoPids.Add(targetGoPid);
-                        }
+                            breakableGoPids.Add(targetGoPid);
                         continue;
                     }
 
@@ -501,6 +614,8 @@ namespace SilksongCollectibleMap
                     }
 
                     long goPid = bf["m_GameObject"]["m_PathID"].AsLong;
+                    if (cls == "HealthManager" && goPid != 0)
+                        healthManagerGoPids.Add(goPid);
                     if (isCollectible)
                     {
                         colMbs.Add(new CachedMono
@@ -1026,6 +1141,142 @@ namespace SilksongCollectibleMap
                 if (mergedAny && host.Benches.Count > 1)
                     host.Benches = DeduplicateBenches(host.Benches);
             }
+        }
+
+        /// <summary>
+        /// Strips boss-defeat gate conditions (e.g. <c>*Defeated == true</c>) from a condition list so
+        /// post-kill boss quest drops (e.g. Skull King Fragment) highlight their boss room while the boss is still alive.
+        /// </summary>
+        internal static List<ConditionRecord> StripBossDefeatGateConds(
+            List<ConditionRecord> conds,
+            out bool strippedDefeatGate)
+        {
+            strippedDefeatGate = false;
+            if (conds == null || conds.Count == 0)
+                return null;
+
+            var kept = new List<ConditionRecord>(conds.Count);
+            for (int i = 0; i < conds.Count; i++)
+            {
+                var c = conds[i];
+                if (c == null || c.Groups == null || c.Groups.Count == 0)
+                    continue;
+
+                bool isDefeatTrueGate = c.Groups.Count == 1
+                    && c.Groups[0] != null
+                    && c.Groups[0].Count == 1
+                    && c.Groups[0][0].Type == 0
+                    && ((!c.Negate && c.Groups[0][0].BoolVal) || (c.Negate && !c.Groups[0][0].BoolVal))
+                    && !string.IsNullOrEmpty(c.Groups[0][0].Field)
+                    && c.Groups[0][0].Field.Contains("defeated", StringComparison.OrdinalIgnoreCase);
+
+                if (isDefeatTrueGate)
+                {
+                    strippedDefeatGate = true;
+                    continue;
+                }
+
+                kept.Add(c);
+            }
+
+            return kept.Count > 0 ? kept : null;
+        }
+
+        /// <summary>
+        /// Merges Wish target sources (and boss/quest item drops) from quest-conditional additive sub-scenes
+        /// (e.g. <c>bone_east_08_boss_beastfly</c>) into their host map room (#29).
+        /// </summary>
+        internal static void MergeAdditiveSubSceneWishSources(
+            Dictionary<string, ExtractedRoom> rooms,
+            HashSet<string> validScenes,
+            HashSet<string> skipScenes,
+            Action<string> logInfo = null)
+        {
+            if (rooms == null || validScenes == null) return;
+
+            int mergedCount = 0;
+            foreach (string hostKey in validScenes)
+            {
+                if (!rooms.TryGetValue(hostKey, out var host) || host?.AdditiveLinks == null || host.AdditiveLinks.Count == 0)
+                    continue;
+
+                var seenSub = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < host.AdditiveLinks.Count; i++)
+                {
+                    var link = host.AdditiveLinks[i];
+                    if (link == null || string.IsNullOrEmpty(link.TargetSceneLower)) continue;
+                    string subKey = link.TargetSceneLower;
+                    if (!seenSub.Add(subKey)) continue;
+                    if (validScenes.Contains(subKey) || (skipScenes != null && skipScenes.Contains(subKey)))
+                        continue;
+                    if (!rooms.TryGetValue(subKey, out var subRoom) || subRoom == null)
+                        continue;
+
+                    if (subRoom.WishSources != null)
+                    {
+                        for (int wi = 0; wi < subRoom.WishSources.Count; wi++)
+                        {
+                            var ws = subRoom.WishSources[wi];
+                            if (ws == null || string.IsNullOrEmpty(ws.Key)) continue;
+                            var combined = CombineConditions(link.Conds, ws.Conds);
+                            float wx = Clamp(ws.X, 1f, Math.Max(1f, host.TmW - 1f));
+                            float wy = Clamp(ws.Y, 1f, Math.Max(1f, host.TmH - 1f));
+                            host.WishSources.Add(new RawWishSourceData
+                            {
+                                Kind = ws.Kind,
+                                Key = ws.Key,
+                                X = wx,
+                                Y = wy,
+                                Track = ws.Track,
+                                Conds = combined,
+                            });
+                            mergedCount++;
+                        }
+                    }
+
+                    if (subRoom.Collectibles != null)
+                    {
+                        for (int ci = 0; ci < subRoom.Collectibles.Count; ci++)
+                        {
+                            var col = subRoom.Collectibles[ci];
+                            if (col == null || string.IsNullOrEmpty(col.Name)) continue;
+                            if (string.Equals(col.Cat, "rosary", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(col.Cat, "shards", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(col.Cat, "flea", StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            var stripped = StripBossDefeatGateConds(col.Conds, out _);
+                            var combined = CombineConditions(link.Conds, stripped);
+                            float wx = Clamp(col.X, 1f, Math.Max(1f, host.TmW - 1f));
+                            float wy = Clamp(col.Y, 1f, Math.Max(1f, host.TmH - 1f));
+                            host.WishSources.Add(new RawWishSourceData
+                            {
+                                Kind = "item_drop",
+                                Key = col.Name,
+                                X = wx,
+                                Y = wy,
+                                Track = col.Track ?? new TrackRecord { Kind = "savedItem", ItemName = col.Name },
+                                Conds = combined,
+                            });
+                            mergedCount++;
+                        }
+                    }
+                }
+            }
+
+            if (mergedCount > 0)
+                logInfo?.Invoke($"[真实地形重建] 已从叠加子场景并入 {mergedCount} 条祈愿目标源到宿主房间。");
+        }
+
+        private static List<ConditionRecord> CombineConditions(List<ConditionRecord> a, List<ConditionRecord> b)
+        {
+            int ca = a?.Count ?? 0;
+            int cb = b?.Count ?? 0;
+            if (ca == 0 && cb == 0) return null;
+            var res = new List<ConditionRecord>(ca + cb);
+            if (ca > 0) res.AddRange(a);
+            if (cb > 0) res.AddRange(b);
+            return res;
         }
 
         internal static bool AreConditionsEquivalent(List<ConditionRecord> a, List<ConditionRecord> b)

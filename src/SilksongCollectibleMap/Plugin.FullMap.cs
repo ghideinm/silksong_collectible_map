@@ -42,16 +42,54 @@ namespace SilksongCollectibleMap
             return ry;
         }
 
+        private static void ReadDualSticks(out Vector2 leftStick, out Vector2 rightStick)
+        {
+            leftStick = Vector2.zero;
+            rightStick = Vector2.zero;
+            var active = InControl.InputManager.ActiveDevice;
+            if (active != null && active.IsAttached)
+            {
+                leftStick = active.LeftStick.Vector;
+                rightStick = active.RightStick.Vector;
+                if (leftStick.sqrMagnitude > 0.01f || rightStick.sqrMagnitude > 0.01f)
+                    return;
+            }
+
+            var devices = InControl.InputManager.Devices;
+            if (devices != null)
+            {
+                for (int i = 0; i < devices.Count; i++)
+                {
+                    var dev = devices[i];
+                    if (dev == null || !dev.IsAttached) continue;
+                    Vector2 l = dev.LeftStick.Vector;
+                    Vector2 r = dev.RightStick.Vector;
+                    if (l.sqrMagnitude > 0.01f || r.sqrMagnitude > 0.01f)
+                    {
+                        leftStick = l;
+                        rightStick = r;
+                        return;
+                    }
+                }
+            }
+        }
+
         private void HandleFullMapControls()
         {
             float dt = Mathf.Min(0.05f, Time.unscaledDeltaTime);
             var actions = InputHandler.Instance?.inputActions;
 
+            // Read pure gamepad analog sticks for symmetric Dual-Stick Pinch (Real Terrain -> Vanilla Map, #27)
+            ReadDualSticks(out Vector2 dualLs, out Vector2 dualRs);
+            bool dualPinchIntent = MapOverrideRules.IsDualStickPinchIntent(dualLs.x, dualRs.x);
+            bool dualPinch = MapOverrideRules.IsDualStickPinch(dualLs.x, dualLs.y, dualRs.x, dualRs.y);
+            bool dualReleased = MapOverrideRules.IsDualStickReleased(dualLs.x, dualRs.x);
+
             // Pan with Left Stick / D-Pad / player-bound movement keys (MoveVector) + Arrow Keys fallback.
             // Note: do NOT hardcode KeyCode.A/S/D/W here because default Silksong binds A=Cast/Cancel (Zoom Out) and S/D to skills.
             Vector2 move = Vector2.zero;
             bool usedNonMouseInput = false;
-            if (actions != null)
+            if (!dualPinchIntent && actions != null)
             {
                 Vector2 sv = actions.MoveVector.Vector;
                 if (sv.sqrMagnitude > 0.04f)
@@ -60,7 +98,7 @@ namespace SilksongCollectibleMap
                     usedNonMouseInput = true;
                 }
             }
-            if (move.sqrMagnitude <= 0.04f)
+            if (!dualPinchIntent && move.sqrMagnitude <= 0.04f)
             {
                 if (Input.GetKey(KeyCode.LeftArrow)) { move.x -= 1f; usedNonMouseInput = true; }
                 if (Input.GetKey(KeyCode.RightArrow)) { move.x += 1f; usedNonMouseInput = true; }
@@ -76,8 +114,8 @@ namespace SilksongCollectibleMap
                 _hasSavedCamera = true;
             }
 
-            // Zoom with Right Stick Y or +/- keys (+ overscroll damping at min zoom -> Vanilla Hand-Drawn Map, #18)
-            float ry = ReadRightStickY(actions);
+            // Zoom with Right Stick Y (suppressed during dual-stick pinch) or +/- keys
+            float ry = dualPinchIntent ? 0f : ReadRightStickY(actions);
             float zoomInput = 0f;
             if (Mathf.Abs(ry) > 0.12f)
             {
@@ -88,6 +126,7 @@ namespace SilksongCollectibleMap
             bool keyMinus = Input.GetKey(KeyCode.Minus) || Input.GetKey(KeyCode.KeypadMinus);
             if (keyPlus) { zoomInput += 1.6f; usedNonMouseInput = true; }
             if (keyMinus) { zoomInput -= 1.6f; usedNonMouseInput = true; }
+            if (dualPinchIntent) usedNonMouseInput = true;
 
             bool wasAtMinZoom = _zoom <= MapOverrideRules.MinRealMapZoom + 0.002f;
             if (Mathf.Abs(zoomInput) > 0.01f)
@@ -125,17 +164,31 @@ namespace SilksongCollectibleMap
                 menuCancelPressed,
                 Time.unscaledTime - _mapOpenedTime);
 
-            // Continuous zoom-out overscroll past MinRealMapZoom (Right Stick Down / '-') -> 0.32s cross-fade to Vanilla Map
-            bool holdingZoomOut = ry < -0.22f || keyMinus;
+            // Layer switch Real Terrain -> Vanilla Hand-Drawn Map:
+            // - Controller: symmetric Dual-Stick Pinch (Left Stick right + Right Stick left for 0.35s, any zoom level, #27)
+            // - Keyboard: sustained '-' key overscroll at MinRealMapZoom (0.52s); Mouse: 4-notch wheel-down overscroll
             if (gesturesBlocked || IsCrossFadingInFullRealMap() || Time.unscaledTime < _layerSwitchCooldownUntil)
             {
-                if (!holdingZoomOut)
+                if (!keyMinus)
                     _requireZoomOutRelease = false;
+                if (dualReleased)
+                    _requireDualStickRelease = false;
                 _zoomOutHoldAccum = 0f;
+                _dualStickPinchAccum = 0f;
+            }
+            else if (MapOverrideRules.AdvanceDualStickGesture(
+                dualPinch,
+                dualReleased,
+                dt,
+                ref _dualStickPinchAccum,
+                ref _requireDualStickRelease))
+            {
+                SetFullMapEffectiveVanilla(useVanilla: true, fromVanillaZoomIn: false);
+                return;
             }
             else if (MapOverrideRules.AdvanceZoomOutHoldOverscroll(
                 wasAtMinZoom ? _zoom : 1f,
-                holdingZoomOut,
+                keyMinus,
                 dt,
                 ref _zoomOutHoldAccum,
                 ref _requireZoomOutRelease))

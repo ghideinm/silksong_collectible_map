@@ -84,5 +84,47 @@ namespace SilksongCollectibleMap.Tests
             Assert.InRange(avgFill, 20.0, 68.0);
             Assert.True(avgEdge - avgFill >= 85.0, $"{sampleScene} edge-to-fill contrast too low ({avgEdge:F1} vs {avgFill:F1})");
         }
+
+        [Theory]
+        [InlineData("Blasted_Steps", "blasted_steps", "蚀阶", "Blasted Steps")]
+        [InlineData("Coral_Caves", "coral_caves", "卡拉克沙", "Sands of Karak")]
+        [InlineData("Song_Gate", "song_gate", "圣堡大门", "Grand Gate")]
+        [InlineData("Surface", "surface", "地表", "The Surface")]
+        [InlineData("Kelp_Forest", "kelp_forest", "海藻林 (DLC)", "Kelp Forest")]
+        [InlineData("Dock", "dock", "深坞", "Deep Docks")]
+        [InlineData("Wilds", "farfields", "远野", "Far Fields")]
+        [InlineData("Under", "under", "圣堡工厂", "Underworks")]
+        public void VanillaZoneRules_ResolveAuthoritativeContainersAndStayWithinReadabilityBudget(
+            string vanillaContainer,
+            string expectedZid,
+            string expectedZh,
+            string expectedEn)
+        {
+            Assert.True(TerrainCacheBuilder.TryResolveVanillaZoneRule(vanillaContainer, out string zid, out string zh, out string en));
+            Assert.Equal(expectedZid, zid);
+            Assert.Equal(expectedZh, zh);
+            Assert.Equal(expectedEn, en);
+
+            Assert.True(TerrainCacheBuilder.TryGetZonePalette("bellway_02", vanillaContainer, out byte fr, out byte fg, out byte fb, out byte er, out byte eg, out byte eb));
+            double avgFill = (fr + fg + fb) / 3.0;
+            double avgEdge = (er + eg + eb) / 3.0;
+            Assert.InRange(avgFill, 20.0, 68.0);
+            Assert.True(avgEdge - avgFill >= 85.0, $"{vanillaContainer} edge-to-fill contrast too low ({avgEdge:F1} vs {avgFill:F1})");
+        }
+
+        [Fact]
+        public void VanillaZoneOverride_FixesCrossPrefixMiscoloringAndSeparatesCoralCavesFromBlastedSteps()
+        {
+            // Bellway_02 under Dock must use Dock's palette instead of Bellhart's prefix palette
+            Assert.True(TerrainCacheBuilder.TryGetZonePalette("bellway_02", "Dock", out byte dfr, out byte dfg, out byte dfb, out _, out _, out _));
+            Assert.True(TerrainCacheBuilder.TryGetZonePalette("dock_01", out byte refR, out byte refG, out byte refB, out _, out _, out _));
+            Assert.Equal((refR, refG, refB), (dfr, dfg, dfb));
+
+            // Blasted_Steps and Coral_Caves must have distinct fill and edge separation
+            Assert.True(TerrainCacheBuilder.TryGetZonePalette("coral_01", "Blasted_Steps", out byte bfr, out byte bfg, out byte bfb, out byte ber, out byte beg, out byte beb));
+            Assert.True(TerrainCacheBuilder.TryGetZonePalette("coral_20", "Coral_Caves", out byte cfr, out byte cfg, out byte cfb, out byte cer, out byte ceg, out byte ceb));
+            Assert.True(RgbDistance(bfr, bfg, bfb, cfr, cfg, cfb) >= 20.0);
+            Assert.True(RgbDistance(ber, beg, beb, cer, ceg, ceb) >= 60.0);
+        }
     }
 }

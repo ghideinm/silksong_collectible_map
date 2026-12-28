@@ -149,12 +149,12 @@ namespace SilksongCollectibleMap.Tests
         }
 
         [Theory]
-        [InlineData(0.00f, 0.32f, true, 0.0f)]
-        [InlineData(0.16f, 0.32f, true, 0.5f)]
-        [InlineData(0.32f, 0.32f, true, 1.0f)]
-        [InlineData(0.00f, 0.32f, false, 1.0f)]
-        [InlineData(0.16f, 0.32f, false, 0.5f)]
-        [InlineData(0.32f, 0.32f, false, 0.0f)]
+        [InlineData(0.00f, 0.42f, true, 0.0f)]
+        [InlineData(0.21f, 0.42f, true, 0.5f)]
+        [InlineData(0.42f, 0.42f, true, 1.0f)]
+        [InlineData(0.00f, 0.42f, false, 1.0f)]
+        [InlineData(0.21f, 0.42f, false, 0.5f)]
+        [InlineData(0.42f, 0.42f, false, 0.0f)]
         public void EvaluateCrossFadeAlpha_ProducesSmoothMonotonicCurve(
             float elapsed,
             float duration,
@@ -166,11 +166,74 @@ namespace SilksongCollectibleMap.Tests
         }
 
         [Fact]
-        public void EvaluateFadeInZoomScale_ScalesSmoothlyFrom094To100()
+        public void EvaluateFadeInAndFadeOutZoomScales_FollowCinematicSilkCurves()
         {
-            Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(0f), 0.939f, 0.941f);
-            Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(0.5f), 0.969f, 0.971f);
+            Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(0f), 0.909f, 0.911f);
+            Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(0.5f), 0.954f, 0.956f);
             Assert.InRange(MapOverrideRules.EvaluateFadeInZoomScale(1f), 0.999f, 1.001f);
+
+            Assert.InRange(MapOverrideRules.EvaluateFadeOutZoomScale(0f), 0.999f, 1.001f);
+            Assert.InRange(MapOverrideRules.EvaluateFadeOutZoomScale(0.5f), 0.969f, 0.971f);
+            Assert.InRange(MapOverrideRules.EvaluateFadeOutZoomScale(1f), 0.939f, 0.941f);
+        }
+
+        [Theory]
+        [InlineData(0.80f, 0.00f, -0.80f, 0.00f, true)]   // clean inward pinch
+        [InlineData(0.55f, 0.20f, -0.55f, -0.20f, true)]  // boundary horizontal dominance
+        [InlineData(0.50f, 0.00f, -0.80f, 0.00f, false)]  // left stick below deadzone
+        [InlineData(0.80f, 0.00f, -0.50f, 0.00f, false)]  // right stick below deadzone
+        [InlineData(0.70f, 0.70f, -0.70f, 0.00f, false)]  // diagonal left stick fails horizontal dominance
+        [InlineData(0.80f, 0.00f, 0.80f, 0.00f, false)]   // same direction (pan right)
+        [InlineData(0.00f, 0.00f, 0.00f, 1.00f, false)]   // single right stick up (vanilla fast pan!)
+        public void IsDualStickPinch_EnforcesDeadzoneAndHorizontalDominance(
+            float lx, float ly, float rx, float ry, bool expected)
+        {
+            Assert.Equal(expected, MapOverrideRules.IsDualStickPinch(lx, ly, rx, ry));
+        }
+
+        [Theory]
+        [InlineData(-0.80f, 0.00f, 0.80f, 0.00f, true)]   // clean outward spread
+        [InlineData(-0.55f, -0.20f, 0.55f, 0.20f, true)]  // boundary horizontal dominance
+        [InlineData(-0.40f, 0.00f, 0.80f, 0.00f, false)]  // left stick below deadzone
+        [InlineData(-0.80f, 0.00f, 0.40f, 0.00f, false)]  // right stick below deadzone
+        [InlineData(-0.70f, 0.70f, 0.70f, 0.00f, false)]  // diagonal fails dominance
+        [InlineData(0.00f, 0.00f, 0.00f, 1.00f, false)]   // single right stick up never triggers
+        [InlineData(0.80f, 0.00f, -0.80f, 0.00f, false)]  // inward pinch != outward spread
+        public void IsDualStickSpread_EnforcesDeadzoneAndHorizontalDominance(
+            float lx, float ly, float rx, float ry, bool expected)
+        {
+            Assert.Equal(expected, MapOverrideRules.IsDualStickSpread(lx, ly, rx, ry));
+        }
+
+        [Fact]
+        public void AdvanceDualStickGesture_Requires035sHoldAndReleaseLatch()
+        {
+            float accum = 0f;
+            bool requireRelease = false;
+
+            // Brief 0.20s opposing push -> accumulates without firing
+            Assert.False(MapOverrideRules.AdvanceDualStickGesture(gestureActive: true, released: false, dt: 0.20f, ref accum, ref requireRelease));
+            Assert.InRange(accum, 0.199f, 0.201f);
+
+            // Releasing one stick resets accumulator
+            Assert.False(MapOverrideRules.AdvanceDualStickGesture(gestureActive: false, released: true, dt: 0.02f, ref accum, ref requireRelease));
+            Assert.Equal(0f, accum);
+
+            // Sustained 0.35s hold -> fires once and latches requireRelease
+            Assert.False(MapOverrideRules.AdvanceDualStickGesture(gestureActive: true, released: false, dt: 0.20f, ref accum, ref requireRelease));
+            Assert.True(MapOverrideRules.AdvanceDualStickGesture(gestureActive: true, released: false, dt: 0.16f, ref accum, ref requireRelease));
+            Assert.Equal(0f, accum);
+            Assert.True(requireRelease);
+
+            // Holding sticks deflected cannot bounce back
+            Assert.False(MapOverrideRules.AdvanceDualStickGesture(gestureActive: true, released: false, dt: 0.60f, ref accum, ref requireRelease));
+            Assert.True(requireRelease);
+
+            // Returning at least one stick near center (< 0.25) clears release latch
+            Assert.True(MapOverrideRules.IsDualStickReleased(0.10f, -0.80f));
+            Assert.False(MapOverrideRules.IsDualStickReleased(0.60f, -0.60f));
+            Assert.False(MapOverrideRules.AdvanceDualStickGesture(gestureActive: false, released: true, dt: 0.02f, ref accum, ref requireRelease));
+            Assert.False(requireRelease);
         }
 
         [Fact]

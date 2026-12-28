@@ -11,6 +11,10 @@ namespace SilksongCollectibleMap
     {
         private readonly List<Component> _cachedVanillaMapRoots = new List<Component>(12);
         private bool _vanillaRootsCollected;
+        private GameObject _elevatedMarkerCursorGo;
+        private Vector3 _savedMarkerCursorLocalPos;
+        private readonly List<(Renderer Renderer, string SortingLayerName, int SortingOrder)> _savedMarkerCursorRenderers =
+            new List<(Renderer, string, int)>(4);
 
         private static readonly FieldInfo InvIsZoomedField = GameReflection.InvIsZoomed;
         private static readonly FieldInfo InvKeyParentField = GameReflection.InvKeyParent;
@@ -88,6 +92,9 @@ namespace SilksongCollectibleMap
                         prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_MapMarkerMenuOpen)),
                         postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_MapMarkerMenuOpen)));
                 }
+
+                if (GameReflection.MapMarkerMenuClose != null)
+                    _harmony.Patch(GameReflection.MapMarkerMenuClose, postfix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Postfix_MapMarkerMenuClose)));
 
                 if (GameReflection.MapMarkerMenuPanMap != null)
                     _harmony.Patch(GameReflection.MapMarkerMenuPanMap, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_MapMarkerMenuPanMap)));
@@ -242,14 +249,95 @@ namespace SilksongCollectibleMap
         private static void Postfix_MapMarkerMenuOpen(MapMarkerMenu __instance)
         {
             if (Instance == null || !Instance.IsShowingFullRealMap() || __instance == null) return;
-            // Keep vanilla's white diamond placementCursor centered over our real-terrain reticle
+            // Elevate vanilla's white diamond placementCursor above _fullCanvas and center it on _fullViewport (#24)
             Instance._usingMouseCursor = false;
-            if (GameReflection.MapMarkerMenuPlacementCursor?.GetValue(__instance) is GameObject pc && pc != null
-                && GameReflection.MapMarkerMenuPlacementCursorOrigin?.GetValue(__instance) is Vector3 orig)
-            {
-                pc.transform.localPosition = orig;
-            }
+            Instance.AlignAndElevateVanillaMarkerCursor(__instance);
             Instance.SyncVanillaMarkerHoverState(__instance);
+        }
+
+        private static void Postfix_MapMarkerMenuClose()
+        {
+            Instance?.RestoreVanillaMarkerCursorState();
+        }
+
+        private void AlignAndElevateVanillaMarkerCursor(MapMarkerMenu menu)
+        {
+            if (menu == null) return;
+            if (GameReflection.MapMarkerMenuPlacementCursor?.GetValue(menu) is not GameObject pc || pc == null)
+                return;
+
+            if (_elevatedMarkerCursorGo != pc)
+            {
+                RestoreVanillaMarkerCursorState();
+                _elevatedMarkerCursorGo = pc;
+                _savedMarkerCursorLocalPos = (GameReflection.MapMarkerMenuPlacementCursorOrigin?.GetValue(menu) is Vector3 orig)
+                    ? orig
+                    : pc.transform.localPosition;
+                _savedMarkerCursorRenderers.Clear();
+                foreach (var r in pc.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r == null) continue;
+                    _savedMarkerCursorRenderers.Add((r, r.sortingLayerName, r.sortingOrder));
+                }
+            }
+
+            // Strictly above _fullCanvas (Inventory / 50) and strictly below _overlayCanvas (Inventory / 150)
+            for (int i = 0; i < _savedMarkerCursorRenderers.Count; i++)
+            {
+                var r = _savedMarkerCursorRenderers[i].Renderer;
+                if (r == null) continue;
+                r.sortingLayerName = "Inventory";
+                r.sortingOrder = 120;
+            }
+
+            RectTransform vpRect = _nativeCanvas?.FullViewportRect;
+            if (vpRect == null) return;
+
+            // Align visual center of the diamond cursor to the exact world center of FullViewportRect (where (_camX, _camY) drops markers)
+            bool hasBounds = false;
+            Bounds combined = default;
+            for (int i = 0; i < _savedMarkerCursorRenderers.Count; i++)
+            {
+                var r = _savedMarkerCursorRenderers[i].Renderer;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (r.bounds.size.sqrMagnitude < 1e-6f) continue;
+                if (!hasBounds)
+                {
+                    combined = r.bounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combined.Encapsulate(r.bounds);
+                }
+            }
+
+            Vector3 target = vpRect.position;
+            Vector3 curPos = pc.transform.position;
+            float offsetX = hasBounds ? (combined.center.x - curPos.x) : 0f;
+            float offsetY = hasBounds ? (combined.center.y - curPos.y) : 0f;
+            pc.transform.position = new Vector3(target.x - offsetX, target.y - offsetY, target.z - 1.5f);
+        }
+
+        private void RestoreVanillaMarkerCursorState()
+        {
+            if (_elevatedMarkerCursorGo == null && _savedMarkerCursorRenderers.Count == 0)
+                return;
+
+            for (int i = 0; i < _savedMarkerCursorRenderers.Count; i++)
+            {
+                var entry = _savedMarkerCursorRenderers[i];
+                if (entry.Renderer == null) continue;
+                entry.Renderer.sortingLayerName = entry.SortingLayerName;
+                entry.Renderer.sortingOrder = entry.SortingOrder;
+            }
+            _savedMarkerCursorRenderers.Clear();
+
+            if (_elevatedMarkerCursorGo != null)
+            {
+                _elevatedMarkerCursorGo.transform.localPosition = _savedMarkerCursorLocalPos;
+                _elevatedMarkerCursorGo = null;
+            }
         }
 
         private static bool Prefix_MapMarkerMenuPanMap(ref bool __result)
@@ -536,6 +624,9 @@ namespace SilksongCollectibleMap
             _zoomInHoldAccum = 0f;
             _zoomInWheelTicks = 0;
             _requireZoomInRelease = false;
+            _dualStickPinchAccum = 0f;
+            _dualStickSpreadAccum = 0f;
+            _requireDualStickRelease = false;
 
             if (IsEffectiveUseVanillaFullMap())
             {
@@ -586,6 +677,7 @@ namespace SilksongCollectibleMap
             bool wasVanilla = IsEffectiveUseVanillaFullMap();
             _fullLayerFadeInStartTime = -10f;
             _fullLayerFadeOutStartTime = -10f;
+            RestoreVanillaMarkerCursorState();
             ResetFullMapGestureState();
             if (wasVanilla)
                 return;
@@ -685,6 +777,7 @@ namespace SilksongCollectibleMap
                 _fullLayerFadeInStartTime = -10f;
                 _fullLayerFadeOutStartTime = -10f;
                 _dragging = false;
+                RestoreVanillaMarkerCursorState();
                 ResetFullMapGestureState();
                 RestoreFullMapCursorState();
                 _vanillaRootsCollected = false;

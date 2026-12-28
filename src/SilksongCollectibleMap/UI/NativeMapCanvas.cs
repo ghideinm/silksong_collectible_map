@@ -49,6 +49,8 @@ namespace SilksongCollectibleMap
         public Color FogHoldColor;
         public float FogPulseAlpha; // 0 = hidden; (0..1] = brief completion pulse after cycling fog mode
         public bool ShowCrossFadeBackdrop; // true during bidirectional Real Terrain <-> Vanilla cross-fade so blending has zero pop
+        public float LayerTransitionProgress01; // < 0 = idle; [0..1] = normalized progress of 0.42s silk radial wave transition (#25)
+        public bool LayerTransitionToReal; // true = Vanilla -> Real Terrain (expanding wave); false = Real Terrain -> Vanilla (contracting)
     }
 
     public struct MinimapRenderParams
@@ -281,6 +283,13 @@ namespace SilksongCollectibleMap
         private Image _fogChargeBackdrop;
         private Image _fogChargeRing;
         private Image _fogPulseRing;
+
+        // Lightweight silver-silk radial wave & mist veil for layer-switch transitions (#25 Tier A)
+        private GameObject _layerTransitionGo;
+        private RectTransform _layerTransitionRect;
+        private Image _layerMistVeil;
+        private Image _layerWaveGlow;
+        private Image _layerWaveRing;
 
         // Toast banner (with optional progress bar) & soft radial Teleport arrival flash
         private GameObject _toastGo;
@@ -954,13 +963,22 @@ namespace SilksongCollectibleMap
             SetColorIfChanged(slot.Arrow, arrowTint);
         }
 
-        private void UpdateHeroAndCocoon(TerrainViewportWidget w, GameStateTracker tracker, float camX, float camY, float effZoom, float heroSize, float alpha, bool pulseHornet)
+        private void UpdateHeroAndCocoon(
+            TerrainViewportWidget w,
+            GameStateTracker tracker,
+            float camX,
+            float camY,
+            float effZoom,
+            float heroSize,
+            float alpha,
+            bool pulseHornet,
+            bool hideCocoon = false)
         {
             Vector2 vp = w.ViewportRect.sizeDelta;
             float halfW = vp.x * 0.5f + heroSize;
             float halfH = vp.y * 0.5f + heroSize;
 
-            if (tracker.TryGetCocoonMapPos(out float cmx, out float cmy) && tracker.CocoonSprite != null)
+            if (!hideCocoon && tracker.TryGetCocoonMapPos(out float cmx, out float cmy) && tracker.CocoonSprite != null)
             {
                 float vx = (cmx - camX) * effZoom;
                 float vy = (camY - cmy) * effZoom;
@@ -1044,6 +1062,7 @@ namespace SilksongCollectibleMap
             if (_hoveredRoomText != null && _hoveredRoomText.gameObject.activeSelf) _hoveredRoomText.gameObject.SetActive(false);
             if (_fogChargeGo != null && _fogChargeGo.activeSelf) _fogChargeGo.SetActive(false);
             if (_fogPulseRing != null && _fogPulseRing.gameObject.activeSelf) _fogPulseRing.gameObject.SetActive(false);
+            if (_layerTransitionGo != null && _layerTransitionGo.activeSelf) _layerTransitionGo.SetActive(false);
         }
 
         // =========================================================================

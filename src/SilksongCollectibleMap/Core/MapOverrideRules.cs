@@ -10,7 +10,7 @@ namespace SilksongCollectibleMap
     {
         private static readonly char[] LineSeparators = { '\r', '\n' };
 
-        internal const float FullLayerCrossFadeDuration = 0.32f;
+        internal const float FullLayerCrossFadeDuration = 0.42f;
         internal const float MinRealMapZoom = 0.16f;
         internal const float MaxRealMapZoom = 8.0f;
         internal const float ZoomOutOverscrollHoldSeconds = 0.52f;
@@ -19,6 +19,11 @@ namespace SilksongCollectibleMap
         internal const int ZoomInOverscrollWheelTicks = 3;
         internal const float OverscrollWheelWindowSeconds = 1.20f;
         internal const float LayerSwitchCooldownSeconds = 0.50f;
+        internal const float DualStickSwitchHoldSeconds = 0.35f;
+        internal const float DualStickHorizontalDeadzone = 0.55f;
+        internal const float DualStickOpposingSuppressDeadzone = 0.45f;
+        internal const float DualStickReleaseThreshold = 0.25f;
+        internal const float DualStickHorizontalDominance = 1.15f;
 
         /// <summary>
         /// Resolves whether the Quick Map should display vanilla Quick Map.
@@ -173,7 +178,75 @@ namespace SilksongCollectibleMap
         }
 
         /// <summary>
-        /// SmoothStep easing curve for bidirectional Real Terrain &lt;-&gt; Vanilla Hand-Drawn Full Map cross-fade (#18).
+        /// Returns <c>true</c> when both analog sticks are pushed horizontally inward (Left Stick right + Right Stick left)
+        /// beyond deadzone and with clear horizontal dominance, requesting Real Terrain -&gt; Vanilla Hand-Drawn Map (#27).
+        /// </summary>
+        public static bool IsDualStickPinch(float lx, float ly, float rx, float ry) =>
+            lx >= DualStickHorizontalDeadzone
+            && rx <= -DualStickHorizontalDeadzone
+            && Math.Abs(lx) > Math.Abs(ly) * DualStickHorizontalDominance
+            && Math.Abs(rx) > Math.Abs(ry) * DualStickHorizontalDominance;
+
+        /// <summary>
+        /// Returns <c>true</c> when both analog sticks are pulled horizontally outward (Left Stick left + Right Stick right)
+        /// beyond deadzone and with clear horizontal dominance, requesting Vanilla Hand-Drawn Map -&gt; Real Terrain (#27).
+        /// </summary>
+        public static bool IsDualStickSpread(float lx, float ly, float rx, float ry) =>
+            lx <= -DualStickHorizontalDeadzone
+            && rx >= DualStickHorizontalDeadzone
+            && Math.Abs(lx) > Math.Abs(ly) * DualStickHorizontalDominance
+            && Math.Abs(rx) > Math.Abs(ry) * DualStickHorizontalDominance;
+
+        /// <summary>
+        /// Early opposing-horizontal intent detector used while in Real Terrain to suppress pan/zoom jitter
+        /// during a controller pinch gesture (#27).
+        /// </summary>
+        public static bool IsDualStickPinchIntent(float lx, float rx) =>
+            lx >= DualStickOpposingSuppressDeadzone && rx <= -DualStickOpposingSuppressDeadzone;
+
+        /// <summary>
+        /// Returns <c>true</c> once at least one analog stick has returned near neutral horizontal center,
+        /// clearing the dual-stick release latch (#27).
+        /// </summary>
+        public static bool IsDualStickReleased(float lx, float rx) =>
+            Math.Abs(lx) < DualStickReleaseThreshold || Math.Abs(rx) < DualStickReleaseThreshold;
+
+        /// <summary>
+        /// Advances the sustained dual-stick pinch/spread hold timer and latches <paramref name="requireRelease"/>
+        /// upon triggering so keeping the sticks deflected cannot bounce back after switching layers (#27).
+        /// </summary>
+        public static bool AdvanceDualStickGesture(
+            bool gestureActive,
+            bool released,
+            float dt,
+            ref float holdAccumSeconds,
+            ref bool requireRelease,
+            float thresholdSeconds = DualStickSwitchHoldSeconds)
+        {
+            if (released)
+                requireRelease = false;
+
+            if (!gestureActive || requireRelease)
+            {
+                holdAccumSeconds = 0f;
+                return false;
+            }
+
+            if (dt > 0f)
+                holdAccumSeconds += dt;
+
+            if (holdAccumSeconds >= thresholdSeconds)
+            {
+                holdAccumSeconds = 0f;
+                requireRelease = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// SmoothStep easing curve for bidirectional Real Terrain &lt;-&gt; Vanilla Hand-Drawn Full Map cross-fade (#18/#25).
         /// </summary>
         public static float EvaluateCrossFadeAlpha(float elapsedSeconds, float durationSeconds, bool fadingIn)
         {
@@ -187,12 +260,21 @@ namespace SilksongCollectibleMap
         }
 
         /// <summary>
-        /// Subtle zoom-in multiplier (<c>0.94 -&gt; 1.00</c>) layered onto Vanilla -&gt; Real Terrain fade-in.
+        /// Subtle cinematic zoom-in multiplier (<c>0.91 -&gt; 1.00</c>) layered onto Vanilla -&gt; Real Terrain fade-in (#25).
         /// </summary>
         public static float EvaluateFadeInZoomScale(float easedProgress01)
         {
             float t = easedProgress01 < 0f ? 0f : (easedProgress01 > 1f ? 1f : easedProgress01);
-            return 0.94f + 0.06f * t;
+            return 0.91f + 0.09f * t;
+        }
+
+        /// <summary>
+        /// Subtle cinematic zoom-out multiplier (<c>1.00 -&gt; 0.94</c>) layered onto Real Terrain -&gt; Vanilla fade-out (#25).
+        /// </summary>
+        public static float EvaluateFadeOutZoomScale(float easedProgress01)
+        {
+            float t = easedProgress01 < 0f ? 0f : (easedProgress01 > 1f ? 1f : easedProgress01);
+            return 1.00f - 0.06f * t;
         }
 
         public static bool ShouldShowFullRealMap(

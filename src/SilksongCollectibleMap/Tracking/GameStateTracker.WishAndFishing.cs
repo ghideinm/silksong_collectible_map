@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace SilksongCollectibleMap
@@ -27,6 +28,8 @@ namespace SilksongCollectibleMap
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ActiveWishItemTarget> _wishItemScratch =
             new Dictionary<string, ActiveWishItemTarget>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _emittedWishItemRoomsScratch =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<FishingCatchDisplay> _fishingDisplaysScratch = new List<FishingCatchDisplay>(8);
         private readonly Dictionary<string, CollectableItem> _fishingItemLookupScratch =
             new Dictionary<string, CollectableItem>(StringComparer.OrdinalIgnoreCase);
@@ -45,6 +48,7 @@ namespace SilksongCollectibleMap
             _wishJournalScratch.Clear();
             _wishDropScratch.Clear();
             _wishItemScratch.Clear();
+            _emittedWishItemRoomsScratch.Clear();
             var activeJournalTargets = _wishJournalScratch;
             var activeQuestDrops = _wishDropScratch;
             var activeItemTargets = _wishItemScratch;
@@ -71,6 +75,10 @@ namespace SilksongCollectibleMap
                     var src = room.WishSources[si];
                     if (string.IsNullOrEmpty(src.Key))
                         continue;
+                    if (src.Track != null && IsTrackSatisfied(src.Track, pd))
+                        continue;
+                    if (src.Conds != null && src.Conds.Count > 0 && !EvaluateConditions(src.Conds, pd))
+                        continue;
 
                     if (string.Equals(src.Kind, "journal", StringComparison.OrdinalIgnoreCase))
                     {
@@ -83,7 +91,7 @@ namespace SilksongCollectibleMap
 
                         VisiblePins.Add(new MapPinTarget
                         {
-                            Key = $"wish:j:{room.SceneLower}:{src.Key}",
+                            Key = $"wish:j:{room.SceneLower}:{src.Key}:{si}",
                             RawScene = room.RawScene,
                             SceneLower = room.SceneLower,
                             EntryGate = gate,
@@ -111,7 +119,7 @@ namespace SilksongCollectibleMap
 
                         VisiblePins.Add(new MapPinTarget
                         {
-                            Key = $"wish:d:{room.SceneLower}:{src.Key}",
+                            Key = $"wish:d:{room.SceneLower}:{src.Key}:{si}",
                             RawScene = room.RawScene,
                             SceneLower = room.SceneLower,
                             EntryGate = gate,
@@ -129,6 +137,46 @@ namespace SilksongCollectibleMap
                             Tint = Color.white,
                         });
                     }
+                    else if (string.Equals(src.Kind, "item_drop", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!activeItemTargets.TryGetValue(src.Key, out var wt))
+                            continue;
+
+                        string roomItemKey = $"{room.SceneLower}|{src.Key}";
+                        // Deduplicate same-room savedItem boss/quest drops (e.g. Bone_15 Skull King Fragment Act1-2 + default)
+                        if (src.Track != null
+                            && string.Equals(src.Track.Kind, "savedItem", StringComparison.OrdinalIgnoreCase)
+                            && _emittedWishItemRoomsScratch.Contains(roomItemKey))
+                        {
+                            continue;
+                        }
+
+                        _emittedWishItemRoomsScratch.Add(roomItemKey);
+                        string itemDisp = !string.IsNullOrEmpty(wt.ItemLabel) ? wt.ItemLabel : src.Key;
+                        string title = WishAndFishingRules.FormatWishTargetTitle(wt.QuestTitle, itemDisp, src.Count, isChineseUi);
+                        string subtitle = WishAndFishingRules.FormatWishTargetSubtitle(wt.QuestTitle, roomLabel, isDropTarget: true, isChineseUi);
+                        Sprite sp = (useNativeIcons && wt.Icon != null) ? wt.Icon : fallbackWish;
+
+                        VisiblePins.Add(new MapPinTarget
+                        {
+                            Key = $"wish:id:{room.SceneLower}:{src.Key}:{si}",
+                            RawScene = room.RawScene,
+                            SceneLower = room.SceneLower,
+                            EntryGate = gate,
+                            Title = title,
+                            Subtitle = subtitle,
+                            Cat = "wish",
+                            IsQuest = true,
+                            Lx = src.Lx,
+                            Ly = src.Ly,
+                            Mx = src.Mx,
+                            My = src.My,
+                            SafeX = src.SafeX,
+                            SafeY = src.SafeY,
+                            Sprite = sp,
+                            Tint = Color.white,
+                        });
+                    }
                 }
             }
 
@@ -141,7 +189,11 @@ namespace SilksongCollectibleMap
                     var it = items[ii];
                     if (string.IsNullOrEmpty(it.Name) || !activeItemTargets.TryGetValue(it.Name, out var wt))
                         continue;
+                    if (_emittedWishItemRoomsScratch.Contains($"{it.SceneLower}|{it.Name}"))
+                        continue;
                     if (IsCollected(it, pd))
+                        continue;
+                    if (it.Conds != null && it.Conds.Count > 0 && !EvaluateConditions(it.Conds, pd))
                         continue;
                     int rid = it.Rid;
                     if (!revealAllTerrain && (rid < 0 || rid >= rooms.Count || (!RoomHasZoneMap[rid] && !RoomVisited[rid])))
@@ -197,68 +249,117 @@ namespace SilksongCollectibleMap
                     if (qObj == null) continue;
                     bool accepted = GameReflection.FullQuestIsAcceptedProp?.GetValue(qObj) is bool a && a;
                     bool completed = GameReflection.FullQuestIsCompletedProp?.GetValue(qObj) is bool c && c;
-                    if (!accepted || completed)
+                    bool canComplete = GameReflection.FullQuestCanCompleteProp?.GetValue(qObj) is bool cc && cc;
+                    if (!accepted || completed || canComplete)
                         continue;
 
                     string questAssetName = (qObj as UnityEngine.Object)?.name ?? "";
                     string questTitle = ReadDisplayName(GameReflection.BasicQuestDisplayNameProp?.GetValue(qObj)) ?? questAssetName;
 
-                    if (!string.IsNullOrEmpty(questAssetName) && !dropQuests.ContainsKey(questAssetName))
-                        dropQuests[questAssetName] = questTitle;
+                    int totalTargets = 0;
+                    int incompleteTargets = 0;
 
-                    if (GameReflection.FullQuestTargetsProp?.GetValue(qObj) is IEnumerable targets)
+                    void ProcessQuestTarget(object tgt, int currentCount, bool hasLiveCount)
                     {
-                        foreach (object tgt in targets)
+                        if (tgt == null) return;
+                        totalTargets++;
+
+                        int requiredCount = (GameReflection.FullQuestTargetCountField?.GetValue(tgt) is int rc) ? rc : 0;
+                        bool altFulfilled = false;
+                        object altTest = GameReflection.FullQuestTargetAltTestField?.GetValue(tgt);
+                        if (altTest != null && GameReflection.PlayerDataTestIsFulfilledProp != null)
                         {
-                            if (tgt == null) continue;
-                            object counter = GameReflection.FullQuestTargetCounterField?.GetValue(tgt);
-                            if (counter == null) continue;
-
-                            void TryAddEnemyRecord(object enemyRec)
+                            try
                             {
-                                if (enemyRec == null) return;
-                                string enemyKey = (enemyRec as UnityEngine.Object)?.name ?? "";
-                                if (string.IsNullOrEmpty(enemyKey) || journalTargets.ContainsKey(enemyKey))
-                                    return;
-
-                                string enemyName = ReadDisplayName(GameReflection.EnemyJournalDisplayNameProp?.GetValue(enemyRec)) ?? enemyKey;
-                                Sprite enemyIcon = GameReflection.EnemyJournalIconSpriteProp?.GetValue(enemyRec) as Sprite;
-                                journalTargets[enemyKey] = new ActiveWishJournalTarget
+                                // Only treat non-empty AltTest as fulfilled
+                                if (GameReflection.PlayerDataTestIsFulfilledProp.GetValue(altTest) is bool af && af)
                                 {
-                                    QuestTitle = questTitle,
-                                    EnemyLabel = enemyName,
-                                    Icon = enemyIcon,
-                                };
-                            }
-
-                            if (GameReflection.EnemyJournalRecordType != null
-                                && GameReflection.EnemyJournalRecordType.IsInstanceOfType(counter))
-                            {
-                                TryAddEnemyRecord(counter);
-                            }
-                            else if (GameReflection.QuestTargetJournalGroupType != null
-                                && GameReflection.QuestTargetJournalGroupType.IsInstanceOfType(counter)
-                                && GameReflection.QuestTargetJournalEnemies?.GetValue(counter) is IEnumerable enemies)
-                            {
-                                foreach (object enemyRec in enemies)
-                                    TryAddEnemyRecord(enemyRec);
-                            }
-                            else if (counter is UnityEngine.Object counterObj && counterObj != null && !string.IsNullOrEmpty(counterObj.name))
-                            {
-                                string itemKey = counterObj.name;
-                                if (!itemTargets.ContainsKey(itemKey))
-                                {
-                                    string itemLabel = TryResolveNativeItemDisplayName(itemKey) ?? itemKey;
-                                    _nativeByName.TryGetValue(itemKey, out Sprite itemIcon);
-                                    itemTargets[itemKey] = new ActiveWishItemTarget
-                                    {
-                                        QuestTitle = questTitle,
-                                        ItemLabel = itemLabel,
-                                        Icon = itemIcon,
-                                    };
+                                    var testGroups = GameReflection.PlayerDataTestGroupsField?.GetValue(altTest) as Array;
+                                    if (testGroups != null && testGroups.Length > 0)
+                                        altFulfilled = true;
                                 }
                             }
+                            catch
+                            {
+                                // Ignore AltTest inspection failure
+                            }
                         }
+
+                        if (hasLiveCount && WishAndFishingRules.IsQuestSubTargetComplete(currentCount, requiredCount, altFulfilled))
+                            return;
+
+                        incompleteTargets++;
+                        object counter = GameReflection.FullQuestTargetCounterField?.GetValue(tgt);
+                        if (counter == null) return;
+
+                        void TryAddEnemyRecord(object enemyRec)
+                        {
+                            if (enemyRec == null) return;
+                            string enemyKey = (enemyRec as UnityEngine.Object)?.name ?? "";
+                            if (string.IsNullOrEmpty(enemyKey) || journalTargets.ContainsKey(enemyKey))
+                                return;
+
+                            string enemyName = ReadDisplayName(GameReflection.EnemyJournalDisplayNameProp?.GetValue(enemyRec)) ?? enemyKey;
+                            Sprite enemyIcon = GameReflection.EnemyJournalIconSpriteProp?.GetValue(enemyRec) as Sprite;
+                            journalTargets[enemyKey] = new ActiveWishJournalTarget
+                            {
+                                QuestTitle = questTitle,
+                                EnemyLabel = enemyName,
+                                Icon = enemyIcon,
+                            };
+                        }
+
+                        if (GameReflection.EnemyJournalRecordType != null
+                            && GameReflection.EnemyJournalRecordType.IsInstanceOfType(counter))
+                        {
+                            TryAddEnemyRecord(counter);
+                        }
+                        else if (GameReflection.QuestTargetJournalGroupType != null
+                            && GameReflection.QuestTargetJournalGroupType.IsInstanceOfType(counter)
+                            && GameReflection.QuestTargetJournalEnemies?.GetValue(counter) is IEnumerable enemies)
+                        {
+                            foreach (object enemyRec in enemies)
+                                TryAddEnemyRecord(enemyRec);
+                        }
+                        else if (counter is UnityEngine.Object counterObj && counterObj != null && !string.IsNullOrEmpty(counterObj.name))
+                        {
+                            string itemKey = counterObj.name;
+                            if (!itemTargets.ContainsKey(itemKey))
+                            {
+                                string itemLabel = TryResolveNativeItemDisplayName(itemKey) ?? itemKey;
+                                _nativeByName.TryGetValue(itemKey, out Sprite itemIcon);
+                                itemTargets[itemKey] = new ActiveWishItemTarget
+                                {
+                                    QuestTitle = questTitle,
+                                    ItemLabel = itemLabel,
+                                    Icon = itemIcon,
+                                };
+                            }
+                        }
+                    }
+
+                    if (GameReflection.FullQuestTargetsAndCountersProp?.GetValue(qObj) is IEnumerable targetsAndCounters)
+                    {
+                        foreach (object entry in targetsAndCounters)
+                        {
+                            if (entry is ITuple tup && tup.Length >= 2)
+                            {
+                                int cnt = tup[1] is int v ? v : 0;
+                                ProcessQuestTarget(tup[0], cnt, hasLiveCount: true);
+                            }
+                        }
+                    }
+                    else if (GameReflection.FullQuestTargetsProp?.GetValue(qObj) is IEnumerable targets)
+                    {
+                        foreach (object tgt in targets)
+                            ProcessQuestTarget(tgt, 0, hasLiveCount: false);
+                    }
+
+                    if (!string.IsNullOrEmpty(questAssetName)
+                        && (totalTargets == 0 || incompleteTargets > 0)
+                        && !dropQuests.ContainsKey(questAssetName))
+                    {
+                        dropQuests[questAssetName] = questTitle;
                     }
                 }
             }

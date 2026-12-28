@@ -429,6 +429,7 @@ namespace SilksongCollectibleMap
             Dictionary<string, IntCrop> roomCrops,
             int OX, int OY, int TW, int TH,
             Dictionary<string, byte> zoneToIdx,
+            IReadOnlyDictionary<string, string> vanillaSceneZones,
             out byte[] zoneGrid,
             out byte[] wallZone,
             out byte[] crust)
@@ -451,7 +452,7 @@ namespace SilksongCollectibleMap
                 int w = cx1 - cx0;
                 int c0 = drawX - OX;
                 int r0 = TH - (drawY - OY + h);
-                byte zidx = zoneToIdx[GetZone(sc).Zid];
+                byte zidx = zoneToIdx[ResolveZoneForScene(sc, vanillaSceneZones).Zid];
                 byte[] air = r.AirGrid;
                 int tmW = r.TmW;
 

@@ -141,8 +141,10 @@ namespace SilksongCollectibleMap
         private int _zoomInWheelTicks;
         private float _lastZoomInWheelTime = -10f;
         private bool _requireZoomInRelease;
+        private float _dualStickPinchAccum;
+        private float _dualStickSpreadAccum;
+        private bool _requireDualStickRelease;
         private bool _fullMapTempFlipVanilla;
-        private float _relinquishedStartUnscaledTime = -1f;
         private bool _hasSavedCamera;
         private string _savedCameraContextKey;
         private InventoryMapManager _activeInvMgr;
@@ -354,6 +356,7 @@ namespace SilksongCollectibleMap
             _zoomOutFadeEndTime = 0f;
             _fullLayerFadeInStartTime = -10f;
             _fullLayerFadeOutStartTime = -10f;
+            RestoreVanillaMarkerCursorState();
             RestoreFullMapCursorState();
             RestoreVanillaVisuals();
             _harmony?.UnpatchSelf();
@@ -547,7 +550,8 @@ namespace SilksongCollectibleMap
                 RestoreFullMapCursorState();
                 ResetFullMapGestureState();
 
-                // When viewing Vanilla Hand-Drawn Full Map (zoomed in), sustained zoom-in smoothly cross-fades back into Real Terrain (#18)
+                // When viewing Vanilla Hand-Drawn Full Map (zoomed in), sustained zoom-in (mouse wheel / '+' key)
+                // or controller Dual-Stick Spread (Left Stick Left + Right Stick Right) smoothly transitions back to Real Terrain (#18/#27)
                 bool inVanillaFullView = !f1OpenNow
                     && _fullMapOpen
                     && IsVanillaMapZoomedIn()
@@ -556,20 +560,23 @@ namespace SilksongCollectibleMap
                     && !IsVanillaMarkerMenuActive();
                 if (inVanillaFullView)
                 {
-                    var actions = InputHandler.Instance?.inputActions;
-                    float ry = ReadRightStickY(actions);
+                    ReadDualSticks(out Vector2 ls, out Vector2 rs);
+                    bool dualSpread = MapOverrideRules.IsDualStickSpread(ls.x, ls.y, rs.x, rs.y);
+                    bool dualReleased = MapOverrideRules.IsDualStickReleased(ls.x, rs.x);
                     bool keyZoomIn = Input.GetKey(KeyCode.Equals) || Input.GetKey(KeyCode.KeypadPlus);
-                    bool holdingZoomIn = ry > 0.22f || keyZoomIn;
                     float scrollY = Input.mouseScrollDelta.y;
                     if (scrollY < -0.05f)
                         _zoomInWheelTicks = 0;
 
                     if (Time.unscaledTime < _layerSwitchCooldownUntil || (Time.unscaledTime - _mapOpenedTime <= 0.28f))
                     {
-                        if (!holdingZoomIn)
+                        if (!keyZoomIn)
                             _requireZoomInRelease = false;
+                        if (dualReleased)
+                            _requireDualStickRelease = false;
                         _zoomInHoldAccum = 0f;
                         _zoomInWheelTicks = 0;
+                        _dualStickSpreadAccum = 0f;
                     }
                     else
                     {
@@ -579,8 +586,13 @@ namespace SilksongCollectibleMap
                         {
                             SetFullMapEffectiveVanilla(useVanilla: false, fromVanillaZoomIn: true, fromMouseWheel: true);
                         }
+                        else if (MapOverrideRules.AdvanceDualStickGesture(
+                                dualSpread, dualReleased, dt, ref _dualStickSpreadAccum, ref _requireDualStickRelease))
+                        {
+                            SetFullMapEffectiveVanilla(useVanilla: false, fromVanillaZoomIn: true, fromMouseWheel: false);
+                        }
                         else if (MapOverrideRules.AdvanceZoomInHoldOverscroll(
-                                holdingZoomIn, dt, ref _zoomInHoldAccum, ref _requireZoomInRelease))
+                                keyZoomIn, dt, ref _zoomInHoldAccum, ref _requireZoomInRelease))
                         {
                             SetFullMapEffectiveVanilla(useVanilla: false, fromVanillaZoomIn: true, fromMouseWheel: false);
                         }
@@ -590,6 +602,7 @@ namespace SilksongCollectibleMap
                 {
                     _zoomInHoldAccum = 0f;
                     _zoomInWheelTicks = 0;
+                    _dualStickSpreadAccum = 0f;
                 }
             }
 
@@ -742,6 +755,7 @@ namespace SilksongCollectibleMap
             _confirmHoldConsumed = false;
             _zoomOutHoldAccum = 0f;
             _zoomOutWheelTicks = 0;
+            _dualStickPinchAccum = 0f;
         }
 
         internal void SetFullMapEffectiveVanilla(bool useVanilla, bool fromVanillaZoomIn, bool fromMouseWheel = false)
@@ -753,6 +767,9 @@ namespace SilksongCollectibleMap
             _zoomOutWheelTicks = 0;
             _zoomInHoldAccum = 0f;
             _zoomInWheelTicks = 0;
+            _dualStickPinchAccum = 0f;
+            _dualStickSpreadAccum = 0f;
+            _requireDualStickRelease = true;
             if (useVanilla)
                 _requireZoomOutRelease = true;
             else
@@ -783,10 +800,14 @@ namespace SilksongCollectibleMap
                     _fullLayerFadeOutStartTime = -10f;
                     _nativeCanvas?.HideAll();
                 }
+                RestoreVanillaMarkerCursorState();
                 RestoreVanillaInvCamera();
                 RestoreFullMapCursorState();
                 EnsureGameMapMarkersRenderersEnabled(ResolveActiveGameMap());
-                _teleport?.ShowToast(MapLocale.T(IsChineseUi, "Vanilla Hand-Drawn Map (Hold zoom-in to return)", "原版手绘地图（持续放大返回真实地形）"), 2.0f);
+                _teleport?.ShowToast(MapLocale.T(
+                    IsChineseUi,
+                    "Vanilla Hand-Drawn Map (Spread sticks / Zoom in to return)",
+                    "原版手绘地图（双摇杆外拉 / 放大返回真实地形）"), 2.0f);
             }
             else if (_fullMapOpen && IsVanillaMapZoomedIn())
             {
@@ -835,91 +856,58 @@ namespace SilksongCollectibleMap
                 IsEffectiveUseVanillaQuickMap(),
                 _assets != null && _assets.IsLoaded);
 
+        private static void ReadNativeHudVisibility(out bool isInCinematic, out bool isVanillaHudVisible)
+        {
+            isInCinematic = false;
+            isVanillaHudVisible = true;
+            try
+            {
+                var cams = GameCameras.instance;
+                if (cams != null)
+                {
+                    if (GameReflection.GameCamerasIsInCinematicProp?.GetValue(cams) is bool cin && cin)
+                        isInCinematic = true;
+                    if (GameReflection.GameCamerasIsHudVisibleProp?.GetValue(cams) is bool camHud && !camHud)
+                        isVanillaHudVisible = false;
+                }
+                if (GameReflection.HudGlobalHideIsHiddenProp?.GetValue(null) is bool globalHide && globalHide)
+                    isVanillaHudVisible = false;
+                if (GameReflection.HudCanvasIsVisibleProp?.GetValue(null) is bool hudVis && !hudVis)
+                    isVanillaHudVisible = false;
+            }
+            catch
+            {
+                // Default to visible if a future game build changes HUD reflection properties
+            }
+        }
+
         private bool IsGameplayForMinimap()
         {
-            if (_anyInventoryOpen || _fullMapOpen || _quickMapOpen || _teleport.IsTeleporting)
-            {
-                _relinquishedStartUnscaledTime = -1f;
-                return false;
-            }
+            bool hasUiOverlay = _anyInventoryOpen || _fullMapOpen || _quickMapOpen || _teleport.IsTeleporting;
             var gm = GameManager.instance;
             var hc = HeroController.instance;
-            if (gm == null || hc == null)
-            {
-                _relinquishedStartUnscaledTime = -1f;
+            if (hasUiOverlay || gm == null || hc == null)
                 return false;
-            }
-            if (gm.IsGamePaused() || gm.IsInSceneTransition || !gm.IsGameplayScene())
-            {
-                _relinquishedStartUnscaledTime = -1f;
-                return false;
-            }
-            if (hc.controlReqlinquished)
-            {
-                bool sittingAtBench = PlayerData.instance != null && PlayerData.instance.atBench;
-                var cs = hc.cState;
-                bool isCutsceneOrTransitionOrDead = cs != null && MinimapVisibilityRules.IsCutsceneOrTransitionOrDead(
-                    isInCutsceneMovement: cs.isInCutsceneMovement,
-                    transitioning: cs.transitioning,
-                    dead: cs.dead,
-                    hazardDeath: cs.hazardDeath,
-                    hazardRespawning: cs.hazardRespawning,
-                    isFrostDeath: cs.isFrostDeath,
-                    isCaptured: GameReflection.ReadBool(GameReflection.HeroStateIsCaptured, cs),
-                    isPaused: cs.isPaused);
-                bool isActiveMovementAbility = !isCutsceneOrTransitionOrDead && cs != null && MinimapVisibilityRules.IsActiveMovementAbility(
-                    dashing: cs.dashing,
-                    backDashing: cs.backDashing,
-                    airDashing: cs.airDashing,
-                    superDashing: cs.superDashing,
-                    shadowDashing: cs.shadowDashing,
-                    isSprinting: cs.isSprinting,
-                    isBackSprinting: cs.isBackSprinting,
-                    isBackScuttling: cs.isBackScuttling,
-                    isHarpoonDashing: GameReflection.ReadBool(GameReflection.HeroStateIsHarpoonDashing, cs),
-                    isInCancelableFsmMove: cs.isInCancelableFSMMove,
-                    wallClinging: cs.wallClinging,
-                    wallSliding: cs.wallSliding,
-                    wallJumping: cs.wallJumping,
-                    wallScrambling: cs.wallScrambling,
-                    mantling: cs.mantling,
-                    mantleRecovery: cs.mantleRecovery,
-                    floating: cs.floating,
-                    umbrellaFloating: GameReflection.ReadBool(GameReflection.HeroStateUmbrellaFloating, cs),
-                    superDashOnWall: cs.superDashOnWall,
-                    whipLashing: cs.whipLashing,
-                    isUsingSilkSkill: GameReflection.ReadBool(GameReflection.HeroStateIsUsingSilkSkill, cs));
-                bool allowImmediately = MinimapVisibilityRules.ShouldAllowMinimapWhenControlRelinquished(
-                    sittingAtBench,
-                    isCutsceneOrTransitionOrDead,
-                    isActiveMovementAbility);
 
-                if (allowImmediately)
-                {
-                    _relinquishedStartUnscaledTime = -1f;
-                    return true;
-                }
+            bool isPausedOrNonGameplay = gm.IsGamePaused() || gm.IsInSceneTransition || !gm.IsGameplayScene();
+            var cs = hc.cState;
+            bool isCharacterRestricted = cs != null && MinimapVisibilityRules.IsCutsceneOrTransitionOrDead(
+                isInCutsceneMovement: cs.isInCutsceneMovement,
+                transitioning: cs.transitioning,
+                dead: cs.dead,
+                hazardDeath: cs.hazardDeath,
+                hazardRespawning: cs.hazardRespawning,
+                isFrostDeath: cs.isFrostDeath,
+                isCaptured: GameReflection.ReadBool(GameReflection.HeroStateIsCaptured, cs),
+                isPaused: cs.isPaused);
+            ReadNativeHudVisibility(out bool isInCinematic, out bool isVanillaHudVisible);
 
-                if (isCutsceneOrTransitionOrDead)
-                {
-                    _relinquishedStartUnscaledTime = -1f;
-                    return false;
-                }
-
-                if (_relinquishedStartUnscaledTime < 0f)
-                    _relinquishedStartUnscaledTime = Time.unscaledTime;
-
-                float elapsed = Time.unscaledTime - _relinquishedStartUnscaledTime;
-                if (MinimapVisibilityRules.ShouldHideMinimapWithDebounce(allowImmediately, isCutsceneOrTransitionOrDead, elapsed))
-                {
-                    return false;
-                }
-            }
-            else
-            {
-                _relinquishedStartUnscaledTime = -1f;
-            }
-            return true;
+            return MinimapVisibilityRules.ShouldShowMinimap(
+                hasUiOverlay,
+                isPausedOrNonGameplay,
+                isCharacterRestricted,
+                isInCinematic,
+                isVanillaHudVisible);
         }
 
         [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
@@ -994,9 +982,13 @@ namespace SilksongCollectibleMap
                 }
 
                 bool fadingIn = IsCrossFadingInFullRealMap();
+                float fadeInElapsed = Time.unscaledTime - _fullLayerFadeInStartTime;
                 float layerFadeIn = fadingIn
-                    ? MapOverrideRules.EvaluateCrossFadeAlpha(Time.unscaledTime - _fullLayerFadeInStartTime, MapOverrideRules.FullLayerCrossFadeDuration, fadingIn: true)
+                    ? MapOverrideRules.EvaluateCrossFadeAlpha(fadeInElapsed, MapOverrideRules.FullLayerCrossFadeDuration, fadingIn: true)
                     : 1f;
+                float fadeInProgress01 = fadingIn
+                    ? Mathf.Clamp01(fadeInElapsed / MapOverrideRules.FullLayerCrossFadeDuration)
+                    : -1f;
                 float effectiveZoom = fadingIn
                     ? _zoom * MapOverrideRules.EvaluateFadeInZoomScale(layerFadeIn)
                     : _zoom;
@@ -1047,6 +1039,8 @@ namespace SilksongCollectibleMap
                     FogHoldColor = fogHoldProg > 0.001f ? GetNextFogModeAccentColor() : _fogPulseColor,
                     FogPulseAlpha = fogPulseAlpha,
                     ShowCrossFadeBackdrop = fadingIn,
+                    LayerTransitionProgress01 = fadeInProgress01,
+                    LayerTransitionToReal = true,
                 };
 
                 _nativeCanvas.RenderFullMap(in renderParams, out FullMapFrameResult frameRes);
@@ -1057,14 +1051,21 @@ namespace SilksongCollectibleMap
                 _hoveredWorldMy = frameRes.HoveredWorldMy;
 
                 // While vanilla MapMarkerMenu is open on top of our real-terrain map:
-                // sync hover state so vanilla's prompt flips between 放置 / 移除, and pause mod teleport/waypoint!
+                // elevate & center placementCursor above real terrain (#24), sync hover state for 放置/移除, and pause mod teleport/waypoint!
                 if (markerMenuActive)
                 {
                     if (GameReflection.InvMapMarkerMenu?.GetValue(_activeInvMgr) is MapMarkerMenu activeMm && activeMm != null)
+                    {
+                        AlignAndElevateVanillaMarkerCursor(activeMm);
                         SyncVanillaMarkerHoverState(activeMm);
+                    }
                     ResetFullMapGestureState();
                     clickedOnMap = false;
                     rightClickedOnMap = false;
+                }
+                else
+                {
+                    RestoreVanillaMarkerCursorState();
                 }
 
                 // Right-click OR Controller R3 (Taunt) / B custom waypoint placement / toggle
@@ -1105,11 +1106,14 @@ namespace SilksongCollectibleMap
             }
             else if (IsCrossFadingOutFullRealToVanilla())
             {
-                // Vanilla Hand-Drawn Map is already visible underneath; smoothly dissolve Real Terrain 1 -> 0 over 0.32s (#18)
+                // Vanilla Hand-Drawn Map is already visible underneath; smoothly dissolve Real Terrain 1 -> 0 with silk wave (#18/#25)
+                float fadeOutElapsed = Time.unscaledTime - _fullLayerFadeOutStartTime;
+                float fadeOutProgress01 = Mathf.Clamp01(fadeOutElapsed / MapOverrideRules.FullLayerCrossFadeDuration);
                 float fadeOutAlpha = MapOverrideRules.EvaluateCrossFadeAlpha(
-                    Time.unscaledTime - _fullLayerFadeOutStartTime,
+                    fadeOutElapsed,
                     MapOverrideRules.FullLayerCrossFadeDuration,
                     fadingIn: false);
+                float fadeOutZoom = _zoom * MapOverrideRules.EvaluateFadeOutZoomScale(1f - fadeOutAlpha);
                 Rect borderRect = GetNativeInventoryBorderRect();
                 var fadeParams = new FullMapRenderParams
                 {
@@ -1123,7 +1127,7 @@ namespace SilksongCollectibleMap
                     Previews = _previews,
                     CamX = _camX,
                     CamY = _camY,
-                    Zoom = _zoom,
+                    Zoom = fadeOutZoom,
                     IconSizePx = _iconSizePx.Value,
                     IsChineseUi = zh,
                     ShowZoneLabels = _showZoneLabels.Value,
@@ -1142,6 +1146,8 @@ namespace SilksongCollectibleMap
                     FadeMultiplier = fadeOutAlpha,
                     Interactive = false,
                     ShowCrossFadeBackdrop = true,
+                    LayerTransitionProgress01 = fadeOutProgress01,
+                    LayerTransitionToReal = false,
                 };
                 _nativeCanvas.RenderFullMap(in fadeParams, out _);
                 _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);
@@ -1181,6 +1187,7 @@ namespace SilksongCollectibleMap
                     WaypointMy = _waypointMy,
                     FadeMultiplier = rem * rem,
                     Interactive = false,
+                    LayerTransitionProgress01 = -1f,
                 };
                 _nativeCanvas.RenderFullMap(in fadeParams, out _);
                 _nativeCanvas.RenderToastAndArrivalFlash(hudCam, _hudPpu, _uiScale, toastMsg, arrivalFlashAlpha, rebuildProg01);

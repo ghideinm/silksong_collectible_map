@@ -9,6 +9,7 @@ namespace SilksongCollectibleMap.Tests
 {
     public sealed class WishAndFishingRulesTests
     {
+        private static readonly string[] ExpectedRockRollerRooms = { "bone_01", "bone_04", "bone_06", "bone_07" };
         [Fact]
         public void AggregateRoomWishSources_GroupsByKindAndKeyAndComputesCentroid()
         {
@@ -87,6 +88,114 @@ namespace SilksongCollectibleMap.Tests
             Assert.Contains("苔藓石窟", subZh);
         }
 
+        [Theory]
+        [InlineData(0, 3, false, false)]
+        [InlineData(2, 3, false, false)]
+        [InlineData(3, 3, false, true)]
+        [InlineData(5, 3, false, true)]
+        [InlineData(0, 0, false, false)]
+        [InlineData(0, 3, true, true)]
+        public void IsQuestSubTargetComplete_EvaluatesCountAndAltTest(
+            int currentCount,
+            int requiredCount,
+            bool altFulfilled,
+            bool expected)
+        {
+            Assert.Equal(expected, WishAndFishingRules.IsQuestSubTargetComplete(currentCount, requiredCount, altFulfilled));
+        }
+
+        [Fact]
+        public void AggregateRoomWishSources_PreservesIndividualTrackedAndConditionalSources()
+        {
+            var cond = new List<ConditionRecord>
+            {
+                new ConditionRecord
+                {
+                    Negate = false,
+                    Groups = new List<List<PdTestRecord>>
+                    {
+                        new List<PdTestRecord> { new PdTestRecord { Field = "bone03_openedTrapdoorForRockRoller", Type = 0, BoolVal = false } },
+                    },
+                },
+            };
+
+            var raw = new List<TerrainCacheBuilder.RawWishSourceData>
+            {
+                new TerrainCacheBuilder.RawWishSourceData
+                {
+                    Kind = "quest_drop",
+                    Key = "Rock Rollers",
+                    X = 22f,
+                    Y = 14f,
+                    Track = new TrackRecord { Kind = "pBool", Scene = "Bone_04", Id = "Rock Roller" },
+                    Conds = cond,
+                },
+                // Exact duplicate tracked entry is deduplicated
+                new TerrainCacheBuilder.RawWishSourceData
+                {
+                    Kind = "quest_drop",
+                    Key = "Rock Rollers",
+                    X = 22f,
+                    Y = 14f,
+                    Track = new TrackRecord { Kind = "pBool", Scene = "Bone_04", Id = "Rock Roller" },
+                    Conds = cond,
+                },
+            };
+
+            var aggregated = WishAndFishingRules.AggregateRoomWishSources(raw, roomWidth: 100, roomHeight: 100);
+            Assert.Single(aggregated);
+            Assert.NotNull(aggregated[0].Track);
+            Assert.Equal("Rock Roller", aggregated[0].Track.Id);
+            Assert.NotNull(aggregated[0].Conds);
+            Assert.Single(aggregated[0].Conds);
+        }
+
+        [Fact]
+        public void StripBossDefeatGateConds_RemovesOnlyDefeatedTrueGate()
+        {
+            var conds = new List<ConditionRecord>
+            {
+                new ConditionRecord
+                {
+                    Negate = false,
+                    Groups = new List<List<PdTestRecord>>
+                    {
+                        new List<PdTestRecord> { new PdTestRecord { Field = "skullKingDefeated", Type = 0, BoolVal = true } },
+                    },
+                },
+                new ConditionRecord
+                {
+                    Negate = false,
+                    Groups = new List<List<PdTestRecord>>
+                    {
+                        new List<PdTestRecord> { new PdTestRecord { Field = "blackThreadWorld", Type = 0, BoolVal = false } },
+                    },
+                },
+            };
+
+            var stripped = TerrainCacheBuilder.StripBossDefeatGateConds(conds, out bool hadGate);
+            Assert.True(hadGate);
+            Assert.NotNull(stripped);
+            Assert.Single(stripped!);
+            Assert.Equal("blackThreadWorld", stripped[0].Groups[0][0].Field);
+
+            // Also handles DeactivatePlayerDataTest negated form: !(defeated == false)
+            var negConds = new List<ConditionRecord>
+            {
+                new ConditionRecord
+                {
+                    Negate = true,
+                    Groups = new List<List<PdTestRecord>>
+                    {
+                        new List<PdTestRecord> { new PdTestRecord { Field = "defeatedBoneFlyerGiantGolemScene", Type = 0, BoolVal = false } },
+                    },
+                },
+            };
+            var negStripped = TerrainCacheBuilder.StripBossDefeatGateConds(negConds, out bool hadNegGate);
+            Assert.True(hadNegGate);
+            Assert.Null(negStripped);
+        }
+
         [LocalGameBenchAuditFact]
         public void LocalInstall_FishingAndWishAudit_ValidLuresNoJunkNoSentinels()
         {
@@ -96,7 +205,7 @@ namespace SilksongCollectibleMap.Tests
             string indexPath = Path.Combine(gameDir!, "BepInEx", "plugins", "SilksongCollectibleMap", "data", "terrain_index.json");
             var index = JsonConvert.DeserializeObject<TerrainIndex>(File.ReadAllText(indexPath));
             Assert.NotNull(index);
-            Assert.True(index!.SchemaVersion >= 15, $"Expected schema >= 15, got {index.SchemaVersion}");
+            Assert.True(index!.SchemaVersion >= 16, $"Expected schema >= 16, got {index.SchemaVersion}");
 
             var allSpots = index.Rooms
                 .Where(r => r.FishingSpots != null)
@@ -138,7 +247,37 @@ namespace SilksongCollectibleMap.Tests
                 .Where(r => r.WishSources != null)
                 .Sum(r => r.WishSources.Count);
             Assert.True(wishRoomCount >= 300, $"Expected >= 300 wish rooms, got {wishRoomCount}");
-            Assert.True(wishSourceCount >= 900, $"Expected >= 900 wish sources, got {wishSourceCount}");
+            Assert.True(wishSourceCount >= 1000, $"Expected >= 1000 wish sources, got {wishSourceCount}");
+
+            // #28 authoritative vanilla MapZone coloring regression checks
+            var byScene = index.Rooms.ToDictionary(r => r.SceneLower, StringComparer.OrdinalIgnoreCase);
+            Assert.Equal("Deep Docks", byScene["bellway_02"].En);
+            Assert.Equal("Deep Docks", byScene["bone_east_01"].En);
+            Assert.Equal("Far Fields", byScene["dock_03b"].En);
+            Assert.Equal("Underworks", byScene["library_11"].En);
+            Assert.Equal("Bilewater", byScene["dust_09"].En);
+            Assert.Equal("Grand Gate", byScene["shellwood_11b"].En);
+
+            // #29 full wish-target extraction regression checks
+            int shellFlowerRooms = index.Rooms.Count(r =>
+                r.WishSources != null && r.WishSources.Any(w => string.Equals(w.Key, "Shell Flower", StringComparison.OrdinalIgnoreCase)));
+            Assert.Equal(6, shellFlowerRooms);
+
+            var rockRollerRooms = index.Rooms
+                .Where(r => r.WishSources != null && r.WishSources.Any(w => string.Equals(w.Key, "Rock Rollers", StringComparison.OrdinalIgnoreCase)))
+                .Select(r => r.SceneLower)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            Assert.Equal(ExpectedRockRollerRooms, rockRollerRooms);
+            Assert.Contains(byScene["bone_04"].WishSources!, w => w.Key == "Rock Rollers" && w.Track != null && w.Conds != null && w.Conds.Count > 0);
+
+            Assert.Contains(byScene["bone_15"].WishSources!, w => string.Equals(w.Key, "Skull King Fragment", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(byScene["bone_east_08"].WishSources!, w => string.Equals(w.Key, "Beastfly Remains", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(index.Rooms, r => r.WishSources != null && r.WishSources.Any(w => string.Equals(w.Key, "Pilgrim Rags", StringComparison.OrdinalIgnoreCase)));
+            Assert.Contains(index.Rooms, r => r.WishSources != null && r.WishSources.Any(w => string.Equals(w.Key, "Crow Feathers", StringComparison.OrdinalIgnoreCase)));
+            Assert.Contains(index.Rooms, r => r.WishSources != null && r.WishSources.Any(w => string.Equals(w.Key, "Fine Pins", StringComparison.OrdinalIgnoreCase)));
+            Assert.Contains(index.Rooms, r => r.WishSources != null && r.WishSources.Any(w => string.Equals(w.Key, "Roach Killing", StringComparison.OrdinalIgnoreCase)));
+            Assert.Contains(index.Rooms, r => r.WishSources != null && r.WishSources.Any(w => string.Equals(w.Key, "Song Pilgrim Cloaks", StringComparison.OrdinalIgnoreCase)));
         }
     }
 }

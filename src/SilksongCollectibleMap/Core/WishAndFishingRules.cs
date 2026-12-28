@@ -11,6 +11,8 @@ namespace SilksongCollectibleMap
         public int Count;
         public float X;
         public float Y;
+        public TrackRecord Track;
+        public List<ConditionRecord> Conds;
     }
 
     internal struct FishingCatchDisplay
@@ -21,11 +23,18 @@ namespace SilksongCollectibleMap
     }
 
     /// <summary>
-    /// Pure helper rules for #20 (Active Wish / Quest target aggregation &amp; labels)
+    /// Pure helper rules for #20/#29 (Active Wish / Quest target aggregation, completion filtering &amp; labels)
     /// and #22 (Fishing spot lure labels &amp; catch-pool hover summaries).
     /// </summary>
     internal static class WishAndFishingRules
     {
+        internal static bool IsQuestSubTargetComplete(int currentCount, int requiredCount, bool altTestFulfilled)
+        {
+            if (altTestFulfilled)
+                return true;
+            return requiredCount > 0 && currentCount >= requiredCount;
+        }
+
         internal static List<AggregatedWishSource> AggregateRoomWishSources(
             IReadOnlyList<TerrainCacheBuilder.RawWishSourceData> rawSources,
             int roomWidth,
@@ -35,8 +44,8 @@ namespace SilksongCollectibleMap
             if (rawSources == null || rawSources.Count == 0)
                 return result;
 
-            var byKey = new Dictionary<(string Kind, string Key), (int Count, double SumX, double SumY)>(
-                new KindKeyComparer());
+            var grouped = new List<(string Kind, string Key, List<ConditionRecord> Conds, int Count, double SumX, double SumY)>();
+            var individual = new List<AggregatedWishSource>();
 
             for (int i = 0; i < rawSources.Count; i++)
             {
@@ -46,32 +55,106 @@ namespace SilksongCollectibleMap
                 if (src.X < -4f || src.X > roomWidth + 4f || src.Y < -4f || src.Y > roomHeight + 4f)
                     continue;
 
-                var k = (src.Kind, src.Key);
-                if (byKey.TryGetValue(k, out var acc))
-                    byKey[k] = (acc.Count + 1, acc.SumX + src.X, acc.SumY + src.Y);
+                // Keep individually persistent-tracked sources (e.g. Rock Rollers Flintbeetles, Shell Flowers) separate
+                // so each target disappears as soon as it is individually killed or picked up.
+                if (src.Track != null)
+                {
+                    bool dup = false;
+                    for (int j = 0; j < individual.Count; j++)
+                    {
+                        var ex = individual[j];
+                        if (!StringComparer.OrdinalIgnoreCase.Equals(ex.Kind, src.Kind)
+                            || !StringComparer.OrdinalIgnoreCase.Equals(ex.Key, src.Key))
+                            continue;
+
+                        if (AreTracksEquivalent(ex.Track, src.Track)
+                            && TerrainCacheBuilder.AreConditionsEquivalent(ex.Conds, src.Conds))
+                        {
+                            dup = true;
+                            break;
+                        }
+                    }
+
+                    if (!dup)
+                    {
+                        individual.Add(new AggregatedWishSource
+                        {
+                            Kind = src.Kind,
+                            Key = src.Key,
+                            Count = 1,
+                            X = src.X,
+                            Y = src.Y,
+                            Track = src.Track,
+                            Conds = (src.Conds != null && src.Conds.Count > 0) ? src.Conds : null,
+                        });
+                    }
+                    continue;
+                }
+
+                // Aggregate respawning/untracked sources sharing the same (Kind, Key, Conds) into a single room centroid + count
+                int matchIdx = -1;
+                for (int g = 0; g < grouped.Count; g++)
+                {
+                    var cur = grouped[g];
+                    if (StringComparer.OrdinalIgnoreCase.Equals(cur.Kind, src.Kind)
+                        && StringComparer.OrdinalIgnoreCase.Equals(cur.Key, src.Key)
+                        && TerrainCacheBuilder.AreConditionsEquivalent(cur.Conds, src.Conds))
+                    {
+                        matchIdx = g;
+                        break;
+                    }
+                }
+
+                if (matchIdx >= 0)
+                {
+                    var acc = grouped[matchIdx];
+                    grouped[matchIdx] = (acc.Kind, acc.Key, acc.Conds, acc.Count + 1, acc.SumX + src.X, acc.SumY + src.Y);
+                }
                 else
-                    byKey[k] = (1, src.X, src.Y);
+                {
+                    var srcConds = (src.Conds != null && src.Conds.Count > 0) ? src.Conds : null;
+                    grouped.Add((src.Kind, src.Key, srcConds, 1, src.X, src.Y));
+                }
             }
 
-            foreach (var kv in byKey)
+            for (int g = 0; g < grouped.Count; g++)
             {
-                int cnt = kv.Value.Count;
+                var acc = grouped[g];
                 result.Add(new AggregatedWishSource
                 {
-                    Kind = kv.Key.Kind,
-                    Key = kv.Key.Key,
-                    Count = cnt,
-                    X = (float)(kv.Value.SumX / cnt),
-                    Y = (float)(kv.Value.SumY / cnt),
+                    Kind = acc.Kind,
+                    Key = acc.Key,
+                    Count = acc.Count,
+                    X = (float)(acc.SumX / acc.Count),
+                    Y = (float)(acc.SumY / acc.Count),
+                    Conds = acc.Conds,
                 });
             }
+
+            for (int i = 0; i < individual.Count; i++)
+                result.Add(individual[i]);
 
             result.Sort((a, b) =>
             {
                 int c = StringComparer.OrdinalIgnoreCase.Compare(a.Kind, b.Kind);
-                return c != 0 ? c : StringComparer.OrdinalIgnoreCase.Compare(a.Key, b.Key);
+                if (c != 0) return c;
+                c = StringComparer.OrdinalIgnoreCase.Compare(a.Key, b.Key);
+                if (c != 0) return c;
+                c = a.X.CompareTo(b.X);
+                return c != 0 ? c : a.Y.CompareTo(b.Y);
             });
             return result;
+        }
+
+        private static bool AreTracksEquivalent(TrackRecord a, TrackRecord b)
+        {
+            if (a == null && b == null) return true;
+            if (a == null || b == null) return false;
+            return StringComparer.OrdinalIgnoreCase.Equals(a.Kind ?? "", b.Kind ?? "")
+                && StringComparer.OrdinalIgnoreCase.Equals(a.Scene ?? "", b.Scene ?? "")
+                && StringComparer.OrdinalIgnoreCase.Equals(a.Id ?? "", b.Id ?? "")
+                && StringComparer.OrdinalIgnoreCase.Equals(a.Field ?? "", b.Field ?? "")
+                && StringComparer.OrdinalIgnoreCase.Equals(a.ItemName ?? "", b.ItemName ?? "");
         }
 
         internal static string FormatLureLabel(int lureType, bool isChinese)
@@ -142,17 +225,6 @@ namespace SilksongCollectibleMap
             if (!string.IsNullOrEmpty(questTitle))
                 return $"{prefix}: {questTitle}";
             return !string.IsNullOrEmpty(roomLabel) ? $"{prefix} · {roomLabel}" : prefix;
-        }
-
-        private sealed class KindKeyComparer : IEqualityComparer<(string Kind, string Key)>
-        {
-            public bool Equals((string Kind, string Key) x, (string Kind, string Key) y) =>
-                StringComparer.OrdinalIgnoreCase.Equals(x.Kind, y.Kind)
-                && StringComparer.OrdinalIgnoreCase.Equals(x.Key, y.Key);
-
-            public int GetHashCode((string Kind, string Key) obj) =>
-                (StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Kind ?? "") * 397)
-                ^ StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Key ?? "");
         }
     }
 }
