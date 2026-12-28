@@ -218,3 +218,23 @@
   - **前置**：存档含已接取未完成祈愿（如 `Rock Rollers` / `Pilgrim Rags`），全图透视并已探索含钓鱼区域的房间（如 `Bay_*`），`ShowActiveWishTargets`（需求又称 `ShowWishTargets`）`=true`、`ShowFishingSpots=true`。
   - **步骤**：`record_start` → 大地图悬停祈愿目标/掉落高亮图标截按房聚合计数与副标题（`mtc38_01_wish_hover.png`）→ 平移悬停 `Bay_*` 可钓鱼区域截钓点标题、所需鱼饵与鱼种清单（`mtc38_02_fishing_hover.png`）→ 按 `F1` 展开配置栏依次关闭/重开 `ShowActiveWishTargets`（需求又称 `ShowWishTargets`）与 `ShowFishingSpots`（`mtc38_03_f1_toggled.png`）→ `record_stop`。
   - **PASS 标准**：祈愿点仅显示已接取且未完成祈愿，同房按 `(Kind, Key)` 聚合并在数量 `>1` 时显示 `×{Count}`；钓点悬停卡片完整显示「可钓鱼区域 / Fishing Spot」、对应鱼饵等级（任意/基础/熔岩/生命血鱼饵）与最多 4 项渔获名称（含已收集 `✓` 标记与超出 `+{N}种`）；F1 切换开关无需重开地图即时生效显隐。
+
+---
+
+## 六、`v2.4.1` 增量 E2E 专项用例（`#23`–`#29`：`MTC-39` ~ `MTC-42`）
+
+- **`MTC-39`（P0）Schema v16 冷启动重建：原版 `MapZone` 权威分区着色（`#28`）+ 祈愿全链路数据源（`#29`）**
+  - **前置**：清理旧 `terrain_index.json`，部署 `v2.4.1` Release DLL，冷启动触发 Schema v16 后台重建。
+  - **PASS 标准**：反射健康检查 `123/123` 全绿零缺失；`schemaVersion == 16`；跨区边缘房（`Bellway_02`=`Deep Docks`、`Bone_East_01`=`Deep Docks`、`Dock_03b`=`Far Fields`、`Library_11`=`Underworks`、`Dust_09`=`Bilewater`、`Shellwood_11b`=`Grand Gate`）归属与底图色块正确；`WishSources` 动态包含 `Shell Flower`（6 房）、`Rock Rollers`（4 房含 `Track` 与互斥 `Conds`）、`Skull King Fragment`（`Bone_15`）、`Beastfly Remains`（`Bone_East_08`）、`Pilgrim Rags`、`Crow Feathers`、`Fine Pins`、`Roach Killing`、`Song Pilgrim Cloaks`。
+- **`MTC-40`（P0）手柄双摇杆捏合/拉扯切换（`#27`）+ 原版右摇杆上推零冲突 + `0.42s` 丝绸光波转场（`#25` Tier A）**
+  - **前置**：启用 `uinput` Xbox 360 手柄。
+  - **步骤**：`record_start` → 真实地形大地图内双摇杆向内捏合 `0.40s`（`lx=+1, rx=-1`）触发丝绸光波收缩淡出至原版手绘 → 在原版手绘大地图持续上推单右摇杆 `0.90s`（确认纯原生快速平移、**绝不误切**）→ 双摇杆向外拉扯 `0.40s`（`lx=-1, rx=+1`）触发银白丝绸光波扩散平滑淡入真实地形 → `record_stop`。
+  - **PASS 标准**：单推右摇杆上移 0 误切；双摇杆捏合/拉扯均稳定触发 `0.42s` SmoothStep + 银白丝绸光波转场且不反弹。
+- **`MTC-41`（P0）角落小地图回血/冲刺/技能/坐长椅零闪烁与原版 HUD 同步（`#26`）**
+  - **前置**：Hornet 拥有满灵丝与可受击/回血状态，开启角落小地图（`F9`）。
+  - **步骤**：`record_start` → 触发回血（Bind）、冲刺、跳劈、坐长椅，随后按 `Esc` 暂停与打开背包验证自动隐藏 → `record_stop`。
+  - **PASS 标准**：Bind 回血全程及移动/技能/长椅期间小地图保持常驻（0 帧闪烁消失）；暂停、背包、地图与 HUD 隐藏态立即隐藏。
+- **`MTC-42`（P0）原版 5 色图钉模式专项：游标置顶 0px 对齐落点（`#24`）+ 临时隐藏其他所有图标（`#23`）**
+  - **前置**：存档拥有 5 色图钉（`hasMarker_a..e=true`），房间附近可见收集物/长椅/未探索出口。
+  - **步骤**：`record_start` → 真实地形大地图打开前截全图标基线 → 空地按 `Z`/手柄 `A` 打开 5 色 `MapMarkerMenu`（验证所有非自插图钉图标、出口菱形与边缘箭头即时隐藏，且原版白菱形游标清晰浮在真实地形最上层正中心）→ 按 `Z`/`A` 落钉验证图钉精准落在白菱形几何正中心（0px 偏移）→ 按 `B`/`Esc` 退出图钉菜单验证所有收集物/长椅/出口图标自动恢复 → `record_stop`。
+  - **PASS 标准**：图钉模式内白菱形游标零遮挡且落点中心无偏移；其他图标临时隐藏并在退出后完整恢复。

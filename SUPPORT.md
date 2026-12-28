@@ -29,7 +29,7 @@ Hollow Knight Silksong/
 正常启动后，日志中应依次看到以下三条关键信息：
 
 ```text
-[SilksongCollectibleMap] Reflection health check OK (116/116 bindings verified).
+[SilksongCollectibleMap] Reflection health check OK (123/123 bindings verified).
 [真实地形地图] 底包加载成功: ...
 [SilksongCollectibleMap v...] Awake 完成 (...); UI 将在 Start() 延迟初始化。Press F9 for minimap, F1 for config.
 ```
@@ -52,7 +52,7 @@ Hollow Knight Silksong/
 
 为了能最快复现并修复问题，提交 [Bug Report](https://github.com/ghideinm/silksong_collectible_map/issues/new?template=bug_report.yml) 时请尽量提供：
 
-1. **Mod 版本号**（如 `2.4.0`）与 **游戏版本 / 平台**（Windows / Linux Proton / Linux 原生 / Steam Deck）
+1. **Mod 版本号**（如 `2.4.1`）与 **游戏版本 / 平台**（Windows / Linux Proton / Linux 原生 / Steam Deck）
 2. **复现步骤**（具体操作、所在房间名、键鼠还是手柄）
 3. **`BepInEx/LogOutput.log` 中相关日志片段**（重点包含 `SilksongCollectibleMap`、`Warning`、`Error`、`Exception` 行）
 4. 若为画面/图标错位问题，附上一张游戏内截图会极大加快排查速度。
