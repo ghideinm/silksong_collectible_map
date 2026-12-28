@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-28
+
+### Added
+- **Clean Marker-Only View While Placing Custom Pins (#23)**: Opening the native 5-color `MapMarkerMenu` on the Real-Terrain Full Map now temporarily hides all other map pins (collectibles, benches, landmarks, quests, wish targets, fishing spots), unexplored exits, trails, edge arrows, waypoints, and death cocoon so previously placed custom pins stand out immediately, restoring everything automatically on exit.
+- **Silk-Mist Radial Wave Layer Transition (#25)**: Upgraded Full Map layer switching (`Real Terrain ↔ Vanilla Hand-Drawn`) to a `0.42s` SmoothStep cross-fade with subtle depth zoom (`0.91 → 1.00` fade-in, `1.00 → 0.94` fade-out) and an expanding/contracting silver-white silk wave ring + soft mist veil on `_overlayCanvas` (zero custom shaders).
+
+### Fixed
+- **Controller Dual-Stick Pinch/Spread Switching (#27)**: Removed single right-stick zoom-in switching on the Vanilla Full Map (which conflicted with vanilla right-stick fast panning) and replaced controller layer switching with symmetric horizontal dual-stick gestures (`L← + R→` spread to Real Terrain, `L→ + R←` pinch to Vanilla Hand-Drawn; `0.55` independent deadzone, `1.15` horizontal dominance, `0.35s` hold, release latch). Keyboard/mouse wheel and `+/-` switching remain unchanged.
+- **Minimap Flicker Permanently Eliminated via Blacklist + Native HUD Sync (#26)**: Replaced the `controlReqlinquished` 21-ability movement whitelist and debounce with an explicit non-gameplay blacklist plus native HUD/cinematic visibility sync (`GameCameras.IsHudVisible`, `GameCameras.IsInCinematic`, `HudCanvas.IsVisible`, `HudGlobalHide.IsHidden`; `123/123` verified reflection bindings), eliminating flicker during Bind healing, Silk Skills, and all other gameplay actions while cleanly hiding during cutscenes, menus, and deaths.
+- **Marker-Mode Diamond Reticle Z-Order & Center Alignment (#24)**: Elevated `MapMarkerMenu.placementCursor` renderers (`Inventory`, `sortingOrder = 120`) above `_fullCanvas` and aligned its geometric bounds center directly to the viewport placement center (0px offset), cleanly restoring original sorting and local position on exit.
+- **Authoritative Vanilla `MapZone` Room Coloring (#28, Schema v16)**: Reads room-to-zone assignments directly from `maps_assets_all.bundle` (`964` `GameMapScene` entries, with dedicated `Blasted_Steps`, `Coral_Caves`, `Grand Gate`, and adjacent indoor-room inheritance) before falling back to scene-name prefixes, eliminating cross-zone miscoloring on `Bellway_*`, `Bone_East_*`, `Dock_03b`, `Library_11/12`, `Dust_09`, and more.
+- **Wish Target Completion Filtering & Full Drop/Corpse/Sub-Scene Extraction (#29, Schema v16)**: Automatically hides wishes when `FullQuestBase.CanComplete == true` or when individual sub-targets meet their required count / `AltTest.IsFulfilled`, filters conditional/tracked sources in real time, deduplicates same-room Boss drops (`Bone_15` `Skull King Fragment`), and adds extraction for `enemycorpses*.bundle` corpse drops (`Pilgrim Rags`, `Song Pilgrim Cloaks`, `Roach Killing`, `Fine Pins`, `Broodmother`, `Giant Gull`), `HealthManager` drops (`Crow Feathers`), `PersistentEnemyItemDrop` quest drops (`Rock Rollers` 3/3 with mutual-exclusion conditions), PlayMakerFSM `CollectableItemCollect` (`Shell Flowers` 6/6), and quest-gated additive sub-scenes (`Beastfly Hunt`). **Note:** First launch after updating automatically triggers a one-time background terrain pack rebuild to Schema v16 (`538/538` unit tests passing locally).
+
 ## [2.4.0] - 2026-12-26
 
 ### Added
