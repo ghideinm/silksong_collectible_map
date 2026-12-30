@@ -1,6 +1,6 @@
 # Contributing to Silksong Collectible Map
 
-Thank you for your interest in contributing!
+Thank you for your interest in contributing! For an overview of the repository layout, module boundaries, data flow, and interaction design principles, see [docs/architecture.en.md](docs/architecture.en.md) ([简体中文](docs/architecture.md)).
 
 ## Prerequisites
 
