@@ -18,19 +18,26 @@ namespace SilksongCollectibleMap
         internal const byte TierUnvisitedRoom = 1;
         internal const byte TierBright = 2;
 
-        public static void EncodeRoomOwnerRle(Stream output, int width, int height, ushort[] owners)
+        private static int ValidateRoomOwnerEncodeArgs(Stream output, int width, int height, ushort[] owners)
         {
             if (output == null) throw new ArgumentNullException(nameof(output));
             if (owners == null) throw new ArgumentNullException(nameof(owners));
-            if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width), "Dimensions must be positive.");
-            if (owners.Length != width * height) throw new ArgumentException("Owner buffer length does not match width * height.", nameof(owners));
+            if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width), "Dimensions must be positive.");
+            if (height <= 0) throw new ArgumentOutOfRangeException(nameof(height), "Dimensions must be positive.");
+            int total = checked(width * height);
+            if (owners.Length != total) throw new ArgumentException("Owner buffer length does not match width * height.", nameof(owners));
+            return total;
+        }
+
+        public static void EncodeRoomOwnerRle(Stream output, int width, int height, ushort[] owners)
+        {
+            int total = ValidateRoomOwnerEncodeArgs(output, width, height, owners);
 
             using (var bw = new BinaryWriter(output, System.Text.Encoding.UTF8, leaveOpen: true))
             {
                 bw.Write((uint)width);
                 bw.Write((uint)height);
 
-                int total = owners.Length;
                 int i = 0;
                 while (i < total)
                 {
@@ -47,27 +54,86 @@ namespace SilksongCollectibleMap
             }
         }
 
+        /// <summary>
+        /// Encodes a top-down room-owner grid (<c>row = 0</c> at top, <c>row = height - 1</c> at bottom)
+        /// directly into Unity bottom-to-top RLE order (<c>row = height - 1</c> down to <c>0</c>)
+        /// without allocating an intermediate flipped buffer.
+        /// </summary>
+        public static void EncodeRoomOwnerRleBottomToTop(Stream output, int width, int height, ushort[] owners)
+        {
+            ValidateRoomOwnerEncodeArgs(output, width, height, owners);
+
+            using (var bw = new BinaryWriter(output, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                bw.Write((uint)width);
+                bw.Write((uint)height);
+
+                ushort curVal = owners[(height - 1) * width];
+                int runLen = 0;
+                for (int row = height - 1; row >= 0; row--)
+                {
+                    int rowOff = row * width;
+                    for (int col = 0; col < width; col++)
+                    {
+                        ushort v = owners[rowOff + col];
+                        if (v == curVal && runLen < ushort.MaxValue)
+                        {
+                            runLen++;
+                        }
+                        else
+                        {
+                            bw.Write((ushort)runLen);
+                            bw.Write(curVal);
+                            curVal = v;
+                            runLen = 1;
+                        }
+                    }
+                }
+                if (runLen > 0)
+                {
+                    bw.Write((ushort)runLen);
+                    bw.Write(curVal);
+                }
+            }
+        }
+
         public static ushort[]? DecodeRoomOwnerRle(Stream input, int expectedWidth, int expectedHeight, out int actualWidth, out int actualHeight)
         {
             if (input == null) throw new ArgumentNullException(nameof(input));
+            if (expectedWidth <= 0) throw new ArgumentOutOfRangeException(nameof(expectedWidth), "Expected dimensions must be positive.");
+            if (expectedHeight <= 0) throw new ArgumentOutOfRangeException(nameof(expectedHeight), "Expected dimensions must be positive.");
+
+            actualWidth = 0;
+            actualHeight = 0;
+            if (input.Length - input.Position < 8)
+            {
+                return null;
+            }
 
             using (var br = new BinaryReader(input, System.Text.Encoding.UTF8, leaveOpen: true))
             {
-                actualWidth = (int)br.ReadUInt32();
-                actualHeight = (int)br.ReadUInt32();
-                if (actualWidth != expectedWidth || actualHeight != expectedHeight)
+                uint rawWidth = br.ReadUInt32();
+                uint rawHeight = br.ReadUInt32();
+                actualWidth = rawWidth <= int.MaxValue ? (int)rawWidth : -1;
+                actualHeight = rawHeight <= int.MaxValue ? (int)rawHeight : -1;
+                if (rawWidth != (uint)expectedWidth || rawHeight != (uint)expectedHeight)
                 {
                     return null;
                 }
 
-                int total = expectedWidth * expectedHeight;
+                int total = checked(expectedWidth * expectedHeight);
                 var owners = new ushort[total];
                 int pos = 0;
-                while (pos < total && input.Position < input.Length)
+                while (pos < total && input.Length - input.Position >= 4)
                 {
                     int cnt = br.ReadUInt16();
                     ushort val = br.ReadUInt16();
-                    int end = Math.Min(total, pos + cnt);
+                    if (cnt == 0)
+                    {
+                        continue;
+                    }
+                    int run = Math.Min(total - pos, cnt);
+                    int end = pos + run;
                     for (int i = pos; i < end; i++)
                     {
                         owners[i] = val;
