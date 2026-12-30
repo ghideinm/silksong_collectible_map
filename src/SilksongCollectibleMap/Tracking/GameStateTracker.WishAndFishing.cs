@@ -279,9 +279,10 @@ namespace SilksongCollectibleMap
                                         altFulfilled = true;
                                 }
                             }
-                            catch
+                            catch (Exception ex)
                             {
                                 // Ignore AltTest inspection failure
+                                LogProbeOnce("检查祈愿子目标 AltTest", ex, questAssetName);
                             }
                         }
 
@@ -363,9 +364,10 @@ namespace SilksongCollectibleMap
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // Best-effort runtime wish inspection; never disrupt map refresh
+                LogProbeOnce("采集活跃祈愿目标", ex);
             }
         }
 
@@ -434,9 +436,10 @@ namespace SilksongCollectibleMap
                                 {
                                     caught = item.CollectedAmount > 0;
                                 }
-                                catch
+                                catch (Exception ex)
                                 {
                                     // Ignore if item does not expose CollectedAmount
+                                    LogProbeOnce("读取钓点物品收集数量", ex, ce.ItemName);
                                 }
                             }
                             if (isTrackable)

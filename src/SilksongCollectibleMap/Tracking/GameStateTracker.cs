@@ -17,6 +17,7 @@ namespace SilksongCollectibleMap
     {
         private readonly TerrainAssetStore _assets;
         private readonly ManualLogSource _log;
+        private readonly HashSet<string> _loggedProbeErrSigs = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<Texture2D> _ownedTextures = new List<Texture2D>();
         private readonly List<Sprite> _ownedSprites = new List<Sprite>();
 
@@ -159,6 +160,19 @@ namespace SilksongCollectibleMap
             _log?.LogDebug($"[真实地形地图] {context} 跳过: {ex.GetType().Name}: {ex.Message}");
         }
 
+        private void LogProbeOnce(string context, Exception ex, string detail = null)
+        {
+            if (_log == null)
+                return;
+
+            string sig = $"{context}|{SpriteAssignGuard.FormatExceptionSignature(ex, context)}";
+            if (SpriteAssignGuard.ShouldLogSignature(_loggedProbeErrSigs, sig))
+            {
+                string suffix = string.IsNullOrEmpty(detail) ? "" : $" [{detail}]";
+                _log.LogWarning($"[真实地形地图] {context}{suffix} 异常（已回退，同类异常仅记录一次）: {ex}");
+            }
+        }
+
 
         public void Refresh(
             GameMap gameMap,
@@ -231,9 +245,10 @@ namespace SilksongCollectibleMap
                     {
                         hasMap = gameMap.HasMapForScene(r.RawScene, out _);
                     }
-                    catch
+                    catch (Exception ex)
                     {
                         hasMap = false;
+                        LogProbeOnce("查询区域地图持有状态 HasMapForScene", ex, r.RawScene);
                     }
                 }
 
