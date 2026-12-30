@@ -1,3 +1,5 @@
+using System;
+using System.Reflection;
 using Xunit;
 
 namespace SilksongCollectibleMap.Tests
@@ -59,6 +61,55 @@ namespace SilksongCollectibleMap.Tests
             Assert.Equal("Tut_01", MapLocale.RoomDisplayName(true, rawOnlyRoom, false));
             Assert.Equal("Tut_01 · Tut_01", MapLocale.RoomDisplayName(false, rawOnlyRoom, true));
             Assert.Equal("", MapLocale.RoomDisplayName(false, null, false));
+        }
+
+        private sealed class FakeConfigManager
+        {
+            public bool DisplayingWindow { get; set; }
+        }
+
+        private sealed class ThrowingConfigManager
+        {
+            private readonly string _reason = "boom";
+
+            public bool DisplayingWindow => throw new InvalidOperationException(_reason);
+        }
+
+        [Fact]
+        public void ConfigManagerDisplayingWindowReader_TracksLiveToggleAndHandlesFailures()
+        {
+            var fake = new FakeConfigManager { DisplayingWindow = false };
+            PropertyInfo prop = typeof(FakeConfigManager).GetProperty(nameof(FakeConfigManager.DisplayingWindow))!;
+            Func<bool>? getter = MapLocale.CreateDisplayingWindowGetter(fake, prop);
+
+            Assert.NotNull(getter);
+            Assert.False(MapLocale.ReadDisplayingWindow(fake, prop, getter));
+
+            fake.DisplayingWindow = true;
+            Assert.True(MapLocale.ReadDisplayingWindow(fake, prop, getter));
+            // Also verify reflection fallback path when cached delegate is null
+            Assert.True(MapLocale.ReadDisplayingWindow(fake, prop, null));
+
+            fake.DisplayingWindow = false;
+            Assert.False(MapLocale.ReadDisplayingWindow(fake, prop, getter));
+
+            // Null & throwing instances fail closed (false) without throwing
+            Assert.False(MapLocale.ReadDisplayingWindow(null, prop, getter));
+            var throwing = new ThrowingConfigManager();
+            PropertyInfo throwProp = typeof(ThrowingConfigManager).GetProperty(nameof(ThrowingConfigManager.DisplayingWindow))!;
+            Func<bool>? throwGetter = MapLocale.CreateDisplayingWindowGetter(throwing, throwProp);
+            Assert.False(MapLocale.ReadDisplayingWindow(throwing, throwProp, throwGetter));
+            Assert.False(MapLocale.ReadDisplayingWindow(throwing, throwProp, null));
+        }
+
+        [Fact]
+        public void ShouldAttemptConfigManagerSearch_HonorsInstanceCooldownAndAttemptCap()
+        {
+            Assert.False(MapLocale.ShouldAttemptConfigManagerSearch(hasInstance: true, attempts: 0, now: 0f, nextRetryTime: 0f));
+            Assert.True(MapLocale.ShouldAttemptConfigManagerSearch(hasInstance: false, attempts: 0, now: 0f, nextRetryTime: 0f));
+            Assert.False(MapLocale.ShouldAttemptConfigManagerSearch(hasInstance: false, attempts: 1, now: 1.0f, nextRetryTime: 2.0f));
+            Assert.True(MapLocale.ShouldAttemptConfigManagerSearch(hasInstance: false, attempts: 1, now: 2.0f, nextRetryTime: 2.0f));
+            Assert.False(MapLocale.ShouldAttemptConfigManagerSearch(hasInstance: false, attempts: 5, now: 99f, nextRetryTime: 2.0f));
         }
     }
 }

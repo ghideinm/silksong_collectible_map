@@ -134,6 +134,30 @@ namespace SilksongCollectibleMap
                 var setVisible = typeof(Cursor).GetProperty(nameof(Cursor.visible), BindingFlags.Static | BindingFlags.Public)?.GetSetMethod();
                 if (setVisible != null)
                     _harmony.Patch(setVisible, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_CursorSetVisible)));
+
+                // Isolate vanilla map/inventory/marker UI input while BepInEx ConfigurationManager (F1) is open
+                // so typing in F1 search/fields (e.g. 'a' -> Cancel/ZoomOut, 'q'/'e' -> Pane switch, 'm'/'i'/'Esc') never leaks underneath
+                var blockWhenF1Prefix = new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockWhenF1Open));
+                if (GameReflection.PaneInputUpdate != null)
+                    _harmony.Patch(GameReflection.PaneInputUpdate, prefix: blockWhenF1Prefix);
+                if (GameReflection.MapMarkerMenuUpdate != null)
+                    _harmony.Patch(GameReflection.MapMarkerMenuUpdate, prefix: blockWhenF1Prefix);
+                if (GameReflection.PlatformGetMenuAction != null)
+                    _harmony.Patch(GameReflection.PlatformGetMenuAction, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockMenuActionWhenF1Open)));
+                if (GameReflection.InputHandlerGetSticksInput != null)
+                    _harmony.Patch(GameReflection.InputHandlerGetSticksInput, prefix: new HarmonyMethod(typeof(CollectibleMapPlugin), nameof(Prefix_BlockSticksInputWhenF1Open)));
+                if (GameReflection.ListenForInventoryShortcutOnUpdate != null)
+                    _harmony.Patch(GameReflection.ListenForInventoryShortcutOnUpdate, prefix: blockWhenF1Prefix);
+                if (GameReflection.ListenForInventoryOnUpdate != null)
+                    _harmony.Patch(GameReflection.ListenForInventoryOnUpdate, prefix: blockWhenF1Prefix);
+                if (GameReflection.ListenForPaneLeftOnUpdate != null)
+                    _harmony.Patch(GameReflection.ListenForPaneLeftOnUpdate, prefix: blockWhenF1Prefix);
+                if (GameReflection.ListenForPaneRightOnUpdate != null)
+                    _harmony.Patch(GameReflection.ListenForPaneRightOnUpdate, prefix: blockWhenF1Prefix);
+                if (GameReflection.ListenForQuickMapOnUpdate != null)
+                    _harmony.Patch(GameReflection.ListenForQuickMapOnUpdate, prefix: blockWhenF1Prefix);
+                if (GameReflection.ListenForQuickMapV2OnUpdate != null)
+                    _harmony.Patch(GameReflection.ListenForQuickMapV2OnUpdate, prefix: blockWhenF1Prefix);
             }
             catch (Exception ex)
             {
@@ -179,9 +203,35 @@ namespace SilksongCollectibleMap
             return true;
         }
 
+        private static bool IsF1ConfigOpen() =>
+            Instance != null && MapLocale.IsConfigManagerOpen();
+
+        private static bool Prefix_BlockWhenF1Open() => !IsF1ConfigOpen();
+
+        private static bool Prefix_BlockMenuActionWhenF1Open(ref Platform.MenuActions __result)
+        {
+            if (IsF1ConfigOpen())
+            {
+                __result = Platform.MenuActions.None;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool Prefix_BlockSticksInputWhenF1Open(ref bool isRightStick, ref Vector2 __result)
+        {
+            if (IsF1ConfigOpen())
+            {
+                isRightStick = false;
+                __result = Vector2.zero;
+                return false;
+            }
+            return true;
+        }
+
         private static bool Prefix_BlockInvMapNav(ref bool __result)
         {
-            if (Instance != null && Instance.IsShowingFullRealMap())
+            if (Instance != null && (Instance.IsShowingFullRealMap() || IsF1ConfigOpen()))
             {
                 __result = true;
                 return false;
@@ -191,6 +241,11 @@ namespace SilksongCollectibleMap
 
         private static bool Prefix_BlockInvMapSubmit(InventoryItemManager __instance, ref bool __result)
         {
+            if (IsF1ConfigOpen())
+            {
+                __result = true;
+                return false;
+            }
             if (Instance != null
                 && __instance is InventoryMapManager
                 && Instance.IsShowingFullRealMap()
@@ -207,7 +262,7 @@ namespace SilksongCollectibleMap
 
         private static bool Prefix_BlockInvMapButton(InventoryItemManager __instance, ref bool __result)
         {
-            if (Instance != null && __instance is InventoryMapManager && Instance.IsShowingFullRealMap())
+            if (IsF1ConfigOpen() || (Instance != null && __instance is InventoryMapManager && Instance.IsShowingFullRealMap()))
             {
                 __result = true;
                 return false;
@@ -233,6 +288,8 @@ namespace SilksongCollectibleMap
 
         private static bool Prefix_MapMarkerMenuOpen(MapMarkerMenu __instance)
         {
+            if (IsF1ConfigOpen())
+                return false;
             if (Instance != null && Instance.IsShowingFullRealMap())
             {
                 if (Instance._allowVanillaMarkerMenuOpenBypass)
@@ -248,7 +305,7 @@ namespace SilksongCollectibleMap
 
         private static void Postfix_MapMarkerMenuOpen(MapMarkerMenu __instance)
         {
-            if (Instance == null || !Instance.IsShowingFullRealMap() || __instance == null) return;
+            if (IsF1ConfigOpen() || Instance == null || !Instance.IsShowingFullRealMap() || !Instance.IsVanillaMarkerMenuActive() || __instance == null) return;
             // Elevate vanilla's white diamond placementCursor above _fullCanvas and center it on _fullViewport (#24)
             Instance._usingMouseCursor = false;
             Instance.AlignAndElevateVanillaMarkerCursor(__instance);
@@ -342,9 +399,9 @@ namespace SilksongCollectibleMap
 
         private static bool Prefix_MapMarkerMenuPanMap(ref bool __result)
         {
-            if (Instance != null && Instance.IsShowingFullRealMap())
+            if (IsF1ConfigOpen() || (Instance != null && Instance.IsShowingFullRealMap()))
             {
-                // Let our real-terrain camera handle smooth panning while keeping vanilla's diamond reticle centered
+                // Pause panning while F1 is open, or let our real-terrain camera handle smooth panning while keeping vanilla's diamond reticle centered
                 __result = false;
                 return false;
             }
@@ -353,6 +410,8 @@ namespace SilksongCollectibleMap
 
         private static bool Prefix_MapMarkerMenuPlaceMarker(MapMarkerMenu __instance)
         {
+            if (IsF1ConfigOpen())
+                return false;
             if (Instance != null && Instance.IsShowingFullRealMap())
             {
                 Instance.HandleVanillaMarkerPlaceOrRemove(__instance, forceRemove: false);
@@ -363,6 +422,8 @@ namespace SilksongCollectibleMap
 
         private static bool Prefix_MapMarkerMenuRemoveMarker(MapMarkerMenu __instance)
         {
+            if (IsF1ConfigOpen())
+                return false;
             if (Instance != null && Instance.IsShowingFullRealMap())
             {
                 Instance.HandleVanillaMarkerPlaceOrRemove(__instance, forceRemove: true);
@@ -465,9 +526,16 @@ namespace SilksongCollectibleMap
             if (Instance != null) Instance._anyInventoryOpen = false;
         }
 
-        private static void Prefix_PrepareQuickMap(GameMap __instance)
+        private static bool Prefix_PrepareQuickMap(GameMap __instance, ref string displayName, ref bool __result)
         {
+            if (IsF1ConfigOpen())
+            {
+                displayName = null;
+                __result = false;
+                return false;
+            }
             Instance?.OnBeforeQuickMapOpen(__instance);
+            return true;
         }
 
         private static void Postfix_TryOpenQuickMap(GameMap __instance, bool __result)

@@ -987,6 +987,11 @@ namespace SilksongCollectibleMap
                 if (f1Open || markerMenuActive)
                 {
                     _dragging = false;
+                    if (f1Open)
+                    {
+                        _mouseInit = false;
+                        ResetFullMapGestureState();
+                    }
                     cursorLocalGui = new Vector2(-9999f, -9999f);
                 }
                 else
