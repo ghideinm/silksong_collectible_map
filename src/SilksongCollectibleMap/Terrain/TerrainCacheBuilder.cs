@@ -460,6 +460,11 @@ namespace SilksongCollectibleMap
                 {
                     if (!zoneToIdx.ContainsKey(zr.Zid))
                     {
+                        if (zoneList.Count >= byte.MaxValue)
+                        {
+                            throw new InvalidOperationException(
+                                $"Zone LUT capacity exceeded: cannot register '{zr.Zid}' beyond {byte.MaxValue} unique zones.");
+                        }
                         zoneList.Add(zr);
                         zoneToIdx[zr.Zid] = (byte)zoneList.Count;
                         zidInfo[zr.Zid] = zr;
@@ -490,7 +495,7 @@ namespace SilksongCollectibleMap
                 int tileRows = Math.Max(1, (TH * scale + MaxTilePixelSize - 1) / MaxTilePixelSize);
                 int totalTiles = tileCols * tileRows;
                 var tileRecords = new List<TerrainTileRecord>(totalTiles);
-                var tileSwapList = new List<(string tmpPath, string finalPath)>(totalTiles);
+                var tileSwapList = new List<(string TmpPath, string FinalPath)>(totalTiles);
 
                 int tileIdx = 0;
                 int skippedEmptyTiles = 0;
@@ -615,38 +620,10 @@ namespace SilksongCollectibleMap
                 }
                 prevOwner = null;
 
-                // Write bottom-to-top RLE
+                // Write bottom-to-top RLE (Unity texture row order) via shared FogMaskCodec
                 using (var fs = File.Create(tmpRle))
-                using (var bw = new BinaryWriter(fs))
                 {
-                    bw.Write((uint)TW);
-                    bw.Write((uint)TH);
-                    ushort curVal = owner[(TH - 1) * TW];
-                    int runLen = 0;
-                    for (int row = TH - 1; row >= 0; row--)
-                    {
-                        int rowOff = row * TW;
-                        for (int col = 0; col < TW; col++)
-                        {
-                            ushort v = owner[rowOff + col];
-                            if (v == curVal && runLen < 65535)
-                            {
-                                runLen++;
-                            }
-                            else
-                            {
-                                bw.Write((ushort)runLen);
-                                bw.Write(curVal);
-                                curVal = v;
-                                runLen = 1;
-                            }
-                        }
-                    }
-                    if (runLen > 0)
-                    {
-                        bw.Write((ushort)runLen);
-                        bw.Write(curVal);
-                    }
+                    FogMaskCodec.EncodeRoomOwnerRleBottomToTop(fs, TW, TH, owner);
                 }
                 owner = null;
 
@@ -970,11 +947,12 @@ namespace SilksongCollectibleMap
                 string jsonText = JsonConvert.SerializeObject(indexObj, Formatting.None);
                 File.WriteAllText(tmpIdx, jsonText);
 
-                // Atomic swap into final data directory (tiles + RLE first, index JSON last)
-                foreach (var swap in tileSwapList)
-                    ReplaceFile(swap.tmpPath, swap.finalPath);
-                ReplaceFile(tmpRle, Path.Combine(outDataDir, "room_owner.rle"));
-                ReplaceFile(tmpIdx, Path.Combine(outDataDir, "terrain_index.json"));
+                // Transactional swap into final data directory (tiles + RLE first, index JSON last)
+                var allSwaps = new List<(string TmpPath, string FinalPath)>(tileSwapList.Count + 2);
+                allSwaps.AddRange(tileSwapList);
+                allSwaps.Add((tmpRle, Path.Combine(outDataDir, "room_owner.rle")));
+                allSwaps.Add((tmpIdx, Path.Combine(outDataDir, "terrain_index.json")));
+                CommitFileSwaps(allSwaps);
 
                 // Clean up stale terrain PNG tiles from previous scale/schema builds
                 var activeTiles = new HashSet<string>(tileRecords.Select(t => t.File), StringComparer.OrdinalIgnoreCase);
@@ -1008,12 +986,240 @@ namespace SilksongCollectibleMap
             }
         }
 
+        private readonly struct CommittedSwap
+        {
+            public readonly string FinalPath;
+            public readonly string BackupPath;
+            public readonly bool ExistedBefore;
+
+            public CommittedSwap(string finalPath, string backupPath, bool existedBefore)
+            {
+                FinalPath = finalPath;
+                BackupPath = backupPath;
+                ExistedBefore = existedBefore;
+            }
+        }
+
+        internal static void CommitFileSwaps(
+            IReadOnlyList<(string TmpPath, string FinalPath)> swaps,
+            Action<string> beforeReplace = null,
+            Action<string, string, string> replaceExistingFile = null,
+            Action<string> onRollback = null)
+        {
+            if (swaps == null)
+                throw new ArgumentNullException(nameof(swaps));
+            if (swaps.Count == 0)
+                return;
+
+            for (int i = 0; i < swaps.Count; i++)
+            {
+                if (string.IsNullOrEmpty(swaps[i].TmpPath))
+                    throw new ArgumentException($"Swap entry {i} has an empty temporary path.", nameof(swaps));
+                if (string.IsNullOrEmpty(swaps[i].FinalPath))
+                    throw new ArgumentException($"Swap entry {i} has an empty final path.", nameof(swaps));
+            }
+
+            var committed = new List<CommittedSwap>(swaps.Count);
+            try
+            {
+                for (int i = 0; i < swaps.Count; i++)
+                {
+                    var (tmpPath, finalPath) = swaps[i];
+                    beforeReplace?.Invoke(finalPath);
+
+                    if (File.Exists(finalPath))
+                    {
+                        string bakPath = finalPath + ".bak";
+                        TryDeleteFileBestEffort(bakPath);
+                        ReplaceExistingWithBackup(tmpPath, finalPath, bakPath, replaceExistingFile);
+                        committed.Add(new CommittedSwap(finalPath, bakPath, existedBefore: true));
+                    }
+                    else
+                    {
+                        File.Move(tmpPath, finalPath);
+                        committed.Add(new CommittedSwap(finalPath, backupPath: null, existedBefore: false));
+                    }
+                }
+            }
+            catch
+            {
+                for (int j = committed.Count - 1; j >= 0; j--)
+                {
+                    CommittedSwap entry = committed[j];
+                    onRollback?.Invoke(entry.FinalPath);
+                    if (entry.ExistedBefore)
+                    {
+                        if (TryRestoreFromBackup(entry.BackupPath, entry.FinalPath, replaceExistingFile))
+                        {
+                            TryDeleteFileBestEffort(entry.BackupPath);
+                        }
+                    }
+                    else
+                    {
+                        TryDeleteFileBestEffort(entry.FinalPath);
+                    }
+                }
+
+                for (int k = 0; k < swaps.Count; k++)
+                {
+                    TryDeleteFileBestEffort(swaps[k].TmpPath);
+                }
+
+                throw;
+            }
+
+            for (int j = 0; j < committed.Count; j++)
+            {
+                if (!string.IsNullOrEmpty(committed[j].BackupPath))
+                {
+                    TryDeleteFileBestEffort(committed[j].BackupPath);
+                }
+            }
+        }
+
+        private static void ReplaceExistingWithBackup(
+            string tmpPath,
+            string finalPath,
+            string bakPath,
+            Action<string, string, string> replaceExistingFile)
+        {
+            try
+            {
+                if (replaceExistingFile != null)
+                {
+                    replaceExistingFile(tmpPath, finalPath, bakPath);
+                }
+                else
+                {
+                    File.Replace(tmpPath, finalPath, bakPath, ignoreMetadataErrors: true);
+                }
+                return;
+            }
+            catch (Exception ex) when (ex is PlatformNotSupportedException or NotSupportedException or IOException)
+            {
+                bool bakExists = File.Exists(bakPath);
+                bool tmpExists = File.Exists(tmpPath);
+                bool finalExists = File.Exists(finalPath);
+
+                if (bakExists)
+                {
+                    if (!finalExists || !tmpExists)
+                    {
+                        if (TryRestoreFromBackup(bakPath, finalPath, replaceExistingFile))
+                        {
+                            TryDeleteFileBestEffort(bakPath);
+                        }
+                    }
+                    else
+                    {
+                        TryDeleteFileBestEffort(bakPath);
+                    }
+                    throw;
+                }
+
+                if (!tmpExists || !finalExists)
+                {
+                    throw;
+                }
+            }
+
+            File.Move(finalPath, bakPath);
+            try
+            {
+                File.Move(tmpPath, finalPath);
+            }
+            catch
+            {
+                if (!File.Exists(finalPath) && File.Exists(bakPath))
+                {
+                    if (TryRestoreFromBackup(bakPath, finalPath, replaceExistingFile))
+                    {
+                        TryDeleteFileBestEffort(bakPath);
+                    }
+                }
+                else if (File.Exists(finalPath))
+                {
+                    TryDeleteFileBestEffort(bakPath);
+                }
+                throw;
+            }
+        }
+
+        private static bool TryRestoreFromBackup(
+            string bakPath,
+            string finalPath,
+            Action<string, string, string> replaceExistingFile)
+        {
+            if (string.IsNullOrEmpty(bakPath) || !File.Exists(bakPath))
+                return false;
+
+            try
+            {
+                if (File.Exists(finalPath))
+                {
+                    bool replaced = false;
+                    try
+                    {
+                        if (replaceExistingFile != null)
+                        {
+                            replaceExistingFile(bakPath, finalPath, null);
+                        }
+                        else
+                        {
+                            File.Replace(bakPath, finalPath, null, ignoreMetadataErrors: true);
+                        }
+                        replaced = true;
+                    }
+                    catch (Exception ex) when (ex is PlatformNotSupportedException or NotSupportedException or IOException)
+                    {
+                    }
+
+                    if (!replaced && File.Exists(bakPath))
+                    {
+                        if (File.Exists(finalPath))
+                            File.Delete(finalPath);
+                        File.Move(bakPath, finalPath);
+                    }
+                }
+                else
+                {
+                    File.Move(bakPath, finalPath);
+                }
+                return true;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private static void TryDeleteFileBestEffort(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
         private static void CleanupTempFiles(List<string> paths)
         {
             for (int i = 0; i < paths.Count; i++)
             {
-                try { if (File.Exists(paths[i])) File.Delete(paths[i]); }
-                catch (IOException) { }
+                TryDeleteFileBestEffort(paths[i]);
             }
         }
 
@@ -1026,21 +1232,19 @@ namespace SilksongCollectibleMap
                     string name = Path.GetFileName(file);
                     if (!activeTiles.Contains(name))
                     {
-                        try { File.Delete(file); }
-                        catch (IOException) { }
+                        TryDeleteFileBestEffort(file);
                     }
                 }
             }
-            catch (IOException) { }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         private static BuildResult Fail(string msg) => new BuildResult { Success = false, Error = msg };
-
-        private static void ReplaceFile(string tmpPath, string dstPath)
-        {
-            if (File.Exists(dstPath)) File.Delete(dstPath);
-            File.Move(tmpPath, dstPath);
-        }
 
         private static float Round2(double v) => (float)Math.Round(v, 2);
 

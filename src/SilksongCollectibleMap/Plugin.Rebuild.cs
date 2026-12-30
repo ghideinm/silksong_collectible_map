@@ -67,17 +67,36 @@ namespace SilksongCollectibleMap
 
             var thread = new Thread(() =>
             {
-                var res = TerrainCacheBuilder.Build(
-                    saPath,
-                    dDir,
-                    prog => _rebuildProgressText = zh ? $"[真实地形地图] 后台重建：{prog}" : $"[Collectible Map] Rebuilding: {prog}",
-                    msg => Logger.LogInfo(msg),
-                    tileScale: targetScale,
-                    maxTextureSize: gpuMaxTex,
-                    cancellationToken: ct);
-                _lastRebuildResult = res;
-                _rebuildRunning = false;
-                _rebuildCompletedPending = true;
+                var res = new TerrainCacheBuilder.BuildResult
+                {
+                    Success = false,
+                    Error = zh ? "后台底包重建异常中断" : "Background terrain rebuild aborted unexpectedly"
+                };
+                try
+                {
+                    res = TerrainCacheBuilder.Build(
+                        saPath,
+                        dDir,
+                        prog => _rebuildProgressText = zh ? $"[真实地形地图] 后台重建：{prog}" : $"[Collectible Map] Rebuilding: {prog}",
+                        msg => Logger.LogInfo(msg),
+                        tileScale: targetScale,
+                        maxTextureSize: gpuMaxTex,
+                        cancellationToken: ct);
+                }
+                catch (Exception ex)
+                {
+                    res = new TerrainCacheBuilder.BuildResult
+                    {
+                        Success = false,
+                        Error = ex.ToString()
+                    };
+                }
+                finally
+                {
+                    _lastRebuildResult = res;
+                    _rebuildRunning = false;
+                    _rebuildCompletedPending = true;
+                }
             })
             {
                 IsBackground = true,
