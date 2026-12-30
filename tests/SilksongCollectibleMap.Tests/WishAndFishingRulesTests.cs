@@ -151,6 +151,67 @@ namespace SilksongCollectibleMap.Tests
         }
 
         [Fact]
+        public void AreTracksEquivalent_ComparesIdsSequenceCaseInsensitivelyAndTreatsNullOrEmptyAsEqual()
+        {
+            var nullIds = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = null };
+            var emptyIds = new TrackRecord { Kind = "pBoolAll", Scene = "bone_04", Ids = new List<string>() };
+            var idsUpper = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = new List<string> { "Bead_A", "Bead_B" } };
+            var idsLower = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = new List<string> { "bead_a", "bead_b" } };
+            var idsDiffItem = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = new List<string> { "Bead_A", "Bead_C" } };
+            var idsDiffOrder = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = new List<string> { "Bead_B", "Bead_A" } };
+            var idsDiffLen = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = new List<string> { "Bead_A" } };
+
+            Assert.True(WishAndFishingRules.AreTracksEquivalent(nullIds, emptyIds));
+            Assert.True(WishAndFishingRules.AreTracksEquivalent(emptyIds, nullIds));
+            Assert.True(WishAndFishingRules.AreTracksEquivalent(idsUpper, idsLower));
+
+            Assert.False(WishAndFishingRules.AreTracksEquivalent(idsUpper, idsDiffItem));
+            Assert.False(WishAndFishingRules.AreTracksEquivalent(idsUpper, idsDiffOrder));
+            Assert.False(WishAndFishingRules.AreTracksEquivalent(idsUpper, idsDiffLen));
+            Assert.False(WishAndFishingRules.AreTracksEquivalent(idsUpper, nullIds));
+            Assert.False(WishAndFishingRules.AreTracksEquivalent(idsUpper, emptyIds));
+        }
+
+        [Fact]
+        public void AggregateRoomWishSources_PreservesDistinctPBoolAllIdsAndDeduplicatesCaseInsensitiveMatch()
+        {
+            var raw = new List<TerrainCacheBuilder.RawWishSourceData>
+            {
+                new TerrainCacheBuilder.RawWishSourceData
+                {
+                    Kind = "item_drop",
+                    Key = "Mossberry",
+                    X = 12f,
+                    Y = 20f,
+                    Track = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = new List<string> { "Berry_1", "Berry_2" } },
+                },
+                // Same Ids ignoring case -> deduplicated
+                new TerrainCacheBuilder.RawWishSourceData
+                {
+                    Kind = "item_drop",
+                    Key = "Mossberry",
+                    X = 12f,
+                    Y = 20f,
+                    Track = new TrackRecord { Kind = "pBoolAll", Scene = "bone_04", Ids = new List<string> { "berry_1", "BERRY_2" } },
+                },
+                // Different Ids -> kept as distinct tracked source
+                new TerrainCacheBuilder.RawWishSourceData
+                {
+                    Kind = "item_drop",
+                    Key = "Mossberry",
+                    X = 48f,
+                    Y = 22f,
+                    Track = new TrackRecord { Kind = "pBoolAll", Scene = "Bone_04", Ids = new List<string> { "Berry_3", "Berry_4" } },
+                },
+            };
+
+            var aggregated = WishAndFishingRules.AggregateRoomWishSources(raw, roomWidth: 100, roomHeight: 100);
+            Assert.Equal(2, aggregated.Count);
+            Assert.Equal(new List<string> { "Berry_1", "Berry_2" }, aggregated[0].Track.Ids);
+            Assert.Equal(new List<string> { "Berry_3", "Berry_4" }, aggregated[1].Track.Ids);
+        }
+
+        [Fact]
         public void StripBossDefeatGateConds_RemovesOnlyDefeatedTrueGate()
         {
             var conds = new List<ConditionRecord>

@@ -146,7 +146,7 @@ namespace SilksongCollectibleMap
             return result;
         }
 
-        private static bool AreTracksEquivalent(TrackRecord a, TrackRecord b)
+        internal static bool AreTracksEquivalent(TrackRecord a, TrackRecord b)
         {
             if (a == null && b == null) return true;
             if (a == null || b == null) return false;
@@ -154,7 +154,24 @@ namespace SilksongCollectibleMap
                 && StringComparer.OrdinalIgnoreCase.Equals(a.Scene ?? "", b.Scene ?? "")
                 && StringComparer.OrdinalIgnoreCase.Equals(a.Id ?? "", b.Id ?? "")
                 && StringComparer.OrdinalIgnoreCase.Equals(a.Field ?? "", b.Field ?? "")
-                && StringComparer.OrdinalIgnoreCase.Equals(a.ItemName ?? "", b.ItemName ?? "");
+                && StringComparer.OrdinalIgnoreCase.Equals(a.ItemName ?? "", b.ItemName ?? "")
+                && StringComparer.OrdinalIgnoreCase.Equals(a.Mode ?? "", b.Mode ?? "")
+                && a.DoneVal == b.DoneVal
+                && AreIdsEquivalent(a.Ids, b.Ids);
+        }
+
+        private static bool AreIdsEquivalent(List<string> a, List<string> b)
+        {
+            int countA = a?.Count ?? 0;
+            int countB = b?.Count ?? 0;
+            if (countA != countB)
+                return false;
+            for (int i = 0; i < countA; i++)
+            {
+                if (!StringComparer.OrdinalIgnoreCase.Equals(a[i] ?? "", b[i] ?? ""))
+                    return false;
+            }
+            return true;
         }
 
         internal static string FormatLureLabel(int lureType, bool isChinese)

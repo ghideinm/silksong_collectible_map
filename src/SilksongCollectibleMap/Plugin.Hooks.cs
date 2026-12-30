@@ -817,7 +817,7 @@ namespace SilksongCollectibleMap
             SyncVanillaSuppression();
         }
 
-        private static void EnsureGameMapMarkersRenderersEnabled(GameMap gm)
+        private void EnsureGameMapMarkersRenderersEnabled(GameMap gm)
         {
             if (gm == null || GameReflection.GameMapSpawnedMarkers == null) return;
             try
@@ -837,9 +837,10 @@ namespace SilksongCollectibleMap
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // Ignore if spawnedMapMarkers is unavailable or unexpected shape on future game builds
+                LogWarningOnce("恢复原版地图图钉渲染器", ex);
             }
         }
 

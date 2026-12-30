@@ -216,6 +216,7 @@ namespace SilksongCollectibleMap
 
         // --- Periodic state refresh ---
         private float _nextRefreshTime;
+        private readonly HashSet<string> _loggedWarningSigs = new HashSet<string>(StringComparer.Ordinal);
 
         // --- Minimal fallback toast GUI resources (cold-start only, before HudCamera exists) ---
         private Texture2D _whiteTex;
@@ -337,9 +338,22 @@ namespace SilksongCollectibleMap
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
+            _tracker?.InvalidateLiveSceneCache();
             _nextRefreshTime = 0f;
             _miniCamInit = false;
             _previews?.OnRoomEntered(scene.name, _assets, _showScenePreviews.Value);
+        }
+
+        private void LogWarningOnce(string context, Exception ex)
+        {
+            if (Logger == null)
+                return;
+
+            string sig = $"{context}|{SpriteAssignGuard.FormatExceptionSignature(ex, context)}";
+            if (SpriteAssignGuard.ShouldLogSignature(_loggedWarningSigs, sig))
+            {
+                Logger.LogWarning($"[真实地形地图] {context} 异常（已回退，同类异常仅记录一次）: {ex}");
+            }
         }
 
         [SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Invoked by Unity lifecycle.")]
@@ -856,7 +870,7 @@ namespace SilksongCollectibleMap
                 IsEffectiveUseVanillaQuickMap(),
                 _assets != null && _assets.IsLoaded);
 
-        private static void ReadNativeHudVisibility(out bool isInCinematic, out bool isVanillaHudVisible)
+        private void ReadNativeHudVisibility(out bool isInCinematic, out bool isVanillaHudVisible)
         {
             isInCinematic = false;
             isVanillaHudVisible = true;
@@ -875,9 +889,10 @@ namespace SilksongCollectibleMap
                 if (GameReflection.HudCanvasIsVisibleProp?.GetValue(null) is bool hudVis && !hudVis)
                     isVanillaHudVisible = false;
             }
-            catch
+            catch (Exception ex)
             {
                 // Default to visible if a future game build changes HUD reflection properties
+                LogWarningOnce("读取原版 HUD 可见性", ex);
             }
         }
 

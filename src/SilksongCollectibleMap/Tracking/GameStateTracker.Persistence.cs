@@ -95,6 +95,20 @@ namespace SilksongCollectibleMap
             OverlayLiveActiveSceneState();
         }
 
+        internal void InvalidateLiveSceneCache()
+        {
+            _liveCacheScene = "";
+            _liveCacheRecheckAt = 0f;
+            _liveGeoRocks = Array.Empty<GeoRock>();
+            _liveRosaryCaches = Array.Empty<RosaryCache>();
+            _liveBreakableHolders = Array.Empty<BreakableHolder>();
+            _liveBreakables = Array.Empty<Breakable>();
+            _liveItemPickups = Array.Empty<CollectableItemPickup>();
+            _liveCurrencyObjs = Array.Empty<CurrencyObjectBase>();
+            _livePersistentBools = Array.Empty<PersistentBoolItem>();
+            _liveChestBools.Clear();
+        }
+
         private void EnsureLiveActiveSceneCache(string activeScene)
         {
             float now = Time.unscaledTime;
