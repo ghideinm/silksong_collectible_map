@@ -73,10 +73,14 @@ namespace SilksongCollectibleMap
         private static MethodInfo _currentLangMethod;
         private static bool _langMethodResolved;
 
-        // Cached optional reflection handles for BepInEx ConfigurationManager live language refresh
-        private static bool _cfgMgrSearched;
+        // Cached optional reflection handles for BepInEx ConfigurationManager live language refresh & F1 input isolation
+        private const int MaxCfgMgrSearchAttempts = 5;
+        private const float CfgMgrSearchRetrySeconds = 2f;
+        private static int _cfgMgrSearchAttempts;
+        private static float _nextCfgMgrSearchTime;
         private static MonoBehaviour _cfgMgrInstance;
         private static PropertyInfo _cfgMgrDispProp;
+        private static Func<bool> _cfgMgrDispGetter;
         private static FieldInfo _cfgMgrAllSettingsField;
         private static MethodInfo _cfgMgrRebuildFilteredMethod;
 
@@ -121,22 +125,92 @@ namespace SilksongCollectibleMap
                 || Application.systemLanguage == SystemLanguage.Chinese;
         }
 
-        private static void EnsureConfigManagerResolved()
+        internal static bool ShouldAttemptConfigManagerSearch(
+            bool hasInstance,
+            int attempts,
+            float now,
+            float nextRetryTime)
         {
-            if (_cfgMgrSearched && _cfgMgrInstance != null) return;
-            _cfgMgrSearched = true;
+            if (hasInstance || attempts >= MaxCfgMgrSearchAttempts)
+                return false;
+            return attempts <= 0 || now >= nextRetryTime;
+        }
+
+        internal static Func<bool> CreateDisplayingWindowGetter(object instance, PropertyInfo dispProp)
+        {
+            if (instance == null || dispProp == null)
+                return null;
+            MethodInfo getter = dispProp.GetGetMethod(nonPublic: true);
+            if (getter == null || getter.ReturnType != typeof(bool) || getter.GetParameters().Length != 0)
+                return null;
             try
             {
-                const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                return Delegate.CreateDelegate(typeof(Func<bool>), instance, getter, throwOnBindFailure: false) as Func<bool>;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static bool ReadDisplayingWindow(object instance, PropertyInfo dispProp, Func<bool> cachedGetter)
+        {
+            if (instance == null)
+                return false;
+            try
+            {
+                if (cachedGetter != null)
+                    return cachedGetter();
+                return dispProp != null && dispProp.GetValue(instance) is bool b && b;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void BindConfigManagerInstance(MonoBehaviour mb)
+        {
+            const BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            _cfgMgrInstance = mb;
+            var t = mb.GetType();
+            _cfgMgrDispProp = t.GetProperty("DisplayingWindow", BF);
+            _cfgMgrDispGetter = CreateDisplayingWindowGetter(mb, _cfgMgrDispProp);
+            _cfgMgrAllSettingsField = t.GetField("_allSettings", BF);
+            _cfgMgrRebuildFilteredMethod = t.GetMethod("BuildFilteredSettingList", BF);
+        }
+
+        private static void EnsureConfigManagerResolved()
+        {
+            if (_cfgMgrInstance != null) return;
+            try
+            {
+                float now = Time.unscaledTime;
+                if (!ShouldAttemptConfigManagerSearch(false, _cfgMgrSearchAttempts, now, _nextCfgMgrSearchTime))
+                    return;
+
+                _cfgMgrSearchAttempts++;
+                _nextCfgMgrSearchTime = now + CfgMgrSearchRetrySeconds;
+
+                var pluginInfos = BepInEx.Bootstrap.Chainloader.PluginInfos;
+                if (pluginInfos != null)
+                {
+                    foreach (var info in pluginInfos.Values)
+                    {
+                        var inst = info?.Instance;
+                        if (inst != null && inst.GetType().FullName == "ConfigurationManager.ConfigurationManager")
+                        {
+                            BindConfigManagerInstance(inst);
+                            return;
+                        }
+                    }
+                }
+
                 foreach (var mb in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 {
                     if (mb != null && mb.GetType().FullName == "ConfigurationManager.ConfigurationManager")
                     {
-                        _cfgMgrInstance = mb;
-                        var t = mb.GetType();
-                        _cfgMgrDispProp = t.GetProperty("DisplayingWindow", BF);
-                        _cfgMgrAllSettingsField = t.GetField("_allSettings", BF);
-                        _cfgMgrRebuildFilteredMethod = t.GetMethod("BuildFilteredSettingList", BF);
+                        BindConfigManagerInstance(mb);
                         break;
                     }
                 }
@@ -151,17 +225,10 @@ namespace SilksongCollectibleMap
         {
             if (_cfgMgrInstance == null)
             {
-                if (!_cfgMgrSearched) EnsureConfigManagerResolved();
+                EnsureConfigManagerResolved();
                 if (_cfgMgrInstance == null) return false;
             }
-            try
-            {
-                return _cfgMgrDispProp != null && _cfgMgrDispProp.GetValue(_cfgMgrInstance) is bool b && b;
-            }
-            catch
-            {
-                return false;
-            }
+            return ReadDisplayingWindow(_cfgMgrInstance, _cfgMgrDispProp, _cfgMgrDispGetter);
         }
 
         /// <summary>

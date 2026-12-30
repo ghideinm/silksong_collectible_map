@@ -72,7 +72,27 @@ namespace SilksongCollectibleMap
         internal static readonly PropertyInfo? PaneListCloseBlocked = typeof(InventoryPaneList).GetProperty("CloseBlocked", AnyInstance);
         internal static readonly PropertyInfo? PaneListCanSwitchPanes = typeof(InventoryPaneList).GetProperty("CanSwitchPanes", AnyInstance);
         internal static readonly PropertyInfo? PaneListInSubMenu = typeof(InventoryPaneList).GetProperty("InSubMenu", AnyInstance);
+        internal static readonly MethodInfo? PaneInputUpdate = typeof(InventoryPaneInput).GetMethod("Update", AnyInstance, null, Type.EmptyTypes, null);
         internal static readonly MethodInfo? PaneInputPressCancel = typeof(InventoryPaneInput).GetMethod("PressCancel", AnyInstance);
+        internal static readonly MethodInfo? MapMarkerMenuUpdate = typeof(MapMarkerMenu).GetMethod("Update", AnyInstance, null, Type.EmptyTypes, null);
+        internal static readonly MethodInfo? PlatformGetMenuAction = typeof(Platform).GetMethod(
+            "GetMenuAction",
+            AnyInstance,
+            null,
+            new[] { typeof(HeroActions), typeof(bool), typeof(bool) },
+            null);
+        internal static readonly MethodInfo? InputHandlerGetSticksInput = typeof(InputHandler).GetMethod(
+            "GetSticksInput",
+            AnyInstance,
+            null,
+            new[] { typeof(bool).MakeByRefType() },
+            null);
+        internal static readonly MethodInfo? ListenForInventoryShortcutOnUpdate = ResolvePlayMakerActionOnUpdate("HutongGames.PlayMaker.Actions.ListenForInventoryShortcut");
+        internal static readonly MethodInfo? ListenForInventoryOnUpdate = ResolvePlayMakerActionOnUpdate("HutongGames.PlayMaker.Actions.ListenForInventory");
+        internal static readonly MethodInfo? ListenForPaneLeftOnUpdate = ResolvePlayMakerActionOnUpdate("HutongGames.PlayMaker.Actions.ListenForPaneLeft");
+        internal static readonly MethodInfo? ListenForPaneRightOnUpdate = ResolvePlayMakerActionOnUpdate("HutongGames.PlayMaker.Actions.ListenForPaneRight");
+        internal static readonly MethodInfo? ListenForQuickMapOnUpdate = ResolvePlayMakerActionOnUpdate("HutongGames.PlayMaker.Actions.ListenForQuickMap");
+        internal static readonly MethodInfo? ListenForQuickMapV2OnUpdate = ResolvePlayMakerActionOnUpdate("HutongGames.PlayMaker.Actions.ListenForQuickMapV2");
         internal static readonly FieldInfo? InvControlFsm = typeof(InventoryMapManager).GetField("controlFSM", AnyInstance);
         internal static readonly MethodInfo? InvLockedZoomUndo = typeof(InventoryMapManager).GetMethod("LockedZoomUndo", AnyInstance);
         internal static readonly FieldInfo? InvZoomRoutine = typeof(InventoryMapManager).GetField("zoomRoutine", AnyInstance);
@@ -114,6 +134,13 @@ namespace SilksongCollectibleMap
             null,
             new[] { typeof(string), typeof(WrappedVector2List[]) },
             null);
+
+        private static MethodInfo? ResolvePlayMakerActionOnUpdate(string fullTypeName)
+        {
+            return typeof(GameManager).Assembly
+                .GetType(fullTypeName)?
+                .GetMethod("OnUpdate", AnyInstance, null, Type.EmptyTypes, null);
+        }
 
         private static MethodInfo? ResolveGameMapIsOnIslandMap()
         {
@@ -302,7 +329,17 @@ namespace SilksongCollectibleMap
                 ("InventoryPaneList.CloseBlocked", PaneListCloseBlocked, false),
                 ("InventoryPaneList.CanSwitchPanes", PaneListCanSwitchPanes, false),
                 ("InventoryPaneList.InSubMenu", PaneListInSubMenu, false),
+                ("InventoryPaneInput.Update", PaneInputUpdate, false),
                 ("InventoryPaneInput.PressCancel", PaneInputPressCancel, false),
+                ("MapMarkerMenu.Update", MapMarkerMenuUpdate, false),
+                ("Platform.GetMenuAction(HeroActions,bool,bool)", PlatformGetMenuAction, false),
+                ("InputHandler.GetSticksInput(out bool)", InputHandlerGetSticksInput, false),
+                ("ListenForInventoryShortcut.OnUpdate", ListenForInventoryShortcutOnUpdate, false),
+                ("ListenForInventory.OnUpdate", ListenForInventoryOnUpdate, false),
+                ("ListenForPaneLeft.OnUpdate", ListenForPaneLeftOnUpdate, false),
+                ("ListenForPaneRight.OnUpdate", ListenForPaneRightOnUpdate, false),
+                ("ListenForQuickMap.OnUpdate", ListenForQuickMapOnUpdate, false),
+                ("ListenForQuickMapV2.OnUpdate", ListenForQuickMapV2OnUpdate, false),
                 ("InventoryMapManager.controlFSM", InvControlFsm, false),
                 ("InventoryMapManager.LockedZoomUndo", InvLockedZoomUndo, false),
                 ("InventoryMapManager.zoomRoutine", InvZoomRoutine, false),
