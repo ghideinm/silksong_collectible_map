@@ -18,7 +18,7 @@ node_modules/
 .pnpm-store/
 
 # Generated runtime terrain cache (auto-built in-game via TerrainCacheBuilder)
-data/terrain_tile_*.png
+data/terrain_*.png
 data/room_owner.rle
 data/terrain_index.json
 *.tmp
