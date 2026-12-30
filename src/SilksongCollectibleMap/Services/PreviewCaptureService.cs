@@ -46,8 +46,9 @@ namespace SilksongCollectibleMap
         private readonly LinkedList<string> _lruOrder = new LinkedList<string>();
         private readonly HashSet<string> _knownMissing = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _darkRetryPending = new HashSet<string>(StringComparer.Ordinal);
-        private readonly HashSet<string> _pendingDiskWrites = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _pendingDiskWrites = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly object _diskWriteLock = new object();
+        private int _clearGeneration;
 
         // Cached per-scene item list for O(1) lookup during PollNearbyCaptures
         private TerrainIndex _indexedFor;
@@ -76,6 +77,10 @@ namespace SilksongCollectibleMap
         public int ClearAllSnapshots()
         {
             StopActiveCapture();
+            lock (_diskWriteLock)
+            {
+                Interlocked.Increment(ref _clearGeneration);
+            }
             foreach (var kv in _texCache)
             {
                 if (kv.Value.Texture != null) UnityEngine.Object.Destroy(kv.Value.Texture);
@@ -85,28 +90,9 @@ namespace SilksongCollectibleMap
             _knownMissing.Clear();
             _darkRetryPending.Clear();
 
-            int deleted = 0;
-            if (!string.IsNullOrEmpty(_previewRootDir) && Directory.Exists(_previewRootDir))
-            {
-                try
-                {
-                    foreach (string file in Directory.GetFiles(_previewRootDir, "*.jpg", SearchOption.AllDirectories))
-                    {
-                        try { File.Delete(file); deleted++; }
-                        catch (IOException) { }
-                    }
-                    foreach (string dir in Directory.GetDirectories(_previewRootDir))
-                    {
-                        try { if (Directory.GetFiles(dir).Length == 0) Directory.Delete(dir, true); }
-                        catch (IOException) { }
-                    }
-                }
-                catch (IOException ex)
-                {
-                    _log.LogDebug($"[实景预览] 清理缩略图目录跳过: {ex.Message}");
-                }
-            }
-            return deleted;
+            return PreviewCaptureHelpers.ClearSnapshotFiles(
+                _previewRootDir,
+                msg => _log?.LogDebug(msg));
         }
 
         public static void TransitionToLocal(TerrainIndex index, RoomRecord room, TransitionRecord tr, out float lx, out float ly)
@@ -203,7 +189,7 @@ namespace SilksongCollectibleMap
         {
             lock (_diskWriteLock)
             {
-                return _pendingDiskWrites.Contains(filePath);
+                return _pendingDiskWrites.TryGetValue(filePath, out int count) && count > 0;
             }
         }
 
@@ -765,29 +751,36 @@ namespace SilksongCollectibleMap
                         _knownMissing.Remove(cacheId);
                         RemoveCacheEntry(cacheId);
 
+                        int writeGen;
                         lock (_diskWriteLock)
                         {
-                            _pendingDiskWrites.Add(targetPath);
+                            writeGen = Volatile.Read(ref _clearGeneration);
+                            _pendingDiskWrites.TryGetValue(targetPath, out int activeCount);
+                            _pendingDiskWrites[targetPath] = activeCount + 1;
                         }
                         ThreadPool.QueueUserWorkItem(_ =>
                         {
-                            string tmpPath = targetPath + ".tmp";
                             try
                             {
-                                File.WriteAllBytes(tmpPath, jpg);
-                                if (File.Exists(targetPath)) File.Delete(targetPath);
-                                File.Move(tmpPath, targetPath);
-                            }
-                            catch (Exception ex)
-                            {
-                                _log.LogDebug($"[实景预览] 后台写入缩略图失败 {targetPath}: {ex.Message}");
-                                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch (IOException) { }
+                                PreviewCaptureHelpers.WriteSnapshotIfGenerationCurrent(
+                                    targetPath,
+                                    jpg,
+                                    writeGen,
+                                    () => Volatile.Read(ref _clearGeneration),
+                                    commitLock: _diskWriteLock,
+                                    onError: ex => _log?.LogDebug($"[实景预览] 后台写入缩略图失败 {targetPath}: {ex.Message}"));
                             }
                             finally
                             {
                                 lock (_diskWriteLock)
                                 {
-                                    _pendingDiskWrites.Remove(targetPath);
+                                    if (_pendingDiskWrites.TryGetValue(targetPath, out int activeCount))
+                                    {
+                                        if (activeCount <= 1)
+                                            _pendingDiskWrites.Remove(targetPath);
+                                        else
+                                            _pendingDiskWrites[targetPath] = activeCount - 1;
+                                    }
                                 }
                             }
                         });
@@ -817,6 +810,10 @@ namespace SilksongCollectibleMap
         public void Dispose()
         {
             StopActiveCapture();
+            lock (_diskWriteLock)
+            {
+                Interlocked.Increment(ref _clearGeneration);
+            }
             foreach (var kv in _texCache)
             {
                 if (kv.Value.Texture != null) UnityEngine.Object.Destroy(kv.Value.Texture);
@@ -834,6 +831,183 @@ namespace SilksongCollectibleMap
     {
         internal const string PreviewSchemaVersion = "2";
         internal const long LegacyDarkThresholdBytes = 3000;
+
+        /// <summary>
+        /// Writes a captured JPG snapshot to a temporary file outside <paramref name="commitLock"/>,
+        /// then validates that the clear generation has not advanced before atomically committing it
+        /// into <paramref name="targetPath"/>. Cleans up any temporary file if the generation is stale
+        /// or an I/O error occurs.
+        /// </summary>
+        internal static bool WriteSnapshotIfGenerationCurrent(
+            string targetPath,
+            byte[] jpg,
+            int expectedGen,
+            Func<int> readCurrentGen,
+            object commitLock = null,
+            Action<Exception> onError = null,
+            Action afterTempWrite = null)
+        {
+            if (string.IsNullOrEmpty(targetPath) || jpg == null || readCurrentGen == null)
+                return false;
+
+            if (readCurrentGen() != expectedGen)
+                return false;
+
+            string tmpPath = $"{targetPath}.{Guid.NewGuid().ToString("N").Substring(0, 8)}.tmp";
+            try
+            {
+                File.WriteAllBytes(tmpPath, jpg);
+                afterTempWrite?.Invoke();
+
+                bool committed = false;
+                if (commitLock != null)
+                {
+                    lock (commitLock)
+                    {
+                        if (readCurrentGen() == expectedGen)
+                        {
+                            CommitTempFile(tmpPath, targetPath);
+                            committed = true;
+                        }
+                    }
+                }
+                else if (readCurrentGen() == expectedGen)
+                {
+                    CommitTempFile(tmpPath, targetPath);
+                    committed = true;
+                }
+
+                if (!committed)
+                {
+                    TryDeleteFile(tmpPath);
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                onError?.Invoke(ex);
+                TryDeleteFile(tmpPath);
+                return false;
+            }
+        }
+
+        private static void CommitTempFile(string tmpPath, string targetPath)
+        {
+            if (File.Exists(targetPath))
+            {
+                try
+                {
+                    File.Replace(tmpPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                    return;
+                }
+                catch (PlatformNotSupportedException)
+                {
+                }
+                catch (FileNotFoundException)
+                {
+                    if (!File.Exists(tmpPath))
+                        throw;
+                }
+                catch (IOException)
+                {
+                    if (!File.Exists(tmpPath))
+                        throw;
+                }
+
+                if (File.Exists(targetPath))
+                    File.Delete(targetPath);
+            }
+
+            File.Move(tmpPath, targetPath);
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            try
+            {
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
+        /// <summary>
+        /// Deletes cached <c>*.jpg</c> previews, residual <c>*.tmp</c> staging files, and empty scene
+        /// directories under <paramref name="previewRootDir"/>, returning the number of deleted JPGs.
+        /// </summary>
+        internal static int ClearSnapshotFiles(string previewRootDir, Action<string> onDebugLog = null)
+        {
+            int deleted = 0;
+            if (string.IsNullOrEmpty(previewRootDir) || !Directory.Exists(previewRootDir))
+                return 0;
+
+            try
+            {
+                foreach (string file in Directory.GetFiles(previewRootDir, "*.jpg", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        File.Delete(file);
+                        deleted++;
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                }
+
+                foreach (string tmpFile in Directory.GetFiles(previewRootDir, "*.tmp", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        File.Delete(tmpFile);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                }
+
+                foreach (string dir in Directory.GetDirectories(previewRootDir))
+                {
+                    try
+                    {
+                        if (Directory.GetFiles(dir).Length == 0 && Directory.GetDirectories(dir).Length == 0)
+                            Directory.Delete(dir, false);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+            catch (IOException ex)
+            {
+                onDebugLog?.Invoke($"[实景预览] 清理缩略图目录跳过: {ex.Message}");
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                onDebugLog?.Invoke($"[实景预览] 清理缩略图目录跳过: {ex.Message}");
+            }
+
+            return deleted;
+        }
 
         /// <summary>
         /// Returns true when a MaskerBase instance should be hidden during off-screen preview capture
