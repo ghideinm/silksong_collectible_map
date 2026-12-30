@@ -153,5 +153,35 @@ namespace SilksongCollectibleMap.Tests
             Assert.False(layout.TruncateSubtitle);
             Assert.True(layout.SubtitleBottomY >= layout.HintTopY + layout.HintGap);
         }
+
+        [Theory]
+        [InlineData(false, true, true, 1.0499099f, 2500f, 2500f)]
+        [InlineData(true, true, true, 2.0f, 4096f, 5000f)]
+        public void ComputeHoverCardVerticalLayout_LargeViewportFloatUlp_TerminatesAndMaintainsInvariants(
+            bool fullCard,
+            bool showSceneLine,
+            bool showHint,
+            float uiScale,
+            float vpH,
+            float measuredSubH)
+        {
+            HoverCardLayout layout = NativeMapCanvas.ComputeHoverCardVerticalLayout(
+                fullCard,
+                showSceneLine,
+                showHint,
+                uiScale,
+                vpH,
+                measuredSubH);
+
+            Assert.True(layout.TruncateSubtitle);
+            Assert.True(layout.CardHeight <= vpH - layout.Pad * 2f + 0.01f);
+            Assert.True(layout.SubtitleBottomY >= layout.BottomY);
+            if (showHint)
+            {
+                Assert.True(
+                    layout.SubtitleBottomY >= layout.HintTopY + layout.HintGap,
+                    $"Expected subBottom ({layout.SubtitleBottomY}) >= hintTop ({layout.HintTopY}) + hintGap ({layout.HintGap})");
+            }
+        }
     }
 }
