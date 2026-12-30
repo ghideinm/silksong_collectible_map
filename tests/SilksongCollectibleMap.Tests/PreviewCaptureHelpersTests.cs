@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace SilksongCollectibleMap.Tests;
@@ -51,6 +53,186 @@ public class PreviewCaptureHelpersTests
             int secondPurged = PreviewCaptureHelpers.MigrateLegacyDarkPreviews(tempDir);
             Assert.Equal(0, secondPurged);
             Assert.True(File.Exists(legitimateSmall));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void WriteSnapshotIfGenerationCurrent_SkipsWriteWhenAlreadyStale_AndLeavesNoTmp()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "scm_preview_stale_pre_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            string targetPath = Path.Combine(tempDir, "b_0001.jpg");
+            int generation = 2;
+            bool wroteTemp = false;
+
+            bool committed = PreviewCaptureHelpers.WriteSnapshotIfGenerationCurrent(
+                targetPath,
+                new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 },
+                expectedGen: 1,
+                readCurrentGen: () => Volatile.Read(ref generation),
+                commitLock: new object(),
+                afterTempWrite: () => wroteTemp = true);
+
+            Assert.False(committed);
+            Assert.False(wroteTemp);
+            Assert.False(File.Exists(targetPath));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void WriteSnapshotIfGenerationCurrent_DiscardsAndCleansTmp_WhenGenerationAdvancesMidWrite()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "scm_preview_stale_mid_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            string targetPath = Path.Combine(tempDir, "i_0002.jpg");
+            object commitLock = new object();
+            int generation = 1;
+
+            bool committed = PreviewCaptureHelpers.WriteSnapshotIfGenerationCurrent(
+                targetPath,
+                new byte[] { 0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9 },
+                expectedGen: 1,
+                readCurrentGen: () => Volatile.Read(ref generation),
+                commitLock: commitLock,
+                afterTempWrite: () =>
+                {
+                    // Verify staging .tmp file exists before generation advances
+                    Assert.Single(Directory.GetFiles(tempDir, "*.tmp"));
+                    lock (commitLock)
+                    {
+                        Interlocked.Increment(ref generation);
+                    }
+                });
+
+            Assert.False(committed);
+            Assert.False(File.Exists(targetPath));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+
+            // Subsequent write with the new generation must commit normally
+            byte[] freshPayload = new byte[] { 0xFF, 0xD8, 0xAA, 0xBB, 0xFF, 0xD9 };
+            bool committedFresh = PreviewCaptureHelpers.WriteSnapshotIfGenerationCurrent(
+                targetPath,
+                freshPayload,
+                expectedGen: 2,
+                readCurrentGen: () => Volatile.Read(ref generation),
+                commitLock: commitLock);
+
+            Assert.True(committedFresh);
+            Assert.True(File.Exists(targetPath));
+            Assert.Equal(freshPayload, File.ReadAllBytes(targetPath));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task WriteSnapshotIfGenerationCurrent_CommitLockPreventsClearRaceResurrection()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "scm_preview_race_" + Guid.NewGuid().ToString("N"));
+        string sceneDir = Path.Combine(tempDir, "Bonetown");
+        Directory.CreateDirectory(sceneDir);
+
+        try
+        {
+            string targetPath = Path.Combine(sceneDir, "e_0003.jpg");
+            object commitLock = new object();
+            int generation = 0;
+
+            using var tempWritten = new ManualResetEventSlim(false);
+            using var allowCommitAttempt = new ManualResetEventSlim(false);
+
+            Task<bool> writerTask = Task.Run(() =>
+                PreviewCaptureHelpers.WriteSnapshotIfGenerationCurrent(
+                    targetPath,
+                    new byte[] { 0xFF, 0xD8, 0x10, 0x20, 0xFF, 0xD9 },
+                    expectedGen: 0,
+                    readCurrentGen: () => Volatile.Read(ref generation),
+                    commitLock: commitLock,
+                    afterTempWrite: () =>
+                    {
+                        tempWritten.Set();
+                        allowCommitAttempt.Wait(TimeSpan.FromSeconds(5));
+                    }));
+
+            Assert.True(tempWritten.Wait(TimeSpan.FromSeconds(5)));
+
+            // Simulate ClearAllSnapshots holding commitLock briefly to bump generation before sweeping
+            lock (commitLock)
+            {
+                Interlocked.Increment(ref generation);
+                allowCommitAttempt.Set();
+                Thread.Sleep(25);
+            }
+
+            int deletedJpgs = PreviewCaptureHelpers.ClearSnapshotFiles(tempDir);
+            bool committed = await writerTask;
+
+            Assert.False(committed);
+            Assert.Equal(0, deletedJpgs);
+            Assert.False(File.Exists(targetPath));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.jpg", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void WriteSnapshotIfGenerationCurrent_ReplacesExistingFile_AndClearSnapshotFilesRemovesJpgAndTmp()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "scm_preview_replace_" + Guid.NewGuid().ToString("N"));
+        string sceneDir = Path.Combine(tempDir, "Marrow");
+        Directory.CreateDirectory(sceneDir);
+
+        try
+        {
+            string targetPath = Path.Combine(sceneDir, "b_0004.jpg");
+            object commitLock = new object();
+            int generation = 3;
+
+            File.WriteAllBytes(targetPath, new byte[] { 1, 2, 3 });
+            byte[] updated = new byte[] { 9, 8, 7, 6 };
+
+            bool committed = PreviewCaptureHelpers.WriteSnapshotIfGenerationCurrent(
+                targetPath,
+                updated,
+                expectedGen: 3,
+                readCurrentGen: () => Volatile.Read(ref generation),
+                commitLock: commitLock);
+
+            Assert.True(committed);
+            Assert.Equal(updated, File.ReadAllBytes(targetPath));
+            Assert.Empty(Directory.GetFiles(sceneDir, "*.tmp"));
+
+            // Create a stray .tmp alongside the .jpg and verify ClearSnapshotFiles removes both and the empty scene dir
+            string strayTmp = Path.Combine(sceneDir, "orphan.jpg.12345678.tmp");
+            File.WriteAllBytes(strayTmp, new byte[] { 0xAA });
+
+            int deleted = PreviewCaptureHelpers.ClearSnapshotFiles(tempDir);
+            Assert.Equal(1, deleted);
+            Assert.False(File.Exists(targetPath));
+            Assert.False(File.Exists(strayTmp));
+            Assert.False(Directory.Exists(sceneDir));
         }
         finally
         {

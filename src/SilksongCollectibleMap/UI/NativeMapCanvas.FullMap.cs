@@ -5,8 +5,156 @@ using UnityEngine.UI;
 
 namespace SilksongCollectibleMap
 {
+    internal readonly struct HoverCardLayout
+    {
+        public float Pad { get; }
+        public float MediaHeight { get; }
+        public float HeaderHeight { get; }
+        public float CardHeight { get; }
+        public float TopY { get; }
+        public float BottomY { get; }
+        public float SubtitleCenterY { get; }
+        public float SubtitleHeight { get; }
+        public float SubtitleTopY => SubtitleCenterY + SubtitleHeight * 0.5f;
+        public float SubtitleBottomY => SubtitleCenterY - SubtitleHeight * 0.5f;
+        public float HintGap { get; }
+        public float HintCenterY { get; }
+        public float HintHeight { get; }
+        public float HintTopY => HintCenterY + HintHeight * 0.5f;
+        public bool TruncateSubtitle { get; }
+
+        public HoverCardLayout(
+            float pad,
+            float mediaHeight,
+            float headerHeight,
+            float cardHeight,
+            float topY,
+            float bottomY,
+            float subtitleCenterY,
+            float subtitleHeight,
+            float hintGap,
+            float hintCenterY,
+            float hintHeight,
+            bool truncateSubtitle)
+        {
+            Pad = pad;
+            MediaHeight = mediaHeight;
+            HeaderHeight = headerHeight;
+            CardHeight = cardHeight;
+            TopY = topY;
+            BottomY = bottomY;
+            SubtitleCenterY = subtitleCenterY;
+            SubtitleHeight = subtitleHeight;
+            HintGap = hintGap;
+            HintCenterY = hintCenterY;
+            HintHeight = hintHeight;
+            TruncateSubtitle = truncateSubtitle;
+        }
+    }
+
     public sealed partial class NativeMapCanvas
     {
+        private string _cachedHoverSubText;
+        private int _cachedHoverSubFontSize = -1;
+        private float _cachedHoverSubWidth = -1f;
+        private Font _cachedHoverSubFont;
+        private float _cachedHoverSubHeight;
+
+        internal static HoverCardLayout ComputeHoverCardVerticalLayout(
+            bool fullCard,
+            bool showSceneLine,
+            bool showHint,
+            float uiScale,
+            float viewportHeight,
+            float measuredSubtitleHeight)
+        {
+            float s = (!float.IsNaN(uiScale) && !float.IsInfinity(uiScale) && uiScale > 0f) ? uiScale : 1f;
+            float vpH = (!float.IsNaN(viewportHeight) && !float.IsInfinity(viewportHeight) && viewportHeight > 0f) ? viewportHeight : 0f;
+            float measuredSub = (!float.IsNaN(measuredSubtitleHeight) && !float.IsInfinity(measuredSubtitleHeight) && measuredSubtitleHeight > 0f)
+                ? measuredSubtitleHeight
+                : 0f;
+
+            float pad = MathF.Round(10f * s);
+            float mediaH = fullCard ? MathF.Round(99f * s) : 0f;
+            float headerH = showSceneLine ? (40f * s) : (32f * s);
+            float minSubH = 28f * s;
+            float desiredSubH = MathF.Max(minSubH, measuredSub);
+            float hintGap = 6f * s;
+            float hintH = 22f * s;
+            float hintReservedH = showHint ? (hintGap + hintH) : 0f;
+
+            float unclampedContentH = MathF.Max(mediaH, headerH + desiredSubH + hintReservedH);
+            float unclampedCardH = unclampedContentH + pad * 2f;
+
+            float minStructuralCardH = headerH + hintReservedH + pad * 2f;
+            float maxCardH = MathF.Max(minStructuralCardH, vpH - pad * 2f);
+            float cardH = MathF.Min(unclampedCardH, maxCardH);
+
+            float topY = cardH * 0.5f - pad;
+            float botY = -cardH * 0.5f + pad;
+            float hintCenterY = botY + hintH * 0.5f;
+            float hintTop = hintCenterY + hintH * 0.5f;
+            float subTop = topY - headerH;
+            float maxSubBottom = showHint ? (hintTop + hintGap) : botY;
+            float availableSubH = MathF.Max(0f, subTop - maxSubBottom);
+
+            // Guard against 1-ULP IEEE-754 drift so SubtitleBottomY >= maxSubBottom holds strictly
+            while (availableSubH > 0f && (subTop - availableSubH * 0.5f) - availableSubH * 0.5f < maxSubBottom)
+            {
+                availableSubH = MathF.Max(0f, availableSubH - 1e-4f);
+            }
+
+            bool truncateSub = desiredSubH > availableSubH + 0.01f;
+            float subH = MathF.Min(desiredSubH, availableSubH);
+            float subCenterY = subTop - subH * 0.5f;
+
+            return new HoverCardLayout(
+                pad,
+                mediaH,
+                headerH,
+                cardH,
+                topY,
+                botY,
+                subCenterY,
+                subH,
+                hintGap,
+                hintCenterY,
+                hintH,
+                truncateSub);
+        }
+
+        private float MeasureHoverSubtitleHeight(string subText, int fontSize, float rightW)
+        {
+            if (string.IsNullOrEmpty(subText) || _hoverSubText == null || rightW <= 0f)
+                return 0f;
+
+            Font currentFont = _hoverSubText.font;
+            if (_cachedHoverSubFontSize == fontSize
+                && Mathf.Abs(_cachedHoverSubWidth - rightW) < 0.05f
+                && ReferenceEquals(_cachedHoverSubFont, currentFont)
+                && string.Equals(_cachedHoverSubText, subText, StringComparison.Ordinal))
+            {
+                return _cachedHoverSubHeight;
+            }
+
+            TextGenerationSettings settings = _hoverSubText.GetGenerationSettings(new Vector2(rightW, 0f));
+            settings.horizontalOverflow = HorizontalWrapMode.Wrap;
+            settings.verticalOverflow = VerticalWrapMode.Overflow;
+            float ppu = Mathf.Max(1f, _hoverSubText.pixelsPerUnit);
+            float measured = _hoverSubText.cachedTextGeneratorForLayout != null
+                ? _hoverSubText.cachedTextGeneratorForLayout.GetPreferredHeight(subText, settings) / ppu
+                : 0f;
+            if (float.IsNaN(measured) || float.IsInfinity(measured) || measured < 0f)
+                measured = 0f;
+
+            _cachedHoverSubText = subText;
+            _cachedHoverSubFontSize = fontSize;
+            _cachedHoverSubWidth = rightW;
+            _cachedHoverSubFont = currentFont;
+            _cachedHoverSubHeight = measured;
+            return measured;
+        }
+
         private void BuildFullMapCanvases()
         {
             _fullCanvas = CreateWorldCanvas("FullMapCanvas", "Inventory", 50, out _fullGroup);
@@ -600,6 +748,7 @@ namespace SilksongCollectibleMap
 
             bool zh = p.IsChineseUi;
             bool fullCard = p.HoverMode == HoverPreviewMode.FullCard;
+            bool showSceneLine = p.ShowTechnicalSceneIds;
             bool canTp = pin.IsBench ? p.AllowBenchTp : p.AllowIconTp;
             string tpHint = "";
             if (canTp)
@@ -612,13 +761,30 @@ namespace SilksongCollectibleMap
             {
                 tpHint = MapLocale.T(zh, "<color=#55e6a5>✓ Collected</color>", "<color=#55e6a5>✓ 已拾取</color>");
             }
+            bool showHint = !string.IsNullOrEmpty(tpHint);
 
-            float pad = Mathf.Round(10f * s);
-            float mediaW = fullCard ? Mathf.Round(176f * s) : 0f;
-            float mediaH = fullCard ? Mathf.Round(99f * s) : 0f;
             float rightW = Mathf.Round(fullCard ? 196f * s : 220f * s);
+            int subFontSize = Mathf.Max(9, Mathf.RoundToInt(12f * s));
+            string subText = (!pin.IsCollected && pin.TotalSubCount > 1)
+                ? $"{pin.Subtitle} · {MapLocale.T(zh, $"Collected {pin.CollectedSubCount}/{pin.TotalSubCount}", $"已拾取 {pin.CollectedSubCount}/{pin.TotalSubCount}")}"
+                : (pin.Subtitle ?? "");
+            SetFontSizeIfChanged(_hoverSubText, subFontSize);
+            SetTextIfChanged(_hoverSubText, subText);
+            float measuredSubH = MeasureHoverSubtitleHeight(subText, subFontSize, rightW);
+
+            HoverCardLayout layout = ComputeHoverCardVerticalLayout(
+                fullCard,
+                showSceneLine,
+                showHint,
+                s,
+                vpH,
+                measuredSubH);
+
+            float pad = layout.Pad;
+            float mediaW = fullCard ? Mathf.Round(176f * s) : 0f;
+            float mediaH = layout.MediaHeight;
             float cardW = fullCard ? (pad + mediaW + pad + rightW + pad) : (pad + rightW + pad);
-            float cardH = Mathf.Max(mediaH, Mathf.Round(fullCard ? 102f * s : 78f * s)) + pad * 2f;
+            float cardH = layout.CardHeight;
 
             float pinCx = vpCanvasPos.x + pin.ScreenX;
             float pinCy = vpCanvasPos.y + pin.ScreenY;
@@ -647,7 +813,8 @@ namespace SilksongCollectibleMap
 
             if (fullCard)
             {
-                SetRectIfChanged(_hoverMediaBox, new Vector2(-cardW * 0.5f + pad + mediaW * 0.5f, 0f), new Vector2(mediaW, mediaH));
+                float visibleMediaH = Mathf.Min(mediaH, Mathf.Max(0f, cardH - pad * 2f));
+                SetRectIfChanged(_hoverMediaBox, new Vector2(-cardW * 0.5f + pad + mediaW * 0.5f, 0f), new Vector2(mediaW, visibleMediaH));
                 _hoverMediaBorder.SetStyle(1f * s, new Color(0.72f, 0.70f, 0.64f, 0.48f));
 
                 Texture2D curSnapTex = _hoverSnapshotImg.texture as Texture2D;
@@ -673,7 +840,7 @@ namespace SilksongCollectibleMap
             }
 
             float rightLeft = fullCard ? (-cardW * 0.5f + pad + mediaW + pad) : (-cardW * 0.5f + pad);
-            float topY = cardH * 0.5f - pad;
+            float topY = layout.TopY;
             float iconSz = Mathf.Round(30f * s);
 
             SafeSetSprite(_hoverSmallIcon, pin.Sprite, "HoverSmallIcon");
@@ -687,7 +854,6 @@ namespace SilksongCollectibleMap
             SetTextIfChanged(_hoverTitleText, pin.Title);
             SetRectIfChanged(_hoverTitleText.rectTransform, new Vector2(txtX + txtW * 0.5f, topY - 12f * s), new Vector2(txtW, 24f * s));
 
-            bool showSceneLine = p.ShowTechnicalSceneIds;
             if (_hoverSceneText.gameObject.activeSelf != showSceneLine) _hoverSceneText.gameObject.SetActive(showSceneLine);
             if (showSceneLine)
             {
@@ -696,21 +862,17 @@ namespace SilksongCollectibleMap
                 SetRectIfChanged(_hoverSceneText.rectTransform, new Vector2(txtX + txtW * 0.5f, topY - 28f * s), new Vector2(txtW, 15f * s));
             }
 
-            SetFontSizeIfChanged(_hoverSubText, Mathf.Max(9, Mathf.RoundToInt(12f * s)));
-            string subText = (!pin.IsCollected && pin.TotalSubCount > 1)
-                ? $"{pin.Subtitle} · {MapLocale.T(zh, $"Collected {pin.CollectedSubCount}/{pin.TotalSubCount}", $"已拾取 {pin.CollectedSubCount}/{pin.TotalSubCount}")}"
-                : pin.Subtitle;
-            SetTextIfChanged(_hoverSubText, subText);
-            float subTop = showSceneLine ? (topY - 54f * s) : (topY - 46f * s);
-            SetRectIfChanged(_hoverSubText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, subTop), new Vector2(rightW, 28f * s));
+            VerticalWrapMode targetSubOverflow = layout.TruncateSubtitle ? VerticalWrapMode.Truncate : VerticalWrapMode.Overflow;
+            if (_hoverSubText.verticalOverflow != targetSubOverflow)
+                _hoverSubText.verticalOverflow = targetSubOverflow;
+            SetRectIfChanged(_hoverSubText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, layout.SubtitleCenterY), new Vector2(rightW, layout.SubtitleHeight));
 
-            bool showHint = !string.IsNullOrEmpty(tpHint);
             if (_hoverHintText.gameObject.activeSelf != showHint) _hoverHintText.gameObject.SetActive(showHint);
             if (showHint)
             {
                 SetFontSizeIfChanged(_hoverHintText, Mathf.Max(9, Mathf.RoundToInt(12f * s)));
                 SetTextIfChanged(_hoverHintText, tpHint);
-                SetRectIfChanged(_hoverHintText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, -cardH * 0.5f + pad + 11f * s), new Vector2(rightW, 22f * s));
+                SetRectIfChanged(_hoverHintText.rectTransform, new Vector2(rightLeft + rightW * 0.5f, layout.HintCenterY), new Vector2(rightW, layout.HintHeight));
             }
         }
     }
