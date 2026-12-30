@@ -99,9 +99,9 @@ namespace SilksongCollectibleMap
             float availableSubH = MathF.Max(0f, subTop - maxSubBottom);
 
             // Guard against 1-ULP IEEE-754 drift so SubtitleBottomY >= maxSubBottom holds strictly
-            while (availableSubH > 0f && (subTop - availableSubH * 0.5f) - availableSubH * 0.5f < maxSubBottom)
+            for (int i = 0; i < 8 && availableSubH > 0f && (subTop - availableSubH * 0.5f) - availableSubH * 0.5f < maxSubBottom; i++)
             {
-                availableSubH = MathF.Max(0f, availableSubH - 1e-4f);
+                availableSubH = MathF.Max(0f, availableSubH - MathF.Max(1e-4f, availableSubH * 1e-6f));
             }
 
             bool truncateSub = desiredSubH > availableSubH + 0.01f;
